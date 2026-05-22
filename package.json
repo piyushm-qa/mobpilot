@@ -5,7 +5,7 @@
   "workspaces": ["packages/*", "apps/*"],
   "scripts": {
     "dev": "npm -w mobpilot-desktop run dev",
-    "build": "npm -w mobpilot-desktop run build",
+    "build": "npm -w @mobpilot/mcp-server run build && npm -w mobpilot-desktop run build",
     "package": "npm -w mobpilot-desktop run package",
     "test": "vitest run"
   },

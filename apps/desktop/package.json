@@ -9,6 +9,7 @@
     "package": "electron-vite build && electron-builder --config electron-builder.yml"
   },
   "dependencies": {
+    "@mobpilot/ai-orchestrator": "0.1.0",
     "@mobpilot/core-engine": "0.1.0",
     "@mobpilot/http-api": "0.1.0",
     "@mobpilot/shared": "0.1.0",
