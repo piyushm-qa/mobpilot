@@ -138,3 +138,29 @@ describe('DeviceEngine app lifecycle', () => {
     );
   });
 });
+
+describe('DeviceEngine bridge', () => {
+  it('startBridge marks a device ready after uiautomator responds', async () => {
+    const e = engine([
+      {
+        match: argsInclude('-s', 'EMU1', 'shell', 'uiautomator', 'dump'),
+        out: '<hierarchy rotation="0"></hierarchy>',
+      },
+    ]);
+    const status = await e.startBridge('EMU1');
+    expect(status).toEqual({ deviceId: 'EMU1', ready: true });
+    expect(e.bridgeStatus('EMU1').ready).toBe(true);
+  });
+
+  it('stopBridge clears the recorded status', async () => {
+    const e = engine([
+      {
+        match: argsInclude('-s', 'EMU1', 'shell', 'uiautomator', 'dump'),
+        out: '<hierarchy rotation="0"></hierarchy>',
+      },
+    ]);
+    await e.startBridge('EMU1');
+    e.stopBridge('EMU1');
+    expect(e.bridgeStatus('EMU1').ready).toBe(false);
+  });
+});

@@ -1,4 +1,5 @@
-import type { AppInfo, Device, DeviceDetail, KeyCode, Point, UiNode } from '@mobpilot/shared';
+import type { AppInfo, Avd, BridgeStatus, Device, DeviceDetail, KeyCode, Point, UiNode } from '@mobpilot/shared';
+import { listAvds as listInstalledAvds, startEmulator as spawnEmulator } from './avd';
 import { AdbClient } from './adb/client';
 import { parseDevices } from './parse/devices';
 import { parseGetprop, parseWmSize, parseWmDensity } from './parse/props';
@@ -6,6 +7,8 @@ import { parseUiTree } from './parse/ui-tree';
 import { KEYCODES, escapeInputText } from './parse/input';
 
 export class DeviceEngine {
+  private readonly bridges = new Map<string, boolean>();
+
   constructor(private readonly adb: AdbClient = new AdbClient()) {}
 
   async listDevices(): Promise<Device[]> {
@@ -85,5 +88,27 @@ export class DeviceEngine {
 
   async killApp(id: string, pkg: string): Promise<void> {
     await this.adb.shell(id, ['am', 'force-stop', pkg]);
+  }
+
+  async startBridge(id: string): Promise<BridgeStatus> {
+    await this.adb.shell(id, ['uiautomator', 'dump', '/dev/tty']);
+    this.bridges.set(id, true);
+    return { deviceId: id, ready: true };
+  }
+
+  stopBridge(id: string): void {
+    this.bridges.delete(id);
+  }
+
+  bridgeStatus(id: string): BridgeStatus {
+    return { deviceId: id, ready: this.bridges.get(id) ?? false };
+  }
+
+  listAvds(): Promise<Avd[]> {
+    return listInstalledAvds();
+  }
+
+  startEmulator(name: string): void {
+    spawnEmulator(name);
   }
 }
