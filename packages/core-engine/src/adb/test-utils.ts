@@ -22,3 +22,13 @@ export function argsInclude(...fragments: string[]) {
     return i === fragments.length;
   };
 }
+
+/** Collects the first `n` items from an async iterable, then stops it. */
+export async function take<T>(source: AsyncIterable<T>, n: number): Promise<T[]> {
+  const out: T[] = [];
+  for await (const item of source) {
+    out.push(item);
+    if (out.length >= n) break;
+  }
+  return out;
+}
