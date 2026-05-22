@@ -57,7 +57,7 @@ describe('DeviceEngine.uiTree', () => {
       + 'text="OK" bounds="[0,0][100,50]" clickable="true" enabled="true" '
       + 'focused="false" /></hierarchy>';
     const e = engine([
-      { match: argsInclude('-s', 'EMU1', 'shell', 'uiautomator', 'dump'), out: xml },
+      { match: argsInclude('-s', 'EMU1', 'shell', 'uiautomator', 'dump', '/dev/tty'), out: xml },
     ]);
     const root = await e.uiTree('EMU1');
     expect(root.children[0]!.text).toBe('OK');
@@ -96,6 +96,16 @@ describe('DeviceEngine gestures', () => {
     }));
     await e.pressKey('EMU1', 'BACK');
     expect(seen).toEqual(['-s', 'EMU1', 'shell', 'input', 'keyevent', '4']);
+  });
+
+  it('inputText escapes spaces and issues `input text`', async () => {
+    let seen: string[] = [];
+    const e = new DeviceEngine(new AdbClient(async (args) => {
+      seen = args;
+      return Buffer.alloc(0);
+    }));
+    await e.inputText('EMU1', 'hello world');
+    expect(seen).toEqual(['-s', 'EMU1', 'shell', 'input', 'text', 'hello%sworld']);
   });
 });
 
@@ -137,13 +147,36 @@ describe('DeviceEngine app lifecycle', () => {
       ['-s', 'EMU1', 'shell', 'am', 'force-stop', 'com.example.app'],
     );
   });
+
+  it('uninstallApp runs `uninstall <pkg>` with no shell', async () => {
+    let seen: string[] = [];
+    const e = new DeviceEngine(new AdbClient(async (args) => {
+      seen = args;
+      return Buffer.from('Success\n');
+    }));
+    await e.uninstallApp('EMU1', 'com.example.app');
+    expect(seen).toEqual(['-s', 'EMU1', 'uninstall', 'com.example.app']);
+  });
+
+  it('launchApp runs the monkey LAUNCHER intent', async () => {
+    let seen: string[] = [];
+    const e = new DeviceEngine(new AdbClient(async (args) => {
+      seen = args;
+      return Buffer.alloc(0);
+    }));
+    await e.launchApp('EMU1', 'com.example.app');
+    expect(seen).toEqual([
+      '-s', 'EMU1', 'shell', 'monkey', '-p', 'com.example.app',
+      '-c', 'android.intent.category.LAUNCHER', '1',
+    ]);
+  });
 });
 
 describe('DeviceEngine bridge', () => {
   it('startBridge marks a device ready after uiautomator responds', async () => {
     const e = engine([
       {
-        match: argsInclude('-s', 'EMU1', 'shell', 'uiautomator', 'dump'),
+        match: argsInclude('-s', 'EMU1', 'shell', 'uiautomator', 'dump', '/dev/tty'),
         out: '<hierarchy rotation="0"></hierarchy>',
       },
     ]);
@@ -155,7 +188,7 @@ describe('DeviceEngine bridge', () => {
   it('stopBridge clears the recorded status', async () => {
     const e = engine([
       {
-        match: argsInclude('-s', 'EMU1', 'shell', 'uiautomator', 'dump'),
+        match: argsInclude('-s', 'EMU1', 'shell', 'uiautomator', 'dump', '/dev/tty'),
         out: '<hierarchy rotation="0"></hierarchy>',
       },
     ]);

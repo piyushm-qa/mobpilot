@@ -14,6 +14,9 @@ export const KEYCODES: Record<KeyCode, number> = {
 const SPECIAL = /[()<>|;&*\\~"'`$]/g;
 
 /** Escapes text for `adb shell input text`: spaces become %s, shell chars escaped. */
+// Spaces become %s (the token `adb shell input text` uses for a space). A literal
+// "%s" already present in the text is not distinguished from an encoded space —
+// a known, low-severity limitation acceptable for test-automation input.
 export function escapeInputText(text: string): string {
   return text.replace(SPECIAL, (c) => `\\${c}`).replace(/ /g, '%s');
 }
