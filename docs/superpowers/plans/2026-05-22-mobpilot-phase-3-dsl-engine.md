@@ -1113,10 +1113,13 @@ export interface Project {
   tests: string[];   // .mob file names without the extension
 }
 
-/** Rejects path segments that could escape the projects root. */
+// A project id / test name may only be alphanumerics, `_` and `-`. This
+// allowlist rejects empty strings, `.`, `..`, path separators, and anything
+// else that could escape or bypass the projects-root subdirectory mapping.
+const SAFE_SEGMENT = /^[A-Za-z0-9_-]+$/;
+
 function assertSafeSegment(segment: string): void {
-  if (segment.length === 0 || segment.includes('/') || segment.includes('\\')
-      || segment.includes('..')) {
+  if (!SAFE_SEGMENT.test(segment)) {
     throw new Error(`invalid path segment: ${segment}`);
   }
 }
@@ -1129,8 +1132,10 @@ export class ProjectStore {
     let entries;
     try {
       entries = await readdir(this.root, { withFileTypes: true });
-    } catch {
-      return [];   // root does not exist yet
+    } catch (err) {
+      // A missing root is fine (no projects yet); anything else is a real error.
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      return [];
     }
     const projects: Project[] = [];
     for (const entry of entries) {
@@ -1149,8 +1154,8 @@ export class ProjectStore {
   async readScript(projectId: string, name: string): Promise<unknown> {
     assertSafeSegment(projectId);
     assertSafeSegment(name);
-    const path = join(this.root, projectId, `${name}.mob`);
-    return JSON.parse(await readFile(path, 'utf8'));
+    const filePath = join(this.root, projectId, `${name}.mob`);
+    return JSON.parse(await readFile(filePath, 'utf8'));
   }
 }
 ```
