@@ -1,5 +1,6 @@
 import type { Device, DeviceState } from '@mobpilot/shared';
 
+// Unrecognised adb states (recovery, sideload, connecting, …) are treated as offline.
 function toState(raw: string): DeviceState {
   if (raw === 'device' || raw === 'offline' || raw === 'unauthorized') return raw;
   return 'offline';

@@ -29,6 +29,10 @@ describe('parseWmDensity', () => {
     expect(parseWmDensity('Physical density: 420')).toBe(420);
   });
 
+  it('prefers an override density when present', () => {
+    expect(parseWmDensity('Physical density: 420\nOverride density: 240')).toBe(240);
+  });
+
   it('defaults to 0 when absent', () => {
     expect(parseWmDensity('')).toBe(0);
   });
