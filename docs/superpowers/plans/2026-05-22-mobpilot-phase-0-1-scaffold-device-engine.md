@@ -1953,11 +1953,15 @@ export const useDevicesStore = create<DevicesState>((set) => ({
   screenshot: null,
   refresh: async () => {
     set({ loading: true });
-    const [devices, emulators] = await Promise.all([
-      window.mobpilot.listDevices(),
-      window.mobpilot.listEmulators(),
-    ]);
-    set({ devices, emulators, loading: false });
+    try {
+      const [devices, emulators] = await Promise.all([
+        window.mobpilot.listDevices(),
+        window.mobpilot.listEmulators(),
+      ]);
+      set({ devices, emulators });
+    } finally {
+      set({ loading: false });
+    }
   },
   takeScreenshot: async (id: string) => {
     const b64 = await window.mobpilot.screenshot(id);
