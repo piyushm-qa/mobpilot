@@ -93,3 +93,21 @@ describe('HTTP API — DSL', () => {
     await app.close();
   });
 });
+
+describe('HTTP API — agent', () => {
+  it('POST /api/v1/agent/run returns 503 when the agent is not configured', async () => {
+    const app = testServer();
+    const res = await app.inject({
+      method: 'POST', url: '/api/v1/agent/run', payload: { goal: 'test login' },
+    });
+    expect(res.statusCode).toBe(503);
+    await app.close();
+  });
+
+  it('POST /api/v1/dsl/execute returns 400 for a missing body', async () => {
+    const app = testServer();
+    const res = await app.inject({ method: 'POST', url: '/api/v1/dsl/execute' });
+    expect(res.statusCode).toBe(400);
+    await app.close();
+  });
+});

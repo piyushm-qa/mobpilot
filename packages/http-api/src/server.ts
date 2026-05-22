@@ -5,11 +5,14 @@ import { registerDeviceRoutes } from './routes/devices';
 import { registerEmulatorRoutes } from './routes/emulators';
 import { registerStreamRoutes } from './routes/streams';
 import { registerDslRoutes } from './routes/dsl';
+import type { AgentConfig } from '@mobpilot/ai-orchestrator';
+import { registerAgentRoutes } from './routes/agent';
 
 export interface ServerOptions {
   watchIntervalMs?: number;
   metricsIntervalMs?: number;
   projectsRoot?: string;
+  agent?: AgentConfig;
 }
 
 /** Builds the MobPilot HTTP API around a DeviceEngine (does not listen). */
@@ -35,6 +38,7 @@ export function createServer(engine: DeviceEngine, opts: ServerOptions = {}): Fa
   const dslEngine = new DslEngine(engine);
   const projectStore = new ProjectStore(opts.projectsRoot ?? './mobpilot-projects');
   registerDslRoutes(app, dslEngine, projectStore);
+  registerAgentRoutes(app, opts.agent);
 
   return app;
 }
