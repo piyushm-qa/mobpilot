@@ -1120,7 +1120,10 @@ const SAFE_SEGMENT = /^[A-Za-z0-9_-]+$/;
 
 function assertSafeSegment(segment: string): void {
   if (!SAFE_SEGMENT.test(segment)) {
-    throw new Error(`invalid path segment: ${segment}`);
+    // Named so the HTTP layer maps a bad URL segment to 400, not 500.
+    const error = new Error(`invalid path segment: ${segment}`);
+    error.name = 'InvalidSegmentError';
+    throw error;
   }
 }
 
@@ -1155,7 +1158,17 @@ export class ProjectStore {
     assertSafeSegment(projectId);
     assertSafeSegment(name);
     const filePath = join(this.root, projectId, `${name}.mob`);
-    return JSON.parse(await readFile(filePath, 'utf8'));
+    try {
+      return JSON.parse(await readFile(filePath, 'utf8'));
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        // Named so the HTTP layer maps a missing test file to 404.
+        const e = new Error(`test not found: ${projectId}/${name}`);
+        e.name = 'TestNotFoundError';
+        throw e;
+      }
+      throw err;
+    }
   }
 }
 ```
@@ -1322,19 +1335,25 @@ export interface ServerOptions {
 }
 ```
 
-(If `ServerOptions` is currently `export type ServerOptions = StreamOptions;`, replace that line with the interface above. Keep `StreamOptions` imported and still passed to `registerStreamRoutes`.)
+(If `ServerOptions` is currently `export type ServerOptions = StreamOptions;`, replace that line with the interface above. The new `ServerOptions` is structurally a superset of `StreamOptions`, so `opts` is still accepted by `registerStreamRoutes`. Drop the now-unused `type StreamOptions` from the `./routes/streams` import — keep only `registerStreamRoutes`.)
 
-Replace the `setErrorHandler` call so a DSL validation error maps to 400:
+Replace the `setErrorHandler` call so DSL/project errors map to the right status:
 
 ```ts
   app.setErrorHandler((err, _req, reply) => {
-    // Fastify 5 types the error param as `unknown`; narrow before reading .message.
+    // Fastify 5 types the error param as `unknown`; narrow before reading fields.
     const message = err instanceof Error ? err.message : String(err);
-    // DslEngine.execute throws an Error named 'DslValidationError' for a bad .mob script.
-    const isValidation = err instanceof Error && err.name === 'DslValidationError';
-    void reply.status(isValidation ? 400 : 500).send({ error: message });
+    const name = err instanceof Error ? err.name : '';
+    // 400: invalid .mob script or bad path segment. 404: project/test not found.
+    let status = 500;
+    if (name === 'DslValidationError' || name === 'InvalidSegmentError') status = 400;
+    else if (name === 'TestNotFoundError') status = 404;
+    void reply.status(status).send({ error: message });
   });
 ```
+
+`DslEngine.execute` names a bad-script error `DslValidationError`; `ProjectStore`
+names a bad path segment `InvalidSegmentError` and a missing test `TestNotFoundError`.
 
 In `createServer`, after the existing `registerStreamRoutes(app, engine, opts)` line, add:
 
