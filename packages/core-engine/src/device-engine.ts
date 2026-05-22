@@ -1,5 +1,5 @@
 import type { AppInfo, Avd, BridgeStatus, Device, DeviceDetail, KeyCode, Point, UiNode } from '@mobpilot/shared';
-import type { LogLine, LogFilter } from '@mobpilot/shared';
+import type { LogLine, LogFilter, MetricSample } from '@mobpilot/shared';
 import { listAvds as listInstalledAvds, startEmulator as spawnEmulator } from './avd';
 import { AdbClient } from './adb/client';
 import { type LineStreamer, spawnLines } from './adb/stream';
@@ -8,6 +8,8 @@ import { parseGetprop, parseWmSize, parseWmDensity } from './parse/props';
 import { parseUiTree } from './parse/ui-tree';
 import { KEYCODES, escapeInputText } from './parse/input';
 import { parseLogLine, matchesFilter } from './parse/logcat';
+import { parseCpuTotal, parseBattery, parseMeminfoTotal } from './parse/metrics';
+import { delay } from './util';
 
 export class DeviceEngine {
   private readonly bridges = new Map<string, boolean>();
@@ -123,6 +125,32 @@ export class DeviceEngine {
     for await (const raw of source) {
       const line = parseLogLine(raw);
       if (line && matchesFilter(line, filter)) yield line;
+    }
+  }
+
+  async sampleMetrics(id: string, pkg?: string): Promise<MetricSample> {
+    const cpu = parseCpuTotal(await this.adb.shell(id, ['dumpsys', 'cpuinfo']));
+    const battery = parseBattery(await this.adb.shell(id, ['dumpsys', 'battery']));
+    const memoryMb = pkg
+      ? parseMeminfoTotal(await this.adb.shell(id, ['dumpsys', 'meminfo', pkg]))
+      : null;
+    return {
+      timestamp: new Date().toISOString(),
+      cpuPercent: cpu,
+      memoryMb,
+      batteryLevel: battery.level,
+      batteryTemperature: battery.temperature,
+    };
+  }
+
+  async *streamMetrics(
+    id: string,
+    pkg?: string,
+    intervalMs = 1000,
+  ): AsyncGenerator<MetricSample> {
+    while (true) {
+      yield await this.sampleMetrics(id, pkg);
+      await delay(intervalMs);
     }
   }
 }

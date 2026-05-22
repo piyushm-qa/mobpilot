@@ -216,3 +216,42 @@ describe('DeviceEngine.streamLogcat', () => {
     expect(got[0]!.message).toBe('crashed');
   });
 });
+
+describe('DeviceEngine metrics', () => {
+  const cpuOut = '12% TOTAL: 8% user + 3.5% kernel';
+  const batteryOut = 'level: 85\ntemperature: 320\n';
+  const memOut = '   App Summary\n   TOTAL PSS:   152340   TOTAL RSS: 1\n';
+
+  it('sampleMetrics combines cpu, battery and (with a package) memory', async () => {
+    const e = engine([
+      { match: argsInclude('-s', 'EMU1', 'shell', 'dumpsys', 'cpuinfo'), out: cpuOut },
+      { match: argsInclude('-s', 'EMU1', 'shell', 'dumpsys', 'battery'), out: batteryOut },
+      { match: argsInclude('-s', 'EMU1', 'shell', 'dumpsys', 'meminfo'), out: memOut },
+    ]);
+    const sample = await e.sampleMetrics('EMU1', 'com.example.app');
+    expect(sample.cpuPercent).toBe(12);
+    expect(sample.batteryLevel).toBe(85);
+    expect(sample.batteryTemperature).toBe(32);
+    expect(sample.memoryMb).toBe(149);
+    expect(typeof sample.timestamp).toBe('string');
+  });
+
+  it('sampleMetrics reports null memory when no package is given', async () => {
+    const e = engine([
+      { match: argsInclude('-s', 'EMU1', 'shell', 'dumpsys', 'cpuinfo'), out: cpuOut },
+      { match: argsInclude('-s', 'EMU1', 'shell', 'dumpsys', 'battery'), out: batteryOut },
+    ]);
+    const sample = await e.sampleMetrics('EMU1');
+    expect(sample.memoryMb).toBeNull();
+  });
+
+  it('streamMetrics yields samples on the given interval', async () => {
+    const e = engine([
+      { match: argsInclude('-s', 'EMU1', 'shell', 'dumpsys', 'cpuinfo'), out: cpuOut },
+      { match: argsInclude('-s', 'EMU1', 'shell', 'dumpsys', 'battery'), out: batteryOut },
+    ]);
+    const got = await take(e.streamMetrics('EMU1', undefined, 5), 2);
+    expect(got).toHaveLength(2);
+    expect(got[0]!.cpuPercent).toBe(12);
+  });
+});
