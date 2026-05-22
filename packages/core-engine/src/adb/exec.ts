@@ -24,8 +24,9 @@ export const execAdbRunner: AdbRunner = (args) =>
       { encoding: 'buffer', maxBuffer: MAX_BUFFER },
       (err, stdout, stderr) => {
         if (err) {
-          const code = (err as NodeJS.ErrnoException).code ?? null;
-          const detail = stderr.length > 0 ? stderr.toString('utf8').trim() : err.message;
+          const code = err.code ?? null;
+          const stderrText = stderr.toString('utf8').trim();
+          const detail = stderrText.length > 0 ? stderrText : err.message;
           reject(new AdbError(detail, args, code));
           return;
         }
