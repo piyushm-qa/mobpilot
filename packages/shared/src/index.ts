@@ -109,3 +109,5 @@ export type InputCommand =
   | { action: 'swipe'; from: Point; to: Point; durationMs?: number }
   | { action: 'text'; text: string }
   | { action: 'key'; key: KeyCode };
+
+export * from './dsl';
