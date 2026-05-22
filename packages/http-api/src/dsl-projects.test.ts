@@ -53,4 +53,26 @@ describe('project test runs', () => {
     expect(res.json().status).toBe('passed');
     await app.close();
   });
+
+  it('returns 400 for a path-traversal project id', async () => {
+    const app = serverWithProjects();
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/projects/..%2Fetc/tests/launch/run',
+      payload: { deviceId: 'EMU1' },
+    });
+    expect(res.statusCode).toBe(400);
+    await app.close();
+  });
+
+  it('returns 404 for a project test that does not exist', async () => {
+    const app = serverWithProjects();
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/projects/smoke/tests/missing/run',
+      payload: { deviceId: 'EMU1' },
+    });
+    expect(res.statusCode).toBe(404);
+    await app.close();
+  });
 });

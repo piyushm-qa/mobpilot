@@ -14,7 +14,10 @@ const SAFE_SEGMENT = /^[A-Za-z0-9_-]+$/;
 
 function assertSafeSegment(segment: string): void {
   if (!SAFE_SEGMENT.test(segment)) {
-    throw new Error(`invalid path segment: ${segment}`);
+    // Named so the HTTP layer maps a bad URL segment to 400, not 500.
+    const error = new Error(`invalid path segment: ${segment}`);
+    error.name = 'InvalidSegmentError';
+    throw error;
   }
 }
 
@@ -49,6 +52,16 @@ export class ProjectStore {
     assertSafeSegment(projectId);
     assertSafeSegment(name);
     const filePath = join(this.root, projectId, `${name}.mob`);
-    return JSON.parse(await readFile(filePath, 'utf8'));
+    try {
+      return JSON.parse(await readFile(filePath, 'utf8'));
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        // Named so the HTTP layer maps a missing test file to 404.
+        const e = new Error(`test not found: ${projectId}/${name}`);
+        e.name = 'TestNotFoundError';
+        throw e;
+      }
+      throw err;
+    }
   }
 }
