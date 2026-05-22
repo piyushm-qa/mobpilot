@@ -41,5 +41,6 @@ describe('MCP server (end to end)', () => {
     expect(content[0]!.text).toContain('EMU1');
 
     await client.close();
+    await mcp.close();
   });
 });

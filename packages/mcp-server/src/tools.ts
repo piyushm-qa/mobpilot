@@ -77,7 +77,10 @@ export function buildTools(api: ApiClient): McpToolDef[] {
     {
       name: 'uninstall_app',
       description: 'Uninstall an app from a device by package id.',
-      inputShape: { ...deviceId, packageName: z.string() },
+      inputShape: {
+        ...deviceId,
+        packageName: z.string().describe('the app package id to uninstall'),
+      },
       handler: async (a) =>
         text(await api.uninstallApp(a.deviceId as string, a.packageName as string)),
     },
@@ -102,8 +105,8 @@ export function buildTools(api: ApiClient): McpToolDef[] {
       description: 'Run a stored .mob test by project id and test name on a device.',
       inputShape: {
         ...deviceId,
-        projectId: z.string(),
-        testName: z.string(),
+        projectId: z.string().describe('the test project id'),
+        testName: z.string().describe('the .mob test name (without extension)'),
       },
       handler: async (a) =>
         text(await api.runTest(a.projectId as string, a.testName as string, a.deviceId as string)),

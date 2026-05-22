@@ -13,14 +13,23 @@ afterEach(() => {
 /** Starts a stub HTTP server; resolves with its base URL and a request log. */
 async function stub(handler: (method: string, url: string) => unknown): Promise<{
   url: string;
-  seen: Array<{ method: string; url: string }>;
+  seen: Array<{ method: string; url: string; body?: unknown }>;
 }> {
-  const seen: Array<{ method: string; url: string }> = [];
+  const seen: Array<{ method: string; url: string; body?: unknown }> = [];
   server = createServer((req, res) => {
-    seen.push({ method: req.method ?? '', url: req.url ?? '' });
-    const body = handler(req.method ?? '', req.url ?? '');
-    res.setHeader('content-type', 'application/json');
-    res.end(JSON.stringify(body));
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8');
+      seen.push({
+        method: req.method ?? '',
+        url: req.url ?? '',
+        body: raw.length > 0 ? JSON.parse(raw) : undefined,
+      });
+      const body = handler(req.method ?? '', req.url ?? '');
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify(body));
+    });
   });
   await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
   const { port } = server!.address() as AddressInfo;
@@ -40,7 +49,12 @@ describe('ApiClient', () => {
     const client = new ApiClient(url);
     const res = await client.executeDsl('EMU1', { version: 1, name: 'x', steps: [] });
     expect(res).toEqual({ status: 'passed' });
-    expect(seen[0]).toEqual({ method: 'POST', url: '/api/v1/dsl/execute' });
+    expect(seen[0]!.method).toBe('POST');
+    expect(seen[0]!.url).toBe('/api/v1/dsl/execute');
+    expect(seen[0]!.body).toEqual({
+      deviceId: 'EMU1',
+      script: { version: 1, name: 'x', steps: [] },
+    });
   });
 
   it('URL-encodes path parameters', async () => {
