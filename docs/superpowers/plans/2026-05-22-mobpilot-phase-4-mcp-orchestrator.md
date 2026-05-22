@@ -785,7 +785,8 @@ export function parseAgentEvent(line: string): AgentEvent[] {
   } catch {
     return [];
   }
-  if (!isObj(parsed)) return [];
+  // typeof [] === 'object', so reject arrays explicitly.
+  if (!isObj(parsed) || Array.isArray(parsed)) return [];
 
   switch (parsed['type']) {
     case 'system':
