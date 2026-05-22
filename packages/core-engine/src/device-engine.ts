@@ -1,8 +1,9 @@
-import type { Device, DeviceDetail, UiNode } from '@mobpilot/shared';
+import type { Device, DeviceDetail, KeyCode, Point, UiNode } from '@mobpilot/shared';
 import { AdbClient } from './adb/client';
 import { parseDevices } from './parse/devices';
 import { parseGetprop, parseWmSize, parseWmDensity } from './parse/props';
 import { parseUiTree } from './parse/ui-tree';
+import { KEYCODES, escapeInputText } from './parse/input';
 
 export class DeviceEngine {
   constructor(private readonly adb: AdbClient = new AdbClient()) {}
@@ -37,5 +38,25 @@ export class DeviceEngine {
   async uiTree(id: string): Promise<UiNode> {
     const xml = await this.adb.shell(id, ['uiautomator', 'dump', '/dev/tty']);
     return parseUiTree(xml);
+  }
+
+  async tap(id: string, x: number, y: number): Promise<void> {
+    await this.adb.shell(id, ['input', 'tap', String(x), String(y)]);
+  }
+
+  async swipe(id: string, from: Point, to: Point, durationMs = 300): Promise<void> {
+    await this.adb.shell(id, [
+      'input', 'swipe',
+      String(from.x), String(from.y), String(to.x), String(to.y),
+      String(durationMs),
+    ]);
+  }
+
+  async inputText(id: string, text: string): Promise<void> {
+    await this.adb.shell(id, ['input', 'text', escapeInputText(text)]);
+  }
+
+  async pressKey(id: string, key: KeyCode): Promise<void> {
+    await this.adb.shell(id, ['input', 'keyevent', String(KEYCODES[key])]);
   }
 }

@@ -64,3 +64,37 @@ describe('DeviceEngine.uiTree', () => {
     expect(root.children[0]!.clickable).toBe(true);
   });
 });
+
+describe('DeviceEngine gestures', () => {
+  it('tap issues `input tap x y`', async () => {
+    let seen: string[] = [];
+    const e = new DeviceEngine(new AdbClient(async (args) => {
+      seen = args;
+      return Buffer.alloc(0);
+    }));
+    await e.tap('EMU1', 12, 34);
+    expect(seen).toEqual(['-s', 'EMU1', 'shell', 'input', 'tap', '12', '34']);
+  });
+
+  it('swipe issues `input swipe` with a duration', async () => {
+    let seen: string[] = [];
+    const e = new DeviceEngine(new AdbClient(async (args) => {
+      seen = args;
+      return Buffer.alloc(0);
+    }));
+    await e.swipe('EMU1', { x: 1, y: 2 }, { x: 3, y: 4 }, 250);
+    expect(seen).toEqual(
+      ['-s', 'EMU1', 'shell', 'input', 'swipe', '1', '2', '3', '4', '250'],
+    );
+  });
+
+  it('pressKey maps a named key to its keyevent code', async () => {
+    let seen: string[] = [];
+    const e = new DeviceEngine(new AdbClient(async (args) => {
+      seen = args;
+      return Buffer.alloc(0);
+    }));
+    await e.pressKey('EMU1', 'BACK');
+    expect(seen).toEqual(['-s', 'EMU1', 'shell', 'input', 'keyevent', '4']);
+  });
+});
