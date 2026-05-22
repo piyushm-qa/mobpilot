@@ -1,0 +1,35 @@
+import { execFile } from 'node:child_process';
+
+const MAX_BUFFER = 64 * 1024 * 1024;
+
+export class AdbError extends Error {
+  constructor(
+    message: string,
+    readonly args: string[],
+    readonly code: number | string | null,
+  ) {
+    super(message);
+    this.name = 'AdbError';
+  }
+}
+
+/** Runs `adb <args>` and resolves with raw stdout bytes; rejects with AdbError. */
+export type AdbRunner = (args: string[]) => Promise<Buffer>;
+
+export const execAdbRunner: AdbRunner = (args) =>
+  new Promise<Buffer>((resolve, reject) => {
+    execFile(
+      'adb',
+      args,
+      { encoding: 'buffer', maxBuffer: MAX_BUFFER },
+      (err, stdout, stderr) => {
+        if (err) {
+          const code = (err as NodeJS.ErrnoException).code ?? null;
+          const detail = stderr.length > 0 ? stderr.toString('utf8').trim() : err.message;
+          reject(new AdbError(detail, args, code));
+          return;
+        }
+        resolve(stdout);
+      },
+    );
+  });
