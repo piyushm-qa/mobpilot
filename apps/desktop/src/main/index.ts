@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { app, BrowserWindow } from 'electron';
 import type { FastifyInstance } from 'fastify';
@@ -37,7 +37,18 @@ void app.whenReady().then(() => {
   // a bind failure is logged but must not prevent the UI from opening.
   const projectsRoot = join(app.getPath('userData'), 'projects');
   mkdirSync(projectsRoot, { recursive: true });
-  startServer(engine, 8686, { projectsRoot })
+  // The mobpilot-mcp server must be built (`npm run build`); its path can be
+  // overridden via MOBPILOT_MCP_PATH (packaging wires this properly in a later phase).
+  const mcpServerPath = process.env['MOBPILOT_MCP_PATH']
+    ?? resolve(app.getAppPath(), '../../packages/mcp-server/dist/index.js');
+  startServer(engine, 8686, {
+    projectsRoot,
+    agent: {
+      claudeBin: process.env['MOBPILOT_CLAUDE_BIN'] ?? 'claude',
+      mcpServerPath,
+      apiBaseUrl: 'http://127.0.0.1:8686',
+    },
+  })
     .then((srv) => {
       httpServer = srv;
       console.log('MobPilot HTTP API listening on http://127.0.0.1:8686');

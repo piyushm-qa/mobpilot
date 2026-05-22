@@ -94,9 +94,12 @@ This package is compiled to `dist/` and run by `node`, so it emits real JS.
     "rootDir": "src",
     "noEmit": false
   },
-  "include": ["src"]
+  "include": ["src"],
+  "exclude": ["src/**/*.test.ts"]
 }
 ```
+
+`exclude` keeps `.test.ts` files out of the `dist/` build (they import `vitest`, a dev-only dependency).
 
 - [ ] **Step 3: Create a placeholder `packages/mcp-server/src/index.ts`**
 
@@ -782,7 +785,8 @@ export function parseAgentEvent(line: string): AgentEvent[] {
   } catch {
     return [];
   }
-  if (!isObj(parsed)) return [];
+  // typeof [] === 'object', so reject arrays explicitly.
+  if (!isObj(parsed) || Array.isArray(parsed)) return [];
 
   switch (parsed['type']) {
     case 'system':

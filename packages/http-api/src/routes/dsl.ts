@@ -8,7 +8,15 @@ export function registerDslRoutes(
 ): void {
   app.post<{ Body: { deviceId: string; script: unknown } }>(
     '/api/v1/dsl/execute',
-    (req) => dslEngine.execute(req.body.deviceId, req.body.script),
+    (req) => {
+      const body = req.body;
+      if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+        const err = new Error('request body must be a JSON object with deviceId and script');
+        err.name = 'DslValidationError';
+        throw err;
+      }
+      return dslEngine.execute(body.deviceId, body.script);
+    },
   );
 
   app.get('/api/v1/projects', () => projectStore.listProjects());
