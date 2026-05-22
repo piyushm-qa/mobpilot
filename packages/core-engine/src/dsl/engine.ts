@@ -1,8 +1,9 @@
 import type {
-  KeyCode, MobScript, Point, RunResult, Step, StepResult, UiNode,
+  KeyCode, MobScript, Point, Predicate, RunResult, Step, StepResult, UiNode,
 } from '@mobpilot/shared';
 import { mobScriptSchema } from '@mobpilot/shared';
 import { delay } from '../util';
+import { findNodes, center } from './predicate';
 import { substituteParams } from './substitute';
 
 /** The subset of DeviceEngine that the DslEngine drives. */
@@ -68,6 +69,14 @@ export class DslEngine {
     };
   }
 
+  /** Returns the first node matching the predicate, or throws. */
+  private async resolveOne(deviceId: string, predicate: Predicate): Promise<UiNode> {
+    const matches = findNodes(await this.engine.uiTree(deviceId), predicate);
+    const node = matches[0];
+    if (!node) throw new Error(`no node matched predicate ${JSON.stringify(predicate)}`);
+    return node;
+  }
+
   /** Executes a single step's action; throws on failure. */
   private async dispatch(deviceId: string, step: Step): Promise<void> {
     switch (step.action) {
@@ -81,6 +90,25 @@ export class DslEngine {
         return this.engine.swipe(deviceId, step.from, step.to, step.durationMs);
       case 'delay':
         return delay(step.ms);
+      case 'tap': {
+        if (step.x !== undefined && step.y !== undefined) {
+          return this.engine.tap(deviceId, step.x, step.y);
+        }
+        if (!step.predicate) {
+          throw new Error('tap requires a predicate or x/y coordinates');
+        }
+        const node = await this.resolveOne(deviceId, step.predicate);
+        const point = center(node.bounds);
+        return this.engine.tap(deviceId, point.x, point.y);
+      }
+      case 'type': {
+        if (step.predicate) {
+          const node = await this.resolveOne(deviceId, step.predicate);
+          const point = center(node.bounds);
+          await this.engine.tap(deviceId, point.x, point.y);
+        }
+        return this.engine.inputText(deviceId, step.text);
+      }
       default:
         throw new Error(`DSL action not implemented: ${step.action}`);
     }

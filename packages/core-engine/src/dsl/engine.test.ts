@@ -104,3 +104,53 @@ describe('DslEngine — failure strategies', () => {
     expect(attempts).toBe(3);
   });
 });
+
+describe('DslEngine — predicate actions', () => {
+  const tree = uiNode({
+    children: [
+      uiNode({ text: 'Sign in', bounds: { x: 0, y: 0, width: 200, height: 100 } }),
+      uiNode({ resourceId: 'user', bounds: { x: 0, y: 200, width: 100, height: 50 } }),
+    ],
+  });
+
+  it('tap resolves a predicate to the matched node centre', async () => {
+    const { ctrl, calls } = fakeController(tree);
+    const engine = new DslEngine(ctrl);
+    const result = await engine.execute('EMU1', {
+      version: 1, name: 'x',
+      steps: [{ action: 'tap', predicate: { text: 'Sign in' } }],
+    });
+    expect(result.status).toBe('passed');
+    expect(calls).toContain('tap:100,50');
+  });
+
+  it('tap uses explicit coordinates when given', async () => {
+    const { ctrl, calls } = fakeController(tree);
+    const engine = new DslEngine(ctrl);
+    await engine.execute('EMU1', {
+      version: 1, name: 'x', steps: [{ action: 'tap', x: 7, y: 9 }],
+    });
+    expect(calls).toContain('tap:7,9');
+  });
+
+  it('tap fails when the predicate matches nothing', async () => {
+    const { ctrl } = fakeController(tree);
+    const engine = new DslEngine(ctrl);
+    const result = await engine.execute('EMU1', {
+      version: 1, name: 'x',
+      steps: [{ action: 'tap', predicate: { text: 'Missing' } }],
+    });
+    expect(result.status).toBe('failed');
+    expect(result.steps[0]!.error).toContain('no node matched');
+  });
+
+  it('type taps the predicate node then inputs text', async () => {
+    const { ctrl, calls } = fakeController(tree);
+    const engine = new DslEngine(ctrl);
+    await engine.execute('EMU1', {
+      version: 1, name: 'x',
+      steps: [{ action: 'type', predicate: { resourceId: 'user' }, text: 'hello' }],
+    });
+    expect(calls).toEqual(['tap:50,225', 'text:hello']);
+  });
+});
