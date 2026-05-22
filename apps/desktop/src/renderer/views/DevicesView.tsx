@@ -54,6 +54,9 @@ export function DevicesView(): JSX.Element {
         <h3 className="mb-2 mt-6 text-sm font-semibold text-slate-300">
           Emulators
         </h3>
+        {emulators.length === 0 && !loading && (
+          <p className="text-sm text-slate-400">No emulators configured.</p>
+        )}
         <ul className="space-y-2">
           {emulators.map((e) => (
             <li
