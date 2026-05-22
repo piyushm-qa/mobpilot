@@ -56,3 +56,40 @@ describe('HTTP API', () => {
     await app.close();
   });
 });
+
+describe('HTTP API — DSL', () => {
+  it('POST /api/v1/dsl/execute runs a script and returns a RunResult', async () => {
+    const app = testServer();
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/dsl/execute',
+      payload: {
+        deviceId: 'EMU1',
+        script: { version: 1, name: 'noop', steps: [{ action: 'delay', ms: 1 }] },
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().status).toBe('passed');
+    expect(res.json().name).toBe('noop');
+    await app.close();
+  });
+
+  it('maps an invalid script to a 400', async () => {
+    const app = testServer();
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/dsl/execute',
+      payload: { deviceId: 'EMU1', script: { version: 1, name: 'x', steps: [{ action: 'fly' }] } },
+    });
+    expect(res.statusCode).toBe(400);
+    await app.close();
+  });
+
+  it('GET /api/v1/projects returns an array', async () => {
+    const app = testServer();
+    const res = await app.inject({ method: 'GET', url: '/api/v1/projects' });
+    expect(res.statusCode).toBe(200);
+    expect(Array.isArray(res.json())).toBe(true);
+    await app.close();
+  });
+});
