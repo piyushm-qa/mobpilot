@@ -10,7 +10,7 @@ export function registerDslRoutes(
     '/api/v1/dsl/execute',
     (req) => {
       const body = req.body;
-      if (body === null || typeof body !== 'object') {
+      if (body === null || typeof body !== 'object' || Array.isArray(body)) {
         const err = new Error('request body must be a JSON object with deviceId and script');
         err.name = 'DslValidationError';
         throw err;

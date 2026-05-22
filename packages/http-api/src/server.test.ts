@@ -3,8 +3,8 @@ import { DeviceEngine, AdbClient } from '@mobpilot/core-engine';
 import { fakeRunner, argsInclude } from '@mobpilot/core-engine/src/adb/test-utils';
 import { createServer } from './server';
 
-function testServer() {
-  const engine = new DeviceEngine(
+function testEngine() {
+  return new DeviceEngine(
     new AdbClient(
       fakeRunner([
         {
@@ -14,7 +14,10 @@ function testServer() {
       ]),
     ),
   );
-  return createServer(engine, {});
+}
+
+function testServer(opts: Parameters<typeof createServer>[1] = {}) {
+  return createServer(testEngine(), opts);
 }
 
 describe('HTTP API', () => {
@@ -92,6 +95,13 @@ describe('HTTP API — DSL', () => {
     expect(Array.isArray(res.json())).toBe(true);
     await app.close();
   });
+
+  it('POST /api/v1/dsl/execute returns 400 for a missing body', async () => {
+    const app = testServer();
+    const res = await app.inject({ method: 'POST', url: '/api/v1/dsl/execute' });
+    expect(res.statusCode).toBe(400);
+    await app.close();
+  });
 });
 
 describe('HTTP API — agent', () => {
@@ -104,9 +114,13 @@ describe('HTTP API — agent', () => {
     await app.close();
   });
 
-  it('POST /api/v1/dsl/execute returns 400 for a missing body', async () => {
-    const app = testServer();
-    const res = await app.inject({ method: 'POST', url: '/api/v1/dsl/execute' });
+  it('POST /api/v1/agent/run returns 400 for an empty goal when configured', async () => {
+    const app = createServer(testEngine(), {
+      agent: { claudeBin: 'claude', mcpServerPath: '/tmp/mcp.js', apiBaseUrl: 'http://127.0.0.1:8686' },
+    });
+    const res = await app.inject({
+      method: 'POST', url: '/api/v1/agent/run', payload: { goal: '   ' },
+    });
     expect(res.statusCode).toBe(400);
     await app.close();
   });

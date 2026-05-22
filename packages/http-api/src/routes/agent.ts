@@ -21,6 +21,6 @@ export function registerAgentRoutes(
       return;
     }
     reply.hijack();
-    void sendSse(reply, runAgent(goal, agentConfig));
+    void sendSse(reply, runAgent(goal.trim(), agentConfig));
   });
 }
