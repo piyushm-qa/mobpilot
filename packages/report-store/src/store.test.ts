@@ -28,10 +28,12 @@ describe('ReportStore', () => {
   it('save() writes a record and returns it with an id and savedAt', async () => {
     const store = new ReportStore(root);
     const record = await store.save('dsl', 'EMU1', result('a', 'passed'));
-    expect(record.id).toMatch(/[0-9a-f-]+/);
+    expect(record.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
     expect(record.kind).toBe('dsl');
     expect(record.deviceId).toBe('EMU1');
     expect(typeof record.savedAt).toBe('string');
+    const fromDisk = await store.get(record.id);
+    expect(fromDisk?.result.name).toBe('a');
   });
 
   it('list() returns summaries newest-first', async () => {

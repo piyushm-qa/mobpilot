@@ -31,8 +31,15 @@ describe('renderHtmlReport', () => {
   });
 
   it('HTML-escapes user-controlled text to prevent injection', () => {
-    const html = renderHtmlReport(record);
+    const evil: RunRecord = {
+      ...record,
+      deviceId: '"><img src=x>',
+      result: { ...record.result, name: '<script>alert(1)</script>' },
+    };
+    const html = renderHtmlReport(evil);
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(html).not.toContain('<script>alert(1)</script>');
     expect(html).toContain('no node matched &lt;b&gt;x&lt;/b&gt;');
-    expect(html).not.toContain('<b>x</b>');
+    expect(html).toContain('&quot;&gt;&lt;img src=x&gt;');
   });
 });
