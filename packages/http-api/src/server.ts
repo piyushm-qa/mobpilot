@@ -1,24 +1,40 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { DeviceEngine } from '@mobpilot/core-engine';
+import { DslEngine, ProjectStore } from '@mobpilot/core-engine';
 import { registerDeviceRoutes } from './routes/devices';
 import { registerEmulatorRoutes } from './routes/emulators';
-import { registerStreamRoutes, type StreamOptions } from './routes/streams';
+import { registerStreamRoutes } from './routes/streams';
+import { registerDslRoutes } from './routes/dsl';
 
-export type ServerOptions = StreamOptions;
+export interface ServerOptions {
+  watchIntervalMs?: number;
+  metricsIntervalMs?: number;
+  projectsRoot?: string;
+}
 
 /** Builds the MobPilot HTTP API around a DeviceEngine (does not listen). */
 export function createServer(engine: DeviceEngine, opts: ServerOptions = {}): FastifyInstance {
   const app = Fastify({ logger: false });
 
   app.setErrorHandler((err, _req, reply) => {
+    // Fastify 5 types the error param as `unknown`; narrow before reading fields.
     const message = err instanceof Error ? err.message : String(err);
-    void reply.status(500).send({ error: message });
+    const name = err instanceof Error ? err.name : '';
+    // 400: invalid .mob script or bad path segment. 404: project/test not found.
+    let status = 500;
+    if (name === 'DslValidationError' || name === 'InvalidSegmentError') status = 400;
+    else if (name === 'TestNotFoundError') status = 404;
+    void reply.status(status).send({ error: message });
   });
 
   app.get('/api/v1/health', () => ({ status: 'ok' }));
   registerDeviceRoutes(app, engine);
   registerEmulatorRoutes(app, engine);
   registerStreamRoutes(app, engine, opts);
+
+  const dslEngine = new DslEngine(engine);
+  const projectStore = new ProjectStore(opts.projectsRoot ?? './mobpilot-projects');
+  registerDslRoutes(app, dslEngine, projectStore);
 
   return app;
 }

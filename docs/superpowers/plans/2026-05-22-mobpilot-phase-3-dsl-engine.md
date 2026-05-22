@@ -635,14 +635,15 @@ export class DslEngine {
       throw error;
     }
     const script: MobScript = substituteParams(parsed.data);
-    const startedAt = new Date().toISOString();
     const t0 = Date.now();
+    const startedAt = new Date(t0).toISOString();
     const steps: StepResult[] = [];
     for (const step of script.steps) {
       const result = await this.runStep(deviceId, step);
       steps.push(result);
-      const strategy = step.onFailure?.strategy ?? 'abort';
-      if (result.status === 'failed' && strategy === 'abort') break;
+      // A 'failed' status only occurs for the abort/retry strategies (skip
+      // yields 'skipped'); a genuine failure stops the run.
+      if (result.status === 'failed') break;
     }
     const status = steps.some((s) => s.status === 'failed') ? 'failed' : 'passed';
     return { name: script.name, status, steps, startedAt, durationMs: Date.now() - t0 };
@@ -688,7 +689,11 @@ export class DslEngine {
       case 'delay':
         return delay(step.ms);
       default:
-        throw new Error(`DSL action not implemented: ${step.action}`);
+        // Unreachable after zod validation; the cast keeps it type-safe once
+        // the switch covers every action (`step` narrows to `never`).
+        throw new Error(
+          `DSL action not implemented: ${(step as { action: string }).action}`,
+        );
     }
   }
 }
@@ -1020,10 +1025,13 @@ Add these three `case`s to the `dispatch` switch, before `default:`:
 Run: `npx vitest run packages/core-engine/src/dsl/engine.test.ts`
 Expected: PASS (13 tests).
 
-- [ ] **Step 5: Run the full core-engine suite**
+- [ ] **Step 5: Run the full core-engine suite and type-check**
 
 Run: `npx vitest run packages/core-engine`
 Expected: PASS — all suites green.
+
+Run: `npx tsc --noEmit -p packages/core-engine/tsconfig.json`
+Expected: no output, exit 0.
 
 - [ ] **Step 6: Commit**
 
@@ -1105,11 +1113,17 @@ export interface Project {
   tests: string[];   // .mob file names without the extension
 }
 
-/** Rejects path segments that could escape the projects root. */
+// A project id / test name may only be alphanumerics, `_` and `-`. This
+// allowlist rejects empty strings, `.`, `..`, path separators, and anything
+// else that could escape or bypass the projects-root subdirectory mapping.
+const SAFE_SEGMENT = /^[A-Za-z0-9_-]+$/;
+
 function assertSafeSegment(segment: string): void {
-  if (segment.length === 0 || segment.includes('/') || segment.includes('\\')
-      || segment.includes('..')) {
-    throw new Error(`invalid path segment: ${segment}`);
+  if (!SAFE_SEGMENT.test(segment)) {
+    // Named so the HTTP layer maps a bad URL segment to 400, not 500.
+    const error = new Error(`invalid path segment: ${segment}`);
+    error.name = 'InvalidSegmentError';
+    throw error;
   }
 }
 
@@ -1121,8 +1135,10 @@ export class ProjectStore {
     let entries;
     try {
       entries = await readdir(this.root, { withFileTypes: true });
-    } catch {
-      return [];   // root does not exist yet
+    } catch (err) {
+      // A missing root is fine (no projects yet); anything else is a real error.
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      return [];
     }
     const projects: Project[] = [];
     for (const entry of entries) {
@@ -1141,8 +1157,18 @@ export class ProjectStore {
   async readScript(projectId: string, name: string): Promise<unknown> {
     assertSafeSegment(projectId);
     assertSafeSegment(name);
-    const path = join(this.root, projectId, `${name}.mob`);
-    return JSON.parse(await readFile(path, 'utf8'));
+    const filePath = join(this.root, projectId, `${name}.mob`);
+    try {
+      return JSON.parse(await readFile(filePath, 'utf8'));
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        // Named so the HTTP layer maps a missing test file to 404.
+        const e = new Error(`test not found: ${projectId}/${name}`);
+        e.name = 'TestNotFoundError';
+        throw e;
+      }
+      throw err;
+    }
   }
 }
 ```
@@ -1309,19 +1335,25 @@ export interface ServerOptions {
 }
 ```
 
-(If `ServerOptions` is currently `export type ServerOptions = StreamOptions;`, replace that line with the interface above. Keep `StreamOptions` imported and still passed to `registerStreamRoutes`.)
+(If `ServerOptions` is currently `export type ServerOptions = StreamOptions;`, replace that line with the interface above. The new `ServerOptions` is structurally a superset of `StreamOptions`, so `opts` is still accepted by `registerStreamRoutes`. Drop the now-unused `type StreamOptions` from the `./routes/streams` import — keep only `registerStreamRoutes`.)
 
-Replace the `setErrorHandler` call so a DSL validation error maps to 400:
+Replace the `setErrorHandler` call so DSL/project errors map to the right status:
 
 ```ts
   app.setErrorHandler((err, _req, reply) => {
-    // Fastify 5 types the error param as `unknown`; narrow before reading .message.
+    // Fastify 5 types the error param as `unknown`; narrow before reading fields.
     const message = err instanceof Error ? err.message : String(err);
-    // DslEngine.execute throws an Error named 'DslValidationError' for a bad .mob script.
-    const isValidation = err instanceof Error && err.name === 'DslValidationError';
-    void reply.status(isValidation ? 400 : 500).send({ error: message });
+    const name = err instanceof Error ? err.name : '';
+    // 400: invalid .mob script or bad path segment. 404: project/test not found.
+    let status = 500;
+    if (name === 'DslValidationError' || name === 'InvalidSegmentError') status = 400;
+    else if (name === 'TestNotFoundError') status = 404;
+    void reply.status(status).send({ error: message });
   });
 ```
+
+`DslEngine.execute` names a bad-script error `DslValidationError`; `ProjectStore`
+names a bad path segment `InvalidSegmentError` and a missing test `TestNotFoundError`.
 
 In `createServer`, after the existing `registerStreamRoutes(app, engine, opts)` line, add:
 

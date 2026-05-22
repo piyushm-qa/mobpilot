@@ -1,3 +1,5 @@
+import type { KeyCode } from './dsl';
+
 export type Platform = 'android';
 
 export type DeviceState = 'device' | 'offline' | 'unauthorized';
@@ -52,10 +54,6 @@ export interface AppInfo {
   packageName: string;
 }
 
-export type KeyCode =
-  | 'HOME' | 'BACK' | 'MENU' | 'POWER'
-  | 'VOLUME_UP' | 'VOLUME_DOWN' | 'ENTER' | 'APP_SWITCH';
-
 export interface BridgeStatus {
   deviceId: string;
   ready: boolean;
@@ -109,3 +107,5 @@ export type InputCommand =
   | { action: 'swipe'; from: Point; to: Point; durationMs?: number }
   | { action: 'text'; text: string }
   | { action: 'key'; key: KeyCode };
+
+export * from './dsl';
