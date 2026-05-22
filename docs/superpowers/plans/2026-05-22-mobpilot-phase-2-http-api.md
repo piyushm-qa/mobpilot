@@ -1443,16 +1443,21 @@ function createWindow(): void {
   }
 }
 
-void app.whenReady().then(async () => {
+void app.whenReady().then(() => {
   // One DeviceEngine instance backs both the IPC layer and the HTTP API.
   const engine = new DeviceEngine();
   registerIpc(engine);
-  try {
-    httpServer = await startServer(engine);
-  } catch (err) {
-    console.error('Failed to start MobPilot HTTP API:', err);
-  }
   createWindow();
+  // Start the HTTP API in the background so the window appears immediately;
+  // a bind failure is logged but must not prevent the UI from opening.
+  startServer(engine)
+    .then((srv) => {
+      httpServer = srv;
+      console.log('MobPilot HTTP API listening on http://127.0.0.1:8686');
+    })
+    .catch((err: unknown) => {
+      console.error('Failed to start MobPilot HTTP API:', err);
+    });
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
