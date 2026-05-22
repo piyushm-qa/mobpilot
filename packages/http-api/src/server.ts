@@ -11,7 +11,8 @@ export function createServer(engine: DeviceEngine, opts: ServerOptions = {}): Fa
   const app = Fastify({ logger: false });
 
   app.setErrorHandler((err, _req, reply) => {
-    void reply.status(500).send({ error: err.message });
+    const message = err instanceof Error ? err.message : String(err);
+    void reply.status(500).send({ error: message });
   });
 
   app.get('/api/v1/health', () => ({ status: 'ok' }));
