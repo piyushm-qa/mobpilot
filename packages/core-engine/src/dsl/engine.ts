@@ -151,7 +151,9 @@ export class DslEngine {
         return;
       }
       default:
-        throw new Error(`DSL action not implemented: ${step.action}`);
+        throw new Error(
+          `DSL action not implemented: ${(step as { action: string }).action}`,
+        );
     }
   }
 }
