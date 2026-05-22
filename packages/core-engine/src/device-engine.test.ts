@@ -98,3 +98,43 @@ describe('DeviceEngine gestures', () => {
     expect(seen).toEqual(['-s', 'EMU1', 'shell', 'input', 'keyevent', '4']);
   });
 });
+
+describe('DeviceEngine.listApps', () => {
+  it('parses `pm list packages` output, stripping the prefix', async () => {
+    const e = engine([
+      {
+        match: argsInclude('-s', 'EMU1', 'shell', 'pm', 'list', 'packages'),
+        out: 'package:com.android.settings\npackage:com.example.app\n',
+      },
+    ]);
+    const apps = await e.listApps('EMU1');
+    expect(apps).toEqual([
+      { packageName: 'com.android.settings' },
+      { packageName: 'com.example.app' },
+    ]);
+  });
+});
+
+describe('DeviceEngine app lifecycle', () => {
+  it('installApp runs `install -r <apk>`', async () => {
+    let seen: string[] = [];
+    const e = new DeviceEngine(new AdbClient(async (args) => {
+      seen = args;
+      return Buffer.from('Success\n');
+    }));
+    await e.installApp('EMU1', '/tmp/app.apk');
+    expect(seen).toEqual(['-s', 'EMU1', 'install', '-r', '/tmp/app.apk']);
+  });
+
+  it('killApp runs `am force-stop <pkg>`', async () => {
+    let seen: string[] = [];
+    const e = new DeviceEngine(new AdbClient(async (args) => {
+      seen = args;
+      return Buffer.alloc(0);
+    }));
+    await e.killApp('EMU1', 'com.example.app');
+    expect(seen).toEqual(
+      ['-s', 'EMU1', 'shell', 'am', 'force-stop', 'com.example.app'],
+    );
+  });
+});

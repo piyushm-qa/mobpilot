@@ -1,4 +1,4 @@
-import type { Device, DeviceDetail, KeyCode, Point, UiNode } from '@mobpilot/shared';
+import type { AppInfo, Device, DeviceDetail, KeyCode, Point, UiNode } from '@mobpilot/shared';
 import { AdbClient } from './adb/client';
 import { parseDevices } from './parse/devices';
 import { parseGetprop, parseWmSize, parseWmDensity } from './parse/props';
@@ -58,5 +58,32 @@ export class DeviceEngine {
 
   async pressKey(id: string, key: KeyCode): Promise<void> {
     await this.adb.shell(id, ['input', 'keyevent', String(KEYCODES[key])]);
+  }
+
+  async listApps(id: string): Promise<AppInfo[]> {
+    const out = await this.adb.shell(id, ['pm', 'list', 'packages']);
+    return out
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l.startsWith('package:'))
+      .map((l) => ({ packageName: l.slice('package:'.length) }));
+  }
+
+  async installApp(id: string, apkPath: string): Promise<void> {
+    await this.adb.run(['-s', id, 'install', '-r', apkPath]);
+  }
+
+  async uninstallApp(id: string, pkg: string): Promise<void> {
+    await this.adb.run(['-s', id, 'uninstall', pkg]);
+  }
+
+  async launchApp(id: string, pkg: string): Promise<void> {
+    await this.adb.shell(id, [
+      'monkey', '-p', pkg, '-c', 'android.intent.category.LAUNCHER', '1',
+    ]);
+  }
+
+  async killApp(id: string, pkg: string): Promise<void> {
+    await this.adb.shell(id, ['am', 'force-stop', pkg]);
   }
 }
