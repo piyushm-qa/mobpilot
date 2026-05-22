@@ -30,14 +30,15 @@ export class DslEngine {
       throw error;
     }
     const script: MobScript = substituteParams(parsed.data);
-    const startedAt = new Date().toISOString();
     const t0 = Date.now();
+    const startedAt = new Date(t0).toISOString();
     const steps: StepResult[] = [];
     for (const step of script.steps) {
       const result = await this.runStep(deviceId, step);
       steps.push(result);
-      const strategy = step.onFailure?.strategy ?? 'abort';
-      if (result.status === 'failed' && strategy === 'abort') break;
+      // A 'failed' status only occurs for the abort/retry strategies (skip
+      // yields 'skipped'); a genuine failure stops the run.
+      if (result.status === 'failed') break;
     }
     const status = steps.some((s) => s.status === 'failed') ? 'failed' : 'passed';
     return { name: script.name, status, steps, startedAt, durationMs: Date.now() - t0 };

@@ -688,7 +688,11 @@ export class DslEngine {
       case 'delay':
         return delay(step.ms);
       default:
-        throw new Error(`DSL action not implemented: ${step.action}`);
+        // Unreachable after zod validation; the cast keeps it type-safe once
+        // the switch covers every action (`step` narrows to `never`).
+        throw new Error(
+          `DSL action not implemented: ${(step as { action: string }).action}`,
+        );
     }
   }
 }
@@ -1020,10 +1024,13 @@ Add these three `case`s to the `dispatch` switch, before `default:`:
 Run: `npx vitest run packages/core-engine/src/dsl/engine.test.ts`
 Expected: PASS (13 tests).
 
-- [ ] **Step 5: Run the full core-engine suite**
+- [ ] **Step 5: Run the full core-engine suite and type-check**
 
 Run: `npx vitest run packages/core-engine`
 Expected: PASS — all suites green.
+
+Run: `npx tsc --noEmit -p packages/core-engine/tsconfig.json`
+Expected: no output, exit 0.
 
 - [ ] **Step 6: Commit**
 

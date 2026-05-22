@@ -42,6 +42,16 @@ describe('DslEngine — simple actions', () => {
     expect(calls).toEqual(['launch:com.example', 'key:BACK', 'swipe:1,2->3,4']);
   });
 
+  it('runs kill_app', async () => {
+    const { ctrl, calls } = fakeController();
+    const engine = new DslEngine(ctrl);
+    const result = await engine.execute('EMU1', {
+      version: 1, name: 'x', steps: [{ action: 'kill_app', package: 'com.example' }],
+    });
+    expect(result.status).toBe('passed');
+    expect(calls).toEqual(['kill:com.example']);
+  });
+
   it('rejects an invalid script', async () => {
     const { ctrl } = fakeController();
     const engine = new DslEngine(ctrl);
@@ -82,6 +92,23 @@ describe('DslEngine — failure strategies', () => {
     });
     expect(result.status).toBe('passed');
     expect(result.steps.map((s) => s.status)).toEqual(['skipped', 'passed']);
+  });
+
+  it('retry exhaustion fails the step and aborts the run', async () => {
+    const { ctrl } = fakeController();
+    ctrl.launchApp = async () => { throw new Error('always fails'); };
+    const engine = new DslEngine(ctrl);
+    const result = await engine.execute('EMU1', {
+      version: 1, name: 'x',
+      steps: [
+        { action: 'open_app', package: 'a',
+          onFailure: { strategy: 'retry', max: 2, backoffMs: 0 } },
+        { action: 'press_key', key: 'HOME' },
+      ],
+    });
+    expect(result.status).toBe('failed');
+    expect(result.steps).toHaveLength(1);
+    expect(result.steps[0]!.status).toBe('failed');
   });
 
   it('retry re-attempts a step until it succeeds', async () => {
