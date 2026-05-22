@@ -40,4 +40,10 @@ describe('ProjectStore', () => {
     await expect(store.readScript('../etc', 'login')).rejects.toThrow('invalid');
     await expect(store.readScript('checkout', '../../secret')).rejects.toThrow('invalid');
   });
+
+  it('rejects a bare "." segment that would bypass the project subdir', async () => {
+    const store = new ProjectStore(root);
+    await expect(store.readScript('.', 'login')).rejects.toThrow('invalid');
+    await expect(store.readScript('checkout', '.')).rejects.toThrow('invalid');
+  });
 });
