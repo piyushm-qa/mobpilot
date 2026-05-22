@@ -1050,6 +1050,7 @@ Expected: FAIL — cannot find module `./devices`.
 ```ts
 import type { Device, DeviceState } from '@mobpilot/shared';
 
+// Unrecognised adb states (recovery, sideload, connecting, …) are treated as offline.
 function toState(raw: string): DeviceState {
   if (raw === 'device' || raw === 'offline' || raw === 'unauthorized') return raw;
   return 'offline';
@@ -1133,6 +1134,10 @@ describe('parseWmDensity', () => {
     expect(parseWmDensity('Physical density: 420')).toBe(420);
   });
 
+  it('prefers an override density when present', () => {
+    expect(parseWmDensity('Physical density: 420\nOverride density: 240')).toBe(240);
+  });
+
   it('defaults to 0 when absent', () => {
     expect(parseWmDensity('')).toBe(0);
   });
@@ -1159,6 +1164,7 @@ export function parseGetprop(stdout: string): Map<string, string> {
 }
 
 export function parseWmSize(stdout: string): { width: number; height: number } {
+  // Last match wins so an "Override size" line takes precedence over "Physical size".
   const all = [...stdout.matchAll(/(\d+)x(\d+)/g)];
   const last = all.at(-1);
   if (!last) return { width: 0, height: 0 };
@@ -1166,15 +1172,17 @@ export function parseWmSize(stdout: string): { width: number; height: number } {
 }
 
 export function parseWmDensity(stdout: string): number {
-  const m = /(\d+)/.exec(stdout);
-  return m ? Number(m[1]) : 0;
+  // Last match wins so an "Override density" line takes precedence over "Physical density".
+  const all = [...stdout.matchAll(/(\d+)/g)];
+  const last = all.at(-1);
+  return last ? Number(last[1]) : 0;
 }
 ```
 
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `npx vitest run packages/core-engine/src/parse/props.test.ts`
-Expected: PASS (6 tests).
+Expected: PASS (7 tests).
 
 - [ ] **Step 5: Commit**
 
