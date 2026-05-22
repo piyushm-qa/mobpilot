@@ -488,6 +488,7 @@ git commit -m "feat(core-engine): add spawnLines streamer"
 /** Collects the first `n` items from an async iterable, then stops it. */
 export async function take<T>(source: AsyncIterable<T>, n: number): Promise<T[]> {
   const out: T[] = [];
+  if (n <= 0) return out;
   for await (const item of source) {
     out.push(item);
     if (out.length >= n) break;
@@ -1260,7 +1261,9 @@ export function createServer(engine: DeviceEngine, opts: ServerOptions = {}): Fa
   const app = Fastify({ logger: false });
 
   app.setErrorHandler((err, _req, reply) => {
-    void reply.status(500).send({ error: err.message });
+    // Fastify 5 types the error param as `unknown`; narrow before reading .message.
+    const message = err instanceof Error ? err.message : String(err);
+    void reply.status(500).send({ error: message });
   });
 
   app.get('/api/v1/health', () => ({ status: 'ok' }));
@@ -1440,16 +1443,21 @@ function createWindow(): void {
   }
 }
 
-void app.whenReady().then(async () => {
+void app.whenReady().then(() => {
   // One DeviceEngine instance backs both the IPC layer and the HTTP API.
   const engine = new DeviceEngine();
   registerIpc(engine);
-  try {
-    httpServer = await startServer(engine);
-  } catch (err) {
-    console.error('Failed to start MobPilot HTTP API:', err);
-  }
   createWindow();
+  // Start the HTTP API in the background so the window appears immediately;
+  // a bind failure is logged but must not prevent the UI from opening.
+  startServer(engine)
+    .then((srv) => {
+      httpServer = srv;
+      console.log('MobPilot HTTP API listening on http://127.0.0.1:8686');
+    })
+    .catch((err: unknown) => {
+      console.error('Failed to start MobPilot HTTP API:', err);
+    });
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });

@@ -5,7 +5,7 @@ import tailwindcss from '@tailwindcss/vite';
 
 // The @mobpilot/* workspace packages ship TypeScript source, so they must be
 // bundled into the main/preload output rather than externalized as require()s.
-const WORKSPACE = ['@mobpilot/core-engine', '@mobpilot/shared'];
+const WORKSPACE = ['@mobpilot/core-engine', '@mobpilot/http-api', '@mobpilot/shared'];
 
 export default defineConfig({
   main: {

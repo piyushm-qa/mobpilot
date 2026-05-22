@@ -1,15 +1,23 @@
 import type { AppInfo, Avd, BridgeStatus, Device, DeviceDetail, KeyCode, Point, UiNode } from '@mobpilot/shared';
+import type { LogLine, LogFilter, MetricSample } from '@mobpilot/shared';
 import { listAvds as listInstalledAvds, startEmulator as spawnEmulator } from './avd';
 import { AdbClient } from './adb/client';
+import { type LineStreamer, spawnLines } from './adb/stream';
 import { parseDevices } from './parse/devices';
 import { parseGetprop, parseWmSize, parseWmDensity } from './parse/props';
 import { parseUiTree } from './parse/ui-tree';
 import { KEYCODES, escapeInputText } from './parse/input';
+import { parseLogLine, matchesFilter } from './parse/logcat';
+import { parseCpuTotal, parseBattery, parseMeminfoTotal } from './parse/metrics';
+import { delay } from './util';
 
 export class DeviceEngine {
   private readonly bridges = new Map<string, boolean>();
 
-  constructor(private readonly adb: AdbClient = new AdbClient()) {}
+  constructor(
+    private readonly adb: AdbClient = new AdbClient(),
+    private readonly streamer: LineStreamer = spawnLines,
+  ) {}
 
   async listDevices(): Promise<Device[]> {
     return parseDevices(await this.adb.run(['devices', '-l']));
@@ -110,5 +118,43 @@ export class DeviceEngine {
 
   startEmulator(name: string): void {
     spawnEmulator(name);
+  }
+
+  async *streamLogcat(id: string, filter: LogFilter = {}): AsyncGenerator<LogLine> {
+    const source = this.streamer(['-s', id, 'logcat', '-v', 'threadtime']);
+    for await (const raw of source) {
+      const line = parseLogLine(raw);
+      if (line && matchesFilter(line, filter)) yield line;
+    }
+  }
+
+  async sampleMetrics(id: string, pkg?: string): Promise<MetricSample> {
+    const [cpuOut, batteryOut, memOut] = await Promise.all([
+      this.adb.shell(id, ['dumpsys', 'cpuinfo']),
+      this.adb.shell(id, ['dumpsys', 'battery']),
+      pkg ? this.adb.shell(id, ['dumpsys', 'meminfo', pkg]) : Promise.resolve(''),
+    ]);
+    const battery = parseBattery(batteryOut);
+    // memoryMb is null when no package is given, or when the process is not
+    // running / the dumpsys output is unrecognised.
+    const memoryMb = pkg ? parseMeminfoTotal(memOut) : null;
+    return {
+      timestamp: new Date().toISOString(),
+      cpuPercent: parseCpuTotal(cpuOut),
+      memoryMb,
+      batteryLevel: battery.level,
+      batteryTemperature: battery.temperature,
+    };
+  }
+
+  async *streamMetrics(
+    id: string,
+    pkg?: string,
+    intervalMs = 1000,
+  ): AsyncGenerator<MetricSample> {
+    while (true) {
+      yield await this.sampleMetrics(id, pkg);
+      await delay(intervalMs);
+    }
   }
 }

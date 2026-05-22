@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { AdbClient } from './adb/client';
-import { fakeRunner, argsInclude } from './adb/test-utils';
+import { fakeRunner, argsInclude, take } from './adb/test-utils';
+import type { LineStreamer } from './adb/stream';
 import { DeviceEngine } from './device-engine';
 
 function engine(routes: Parameters<typeof fakeRunner>[0]): DeviceEngine {
@@ -195,5 +196,63 @@ describe('DeviceEngine bridge', () => {
     await e.startBridge('EMU1');
     e.stopBridge('EMU1');
     expect(e.bridgeStatus('EMU1').ready).toBe(false);
+  });
+});
+
+describe('DeviceEngine.streamLogcat', () => {
+  it('parses and filters logcat lines from the injected streamer', async () => {
+    const lines = [
+      '--------- beginning of main',
+      '05-22 13:45:01.123  1234  1234 I ActivityManager: started',
+      '05-22 13:45:02.456  1234  5678 E AndroidRuntime: crashed',
+    ];
+    const streamer: LineStreamer = async function* (args) {
+      expect(args).toEqual(['-s', 'EMU1', 'logcat', '-v', 'threadtime']);
+      for (const l of lines) yield l;
+    };
+    const e = new DeviceEngine(new AdbClient(fakeRunner([])), streamer);
+    const got = await take(e.streamLogcat('EMU1', { level: 'E' }), 1);
+    expect(got).toHaveLength(1);
+    expect(got[0]!.level).toBe('E');
+    expect(got[0]!.message).toBe('crashed');
+  });
+});
+
+describe('DeviceEngine metrics', () => {
+  const cpuOut = '12% TOTAL: 8% user + 3.5% kernel';
+  const batteryOut = 'level: 85\ntemperature: 320\n';
+  const memOut = '   App Summary\n   TOTAL PSS:   152340   TOTAL RSS: 1\n';
+
+  it('sampleMetrics combines cpu, battery and (with a package) memory', async () => {
+    const e = engine([
+      { match: argsInclude('-s', 'EMU1', 'shell', 'dumpsys', 'cpuinfo'), out: cpuOut },
+      { match: argsInclude('-s', 'EMU1', 'shell', 'dumpsys', 'battery'), out: batteryOut },
+      { match: argsInclude('-s', 'EMU1', 'shell', 'dumpsys', 'meminfo'), out: memOut },
+    ]);
+    const sample = await e.sampleMetrics('EMU1', 'com.example.app');
+    expect(sample.cpuPercent).toBe(12);
+    expect(sample.batteryLevel).toBe(85);
+    expect(sample.batteryTemperature).toBe(32);
+    expect(sample.memoryMb).toBe(149);
+    expect(typeof sample.timestamp).toBe('string');
+  });
+
+  it('sampleMetrics reports null memory when no package is given', async () => {
+    const e = engine([
+      { match: argsInclude('-s', 'EMU1', 'shell', 'dumpsys', 'cpuinfo'), out: cpuOut },
+      { match: argsInclude('-s', 'EMU1', 'shell', 'dumpsys', 'battery'), out: batteryOut },
+    ]);
+    const sample = await e.sampleMetrics('EMU1');
+    expect(sample.memoryMb).toBeNull();
+  });
+
+  it('streamMetrics yields samples on the given interval', async () => {
+    const e = engine([
+      { match: argsInclude('-s', 'EMU1', 'shell', 'dumpsys', 'cpuinfo'), out: cpuOut },
+      { match: argsInclude('-s', 'EMU1', 'shell', 'dumpsys', 'battery'), out: batteryOut },
+    ]);
+    const got = await take(e.streamMetrics('EMU1', undefined, 5), 2);
+    expect(got).toHaveLength(2);
+    expect(got[0]!.cpuPercent).toBe(12);
   });
 });
