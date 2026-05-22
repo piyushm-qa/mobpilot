@@ -1,0 +1,42 @@
+import { describe, it, expect } from 'vitest';
+import { AdbClient } from './adb/client';
+import { fakeRunner, argsInclude } from './adb/test-utils';
+import { DeviceEngine } from './device-engine';
+
+function engine(routes: Parameters<typeof fakeRunner>[0]): DeviceEngine {
+  return new DeviceEngine(new AdbClient(fakeRunner(routes)));
+}
+
+describe('DeviceEngine.listDevices', () => {
+  it('returns parsed devices from `adb devices -l`', async () => {
+    const e = engine([
+      {
+        match: argsInclude('devices', '-l'),
+        out: 'List of devices attached\nemulator-5554 device model:Pixel\n',
+      },
+    ]);
+    const devices = await e.listDevices();
+    expect(devices).toHaveLength(1);
+    expect(devices[0]!.id).toBe('emulator-5554');
+  });
+});
+
+describe('DeviceEngine.getDevice', () => {
+  it('combines getprop, wm size and wm density into a DeviceDetail', async () => {
+    const e = engine([
+      {
+        match: argsInclude('-s', 'EMU1', 'shell', 'getprop'),
+        out: '[ro.product.model]: [Pixel 7]\n[ro.product.manufacturer]: [Google]\n'
+          + '[ro.build.version.release]: [14]\n[ro.build.version.sdk]: [34]\n',
+      },
+      { match: argsInclude('-s', 'EMU1', 'shell', 'wm', 'size'), out: 'Physical size: 1080x2400' },
+      { match: argsInclude('-s', 'EMU1', 'shell', 'wm', 'density'), out: 'Physical density: 420' },
+    ]);
+    const d = await e.getDevice('EMU1');
+    expect(d.model).toBe('Pixel 7');
+    expect(d.manufacturer).toBe('Google');
+    expect(d.androidVersion).toBe('14');
+    expect(d.apiLevel).toBe(34);
+    expect(d.screen).toEqual({ width: 1080, height: 2400, density: 420 });
+  });
+});
