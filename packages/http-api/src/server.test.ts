@@ -35,6 +35,14 @@ describe('HTTP API', () => {
     await app.close();
   });
 
+  it('GET /api/v1/emulators returns a list (route registered)', async () => {
+    const app = testServer();
+    const res = await app.inject({ method: 'GET', url: '/api/v1/emulators' });
+    expect(res.statusCode).toBe(200);
+    expect(Array.isArray(res.json())).toBe(true);
+    await app.close();
+  });
+
   it('maps an engine error to a 500 with an error message', async () => {
     const engine = new DeviceEngine(
       new AdbClient(async () => {

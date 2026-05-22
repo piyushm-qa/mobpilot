@@ -35,5 +35,5 @@ describe('SSE /api/v1/events', () => {
     controller.abort();
     await reader.cancel().catch(() => {});
     await app.close();
-  });
+  }, 3000);
 });

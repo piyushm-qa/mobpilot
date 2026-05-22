@@ -16,7 +16,10 @@ function toLogFilter(q: LogQuery): LogFilter {
   if (q.level) filter.level = q.level;
   if (q.tag) filter.tag = q.tag;
   if (q.message) filter.message = q.message;
-  if (q.process) filter.process = Number(q.process);
+  if (q.process) {
+    const pid = Number(q.process);
+    if (!Number.isNaN(pid)) filter.process = pid;
+  }
   return filter;
 }
 
