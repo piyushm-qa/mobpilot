@@ -1,4 +1,5 @@
 import type { AdbRunner } from './exec';
+import type { UiNode } from '@mobpilot/shared';
 
 export interface FakeRoute {
   match: (args: string[]) => boolean;
@@ -32,4 +33,20 @@ export async function take<T>(source: AsyncIterable<T>, n: number): Promise<T[]>
     if (out.length >= n) break;
   }
   return out;
+}
+
+/** Builds a UiNode for tests, filling unspecified fields with defaults. */
+export function uiNode(partial: Partial<UiNode> = {}): UiNode {
+  return {
+    text: '',
+    resourceId: '',
+    className: '',
+    contentDesc: '',
+    bounds: { x: 0, y: 0, width: 0, height: 0 },
+    clickable: false,
+    enabled: true,
+    focused: false,
+    children: [],
+    ...partial,
+  };
 }
