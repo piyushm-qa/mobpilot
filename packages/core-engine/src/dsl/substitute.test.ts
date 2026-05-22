@@ -29,4 +29,14 @@ describe('substituteParams', () => {
     expect((out.steps[0] as { ms: number }).ms).toBe(500);
     expect((out.steps[1] as { package: string }).package).toBe('${missing}');
   });
+
+  it('does not mutate the input script', () => {
+    const script: MobScript = {
+      version: 1, name: 'x', params: { p: 'v' },
+      steps: [{ action: 'open_app', package: '${p}' }],
+    };
+    const snapshot = JSON.stringify(script);
+    substituteParams(script);
+    expect(JSON.stringify(script)).toBe(snapshot);
+  });
 });

@@ -24,6 +24,13 @@ describe('matchesPredicate', () => {
   it('an empty predicate matches anything', () => {
     expect(matchesPredicate(btn, {})).toBe(true);
   });
+
+  it('matches contentDesc and enabled', () => {
+    const n = uiNode({ contentDesc: 'submit', enabled: false });
+    expect(matchesPredicate(n, { contentDesc: 'submit' })).toBe(true);
+    expect(matchesPredicate(n, { enabled: false })).toBe(true);
+    expect(matchesPredicate(n, { enabled: true })).toBe(false);
+  });
 });
 
 describe('findNodes', () => {
@@ -37,6 +44,11 @@ describe('findNodes', () => {
     });
     const items = findNodes(tree, { className: 'Item' });
     expect(items.map((n) => n.text)).toEqual(['A', 'B']);
+  });
+
+  it('includes the root node itself when it matches', () => {
+    const tree = uiNode({ className: 'Root' });
+    expect(findNodes(tree, { className: 'Root' })).toHaveLength(1);
   });
 });
 

@@ -3,7 +3,12 @@ import { z } from 'zod';
 export const predicateSchema = z.object({
   text: z.string().optional(),
   textContains: z.string().optional(),
-  textRegex: z.string().optional(),
+  textRegex: z.string()
+    .refine(
+      (s) => { try { new RegExp(s); return true; } catch { return false; } },
+      { message: 'invalid regular expression' },
+    )
+    .optional(),
   resourceId: z.string().optional(),
   className: z.string().optional(),
   contentDesc: z.string().optional(),
@@ -13,10 +18,11 @@ export const predicateSchema = z.object({
 
 const pointSchema = z.object({ x: z.number(), y: z.number() });
 
-const keySchema = z.enum([
+export const keySchema = z.enum([
   'HOME', 'BACK', 'MENU', 'POWER',
   'VOLUME_UP', 'VOLUME_DOWN', 'ENTER', 'APP_SWITCH',
 ]);
+export type KeyCode = z.infer<typeof keySchema>;
 
 export const failureStrategySchema = z.discriminatedUnion('strategy', [
   z.object({ strategy: z.literal('abort') }),
@@ -29,8 +35,8 @@ export const failureStrategySchema = z.discriminatedUnion('strategy', [
 ]);
 
 const actionSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('open_app'), package: z.string() }),
-  z.object({ action: z.literal('kill_app'), package: z.string() }),
+  z.object({ action: z.literal('open_app'), package: z.string().min(1) }),
+  z.object({ action: z.literal('kill_app'), package: z.string().min(1) }),
   z.object({
     action: z.literal('tap'),
     predicate: predicateSchema.optional(),
@@ -75,7 +81,7 @@ export const stepSchema = z.intersection(
 
 export const mobScriptSchema = z.object({
   version: z.literal(1),
-  name: z.string(),
+  name: z.string().min(1),
   params: z.record(z.string()).optional(),
   steps: z.array(stepSchema),
 });

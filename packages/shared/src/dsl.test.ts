@@ -33,4 +33,15 @@ describe('mobScriptSchema', () => {
       version: 1, name: 'x', steps: [{ action: 'tap' }],
     })).not.toThrow();
   });
+
+  it('rejects an invalid textRegex pattern', () => {
+    expect(() => mobScriptSchema.parse({
+      version: 1, name: 'x',
+      steps: [{ action: 'assert_exists', predicate: { textRegex: '[unclosed' } }],
+    })).toThrow();
+  });
+
+  it('rejects an empty script name', () => {
+    expect(() => mobScriptSchema.parse({ version: 1, name: '', steps: [] })).toThrow();
+  });
 });
