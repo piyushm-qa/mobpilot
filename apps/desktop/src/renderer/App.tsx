@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Placeholder } from './views/Placeholder';
+import { DevicesView } from './views/DevicesView';
 
 const VIEWS = [
   'Devices', 'Agent', 'Editor', 'Suites',
@@ -28,7 +29,7 @@ export default function App(): JSX.Element {
         ))}
       </nav>
       <main className="flex-1 overflow-auto">
-        <Placeholder name={active} />
+        {active === 'Devices' ? <DevicesView /> : <Placeholder name={active} />}
       </main>
     </div>
   );
