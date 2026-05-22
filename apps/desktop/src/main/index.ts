@@ -1,7 +1,11 @@
 import { join } from 'node:path';
 import { app, BrowserWindow } from 'electron';
+import type { FastifyInstance } from 'fastify';
 import { DeviceEngine } from '@mobpilot/core-engine';
+import { startServer } from '@mobpilot/http-api';
 import { registerIpc } from './ipc';
+
+let httpServer: FastifyInstance | null = null;
 
 function createWindow(): void {
   const win = new BrowserWindow({
@@ -23,8 +27,15 @@ function createWindow(): void {
   }
 }
 
-void app.whenReady().then(() => {
-  registerIpc(new DeviceEngine());
+void app.whenReady().then(async () => {
+  // One DeviceEngine instance backs both the IPC layer and the HTTP API.
+  const engine = new DeviceEngine();
+  registerIpc(engine);
+  try {
+    httpServer = await startServer(engine);
+  } catch (err) {
+    console.error('Failed to start MobPilot HTTP API:', err);
+  }
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -33,4 +44,8 @@ void app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
+});
+
+app.on('will-quit', () => {
+  void httpServer?.close();
 });
