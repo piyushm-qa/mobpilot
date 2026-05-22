@@ -1,7 +1,8 @@
-import type { Device, DeviceDetail } from '@mobpilot/shared';
+import type { Device, DeviceDetail, UiNode } from '@mobpilot/shared';
 import { AdbClient } from './adb/client';
 import { parseDevices } from './parse/devices';
 import { parseGetprop, parseWmSize, parseWmDensity } from './parse/props';
+import { parseUiTree } from './parse/ui-tree';
 
 export class DeviceEngine {
   constructor(private readonly adb: AdbClient = new AdbClient()) {}
@@ -27,5 +28,14 @@ export class DeviceEngine {
       apiLevel: Number(props.get('ro.build.version.sdk') ?? 0),
       screen: { width: size.width, height: size.height, density },
     };
+  }
+
+  async screenshot(id: string): Promise<Buffer> {
+    return this.adb.shellRaw(id, ['screencap', '-p']);
+  }
+
+  async uiTree(id: string): Promise<UiNode> {
+    const xml = await this.adb.shell(id, ['uiautomator', 'dump', '/dev/tty']);
+    return parseUiTree(xml);
   }
 }

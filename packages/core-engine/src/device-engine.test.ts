@@ -40,3 +40,27 @@ describe('DeviceEngine.getDevice', () => {
     expect(d.screen).toEqual({ width: 1080, height: 2400, density: 420 });
   });
 });
+
+describe('DeviceEngine.screenshot', () => {
+  it('returns raw PNG bytes from `exec-out screencap -p`', async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d]);
+    const e = engine([
+      { match: argsInclude('-s', 'EMU1', 'exec-out', 'screencap', '-p'), out: png },
+    ]);
+    expect(await e.screenshot('EMU1')).toEqual(png);
+  });
+});
+
+describe('DeviceEngine.uiTree', () => {
+  it('dumps and parses the UI hierarchy', async () => {
+    const xml = '<hierarchy rotation="0"><node class="android.widget.Button" '
+      + 'text="OK" bounds="[0,0][100,50]" clickable="true" enabled="true" '
+      + 'focused="false" /></hierarchy>';
+    const e = engine([
+      { match: argsInclude('-s', 'EMU1', 'shell', 'uiautomator', 'dump'), out: xml },
+    ]);
+    const root = await e.uiTree('EMU1');
+    expect(root.children[0]!.text).toBe('OK');
+    expect(root.children[0]!.clickable).toBe(true);
+  });
+});
