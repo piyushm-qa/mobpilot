@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { AdbClient } from './adb/client';
-import { fakeRunner, argsInclude } from './adb/test-utils';
+import { fakeRunner, argsInclude, take } from './adb/test-utils';
+import type { LineStreamer } from './adb/stream';
 import { DeviceEngine } from './device-engine';
 
 function engine(routes: Parameters<typeof fakeRunner>[0]): DeviceEngine {
@@ -195,5 +196,23 @@ describe('DeviceEngine bridge', () => {
     await e.startBridge('EMU1');
     e.stopBridge('EMU1');
     expect(e.bridgeStatus('EMU1').ready).toBe(false);
+  });
+});
+
+describe('DeviceEngine.streamLogcat', () => {
+  it('parses and filters logcat lines from the injected streamer', async () => {
+    const lines = [
+      '--------- beginning of main',
+      '05-22 13:45:01.123  1234  1234 I ActivityManager: started',
+      '05-22 13:45:02.456  1234  5678 E AndroidRuntime: crashed',
+    ];
+    const streamer: LineStreamer = async function* () {
+      for (const l of lines) yield l;
+    };
+    const e = new DeviceEngine(new AdbClient(fakeRunner([])), streamer);
+    const got = await take(e.streamLogcat('EMU1', { level: 'E' }), 1);
+    expect(got).toHaveLength(1);
+    expect(got[0]!.level).toBe('E');
+    expect(got[0]!.message).toBe('crashed');
   });
 });
