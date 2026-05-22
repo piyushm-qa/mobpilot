@@ -154,3 +154,30 @@ describe('DslEngine — predicate actions', () => {
     expect(calls).toEqual(['tap:50,225', 'text:hello']);
   });
 });
+
+describe('DslEngine — wait_for', () => {
+  it('passes once a matching node appears, fails on timeout', async () => {
+    // uiTree returns an empty tree twice, then a tree with the target.
+    let poll = 0;
+    const target = uiNode({ children: [uiNode({ text: 'Ready' })] });
+    const { ctrl } = fakeController();
+    ctrl.uiTree = async () => {
+      poll += 1;
+      return poll >= 3 ? target : uiNode();
+    };
+    const engine = new DslEngine(ctrl);
+
+    const ok = await engine.execute('EMU1', {
+      version: 1, name: 'x',
+      steps: [{ action: 'wait_for', predicate: { text: 'Ready' }, timeoutMs: 2000 }],
+    });
+    expect(ok.status).toBe('passed');
+
+    const timeout = await engine.execute('EMU1', {
+      version: 1, name: 'x',
+      steps: [{ action: 'wait_for', predicate: { text: 'NeverShows' }, timeoutMs: 80 }],
+    });
+    expect(timeout.status).toBe('failed');
+    expect(timeout.steps[0]!.error).toContain('timed out');
+  });
+});

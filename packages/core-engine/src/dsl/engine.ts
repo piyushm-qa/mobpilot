@@ -69,6 +69,24 @@ export class DslEngine {
     };
   }
 
+  /** Polls the UI tree until the predicate matches or the timeout elapses. */
+  private async waitFor(
+    deviceId: string,
+    predicate: Predicate,
+    timeoutMs: number,
+  ): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    const pollMs = 250;
+    for (;;) {
+      const matches = findNodes(await this.engine.uiTree(deviceId), predicate);
+      if (matches.length > 0) return;
+      if (Date.now() >= deadline) {
+        throw new Error(`wait_for timed out after ${timeoutMs}ms`);
+      }
+      await delay(pollMs);
+    }
+  }
+
   /** Returns the first node matching the predicate, or throws. */
   private async resolveOne(deviceId: string, predicate: Predicate): Promise<UiNode> {
     const matches = findNodes(await this.engine.uiTree(deviceId), predicate);
@@ -109,6 +127,8 @@ export class DslEngine {
         }
         return this.engine.inputText(deviceId, step.text);
       }
+      case 'wait_for':
+        return this.waitFor(deviceId, step.predicate, step.timeoutMs ?? 5000);
       default:
         throw new Error(`DSL action not implemented: ${step.action}`);
     }
