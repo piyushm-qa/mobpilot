@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { mkdirSync } from 'node:fs';
 import { app, BrowserWindow } from 'electron';
 import type { FastifyInstance } from 'fastify';
 import { DeviceEngine } from '@mobpilot/core-engine';
@@ -34,7 +35,9 @@ void app.whenReady().then(() => {
   createWindow();
   // Start the HTTP API in the background so the window appears immediately;
   // a bind failure is logged but must not prevent the UI from opening.
-  startServer(engine)
+  const projectsRoot = join(app.getPath('userData'), 'projects');
+  mkdirSync(projectsRoot, { recursive: true });
+  startServer(engine, 8686, { projectsRoot })
     .then((srv) => {
       httpServer = srv;
       console.log('MobPilot HTTP API listening on http://127.0.0.1:8686');
