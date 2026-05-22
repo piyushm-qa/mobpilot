@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import { readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { runAgent, type AgentConfig } from './session';
 import type { ProcessRunner } from './process';
 
@@ -45,5 +47,25 @@ describe('runAgent', () => {
       message: { role: 'user', content: 'do the thing' },
     });
     expect(receivedArgs).toContain('--mcp-config');
+  });
+
+  it('cleans up its temp mcp-config dir when the consumer stops early', async () => {
+    const lines = [
+      JSON.stringify({ type: 'system', subtype: 'init', session_id: 's1' }),
+      JSON.stringify({
+        type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'a' }] },
+      }),
+      JSON.stringify({
+        type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'b' }] },
+      }),
+    ];
+    const fakeRunner: ProcessRunner = async function* () {
+      for (const l of lines) yield l;
+    };
+    for await (const _event of runAgent('goal', config, fakeRunner)) {
+      break; // stop after the first event — triggers the generator's finally
+    }
+    const leftovers = readdirSync(tmpdir()).filter((d) => d.startsWith('mobpilot-agent-'));
+    expect(leftovers).toEqual([]);
   });
 });

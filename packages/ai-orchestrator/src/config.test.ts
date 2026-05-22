@@ -20,13 +20,21 @@ describe('buildClaudeArgs', () => {
   it('builds headless stream-json args with the mcp config attached', () => {
     const args = buildClaudeArgs('/tmp/mcp-abc.json');
     expect(args).toContain('--print');
-    expect(args).toContain('--output-format');
-    expect(args).toContain('stream-json');
-    expect(args).toContain('--input-format');
-    expect(args).toContain('--mcp-config');
-    expect(args).toContain('/tmp/mcp-abc.json');
-    expect(args).toContain('--allowedTools');
-    const allowed = args[args.indexOf('--allowedTools') + 1];
-    expect(allowed).toContain('mcp__mobpilot__');
+
+    const outIdx = args.indexOf('--output-format');
+    expect(outIdx).not.toBe(-1);
+    expect(args[outIdx + 1]).toBe('stream-json');
+
+    const inIdx = args.indexOf('--input-format');
+    expect(inIdx).not.toBe(-1);
+    expect(args[inIdx + 1]).toBe('stream-json');
+
+    const mcpIdx = args.indexOf('--mcp-config');
+    expect(mcpIdx).not.toBe(-1);
+    expect(args[mcpIdx + 1]).toBe('/tmp/mcp-abc.json');
+
+    const allowIdx = args.indexOf('--allowedTools');
+    expect(allowIdx).not.toBe(-1);
+    expect(args[allowIdx + 1]).toContain('mcp__mobpilot__');
   });
 });

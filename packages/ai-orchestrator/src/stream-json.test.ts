@@ -51,4 +51,19 @@ describe('parseAgentEvent', () => {
     expect(parseAgentEvent('')).toEqual([]);
     expect(parseAgentEvent('not json')).toEqual([]);
   });
+
+  it('degrades safely on unrecognised or malformed shapes', () => {
+    // a system event that is not 'init'
+    expect(parseAgentEvent(JSON.stringify({ type: 'system', subtype: 'error' }))).toEqual([]);
+    // a top-level JSON array, not an object
+    expect(parseAgentEvent('[1,2,3]')).toEqual([]);
+    // an assistant message whose content is not an array
+    expect(parseAgentEvent(JSON.stringify({
+      type: 'assistant', message: { role: 'assistant', content: 'oops' },
+    }))).toEqual([]);
+    // a result event flagged as an error
+    expect(parseAgentEvent(JSON.stringify({
+      type: 'result', subtype: 'error', is_error: true, result: 'failed',
+    }))).toEqual([{ kind: 'result', isError: true, summary: 'failed' }]);
+  });
 });

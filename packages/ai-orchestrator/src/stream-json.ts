@@ -31,7 +31,7 @@ export function parseAgentEvent(line: string): AgentEvent[] {
   } catch {
     return [];
   }
-  if (!isObj(parsed)) return [];
+  if (!isObj(parsed) || Array.isArray(parsed)) return [];
 
   switch (parsed['type']) {
     case 'system':
