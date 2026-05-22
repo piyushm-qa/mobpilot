@@ -18,9 +18,10 @@ export async function sendSse(
     });
   }
   const iterator = source[Symbol.asyncIterator]();
-  raw.on('close', () => {
+  const onClose = (): void => {
     void iterator.return?.(undefined);
-  });
+  };
+  raw.on('close', onClose);
   try {
     while (true) {
       const { value, done } = await iterator.next();
@@ -28,8 +29,11 @@ export async function sendSse(
       raw.write(`data: ${JSON.stringify(value)}\n\n`);
     }
   } catch (err) {
-    raw.write(`event: error\ndata: ${JSON.stringify(String(err))}\n\n`);
+    if (!raw.writableEnded) {
+      raw.write(`event: error\ndata: ${JSON.stringify(String(err))}\n\n`);
+    }
   } finally {
+    raw.off('close', onClose);
     raw.end();
   }
 }

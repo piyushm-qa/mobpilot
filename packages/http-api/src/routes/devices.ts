@@ -16,6 +16,10 @@ async function dispatchInput(
       return engine.inputText(id, cmd.text);
     case 'key':
       return engine.pressKey(id, cmd.key);
+    default: {
+      const exhaustive: never = cmd;
+      throw new Error(`unknown input action: ${JSON.stringify(exhaustive)}`);
+    }
   }
 }
 
@@ -35,6 +39,7 @@ export function registerDeviceRoutes(app: FastifyInstance, engine: DeviceEngine)
   app.delete<{ Params: { id: string } }>(
     '/api/v1/devices/:id/bridge',
     (req) => {
+      // stopBridge is synchronous; bridgeStatus reflects the post-stop state.
       engine.stopBridge(req.params.id);
       return engine.bridgeStatus(req.params.id);
     },
