@@ -1,0 +1,9 @@
+appId: run.mobpilot.app
+productName: MobPilot
+directories:
+  output: dist
+files:
+  - out/**
+linux:
+  target: [AppImage, deb, rpm]
+  category: Development
