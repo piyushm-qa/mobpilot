@@ -206,7 +206,8 @@ describe('DeviceEngine.streamLogcat', () => {
       '05-22 13:45:01.123  1234  1234 I ActivityManager: started',
       '05-22 13:45:02.456  1234  5678 E AndroidRuntime: crashed',
     ];
-    const streamer: LineStreamer = async function* () {
+    const streamer: LineStreamer = async function* (args) {
+      expect(args).toEqual(['-s', 'EMU1', 'logcat', '-v', 'threadtime']);
       for (const l of lines) yield l;
     };
     const e = new DeviceEngine(new AdbClient(fakeRunner([])), streamer);

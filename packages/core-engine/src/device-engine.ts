@@ -129,14 +129,18 @@ export class DeviceEngine {
   }
 
   async sampleMetrics(id: string, pkg?: string): Promise<MetricSample> {
-    const cpu = parseCpuTotal(await this.adb.shell(id, ['dumpsys', 'cpuinfo']));
-    const battery = parseBattery(await this.adb.shell(id, ['dumpsys', 'battery']));
-    const memoryMb = pkg
-      ? parseMeminfoTotal(await this.adb.shell(id, ['dumpsys', 'meminfo', pkg]))
-      : null;
+    const [cpuOut, batteryOut, memOut] = await Promise.all([
+      this.adb.shell(id, ['dumpsys', 'cpuinfo']),
+      this.adb.shell(id, ['dumpsys', 'battery']),
+      pkg ? this.adb.shell(id, ['dumpsys', 'meminfo', pkg]) : Promise.resolve(''),
+    ]);
+    const battery = parseBattery(batteryOut);
+    // memoryMb is null when no package is given, or when the process is not
+    // running / the dumpsys output is unrecognised.
+    const memoryMb = pkg ? parseMeminfoTotal(memOut) : null;
     return {
       timestamp: new Date().toISOString(),
-      cpuPercent: cpu,
+      cpuPercent: parseCpuTotal(cpuOut),
       memoryMb,
       batteryLevel: battery.level,
       batteryTemperature: battery.temperature,
