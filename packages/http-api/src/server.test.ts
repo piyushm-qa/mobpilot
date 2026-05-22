@@ -1,4 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { DeviceEngine, AdbClient } from '@mobpilot/core-engine';
 import { fakeRunner, argsInclude } from '@mobpilot/core-engine/src/adb/test-utils';
 import { createServer } from './server';
@@ -122,6 +125,55 @@ describe('HTTP API — agent', () => {
       method: 'POST', url: '/api/v1/agent/run', payload: { goal: '   ' },
     });
     expect(res.statusCode).toBe(400);
+    await app.close();
+  });
+});
+
+describe('HTTP API — run history', () => {
+  it('GET /api/v1/runs is an empty array when reporting is unconfigured', async () => {
+    const app = testServer();
+    const res = await app.inject({ method: 'GET', url: '/api/v1/runs' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual([]);
+    await app.close();
+  });
+
+  it('persists a dsl run and serves it back via /runs', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mobpilot-runs-test-'));
+    try {
+      const app = createServer(testEngine(), { reportsRoot: root });
+      const run = await app.inject({
+        method: 'POST',
+        url: '/api/v1/dsl/execute',
+        payload: {
+          deviceId: 'EMU1',
+          script: { version: 1, name: 'noop', steps: [{ action: 'delay', ms: 1 }] },
+        },
+      });
+      expect(run.statusCode).toBe(200);
+
+      const list = await app.inject({ method: 'GET', url: '/api/v1/runs' });
+      expect(list.json()).toHaveLength(1);
+      expect(list.json()[0]).toMatchObject({ name: 'noop', status: 'passed', kind: 'dsl' });
+
+      const id = list.json()[0].id;
+      const detail = await app.inject({ method: 'GET', url: `/api/v1/runs/${id}` });
+      expect(detail.json().result.name).toBe('noop');
+
+      const report = await app.inject({ method: 'GET', url: `/api/v1/runs/${id}/report` });
+      expect(report.headers['content-type']).toContain('text/html');
+      expect(report.body).toContain('noop');
+
+      await app.close();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('GET /api/v1/runs/:id returns 404 for an unknown id', async () => {
+    const app = testServer();
+    const res = await app.inject({ method: 'GET', url: '/api/v1/runs/nope' });
+    expect(res.statusCode).toBe(404);
     await app.close();
   });
 });

@@ -7,11 +7,14 @@ import { registerStreamRoutes } from './routes/streams';
 import { registerDslRoutes } from './routes/dsl';
 import type { AgentConfig } from '@mobpilot/ai-orchestrator';
 import { registerAgentRoutes } from './routes/agent';
+import { ReportStore } from '@mobpilot/report-store';
+import { registerReportRoutes } from './routes/reports';
 
 export interface ServerOptions {
   watchIntervalMs?: number;
   metricsIntervalMs?: number;
   projectsRoot?: string;
+  reportsRoot?: string;
   agent?: AgentConfig;
 }
 
@@ -37,7 +40,9 @@ export function createServer(engine: DeviceEngine, opts: ServerOptions = {}): Fa
 
   const dslEngine = new DslEngine(engine);
   const projectStore = new ProjectStore(opts.projectsRoot ?? './mobpilot-projects');
-  registerDslRoutes(app, dslEngine, projectStore);
+  const reportStore = opts.reportsRoot ? new ReportStore(opts.reportsRoot) : undefined;
+  registerDslRoutes(app, dslEngine, projectStore, reportStore);
+  registerReportRoutes(app, reportStore);
   registerAgentRoutes(app, opts.agent);
 
   return app;
