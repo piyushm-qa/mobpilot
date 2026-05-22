@@ -1,0 +1,88 @@
+import type {
+  KeyCode, MobScript, Point, RunResult, Step, StepResult, UiNode,
+} from '@mobpilot/shared';
+import { mobScriptSchema } from '@mobpilot/shared';
+import { delay } from '../util';
+import { substituteParams } from './substitute';
+
+/** The subset of DeviceEngine that the DslEngine drives. */
+export interface DeviceController {
+  launchApp(id: string, pkg: string): Promise<void>;
+  killApp(id: string, pkg: string): Promise<void>;
+  tap(id: string, x: number, y: number): Promise<void>;
+  swipe(id: string, from: Point, to: Point, durationMs?: number): Promise<void>;
+  inputText(id: string, text: string): Promise<void>;
+  pressKey(id: string, key: KeyCode): Promise<void>;
+  uiTree(id: string): Promise<UiNode>;
+}
+
+export class DslEngine {
+  constructor(private readonly engine: DeviceController) {}
+
+  /** Validates, substitutes params, and runs the script; returns a RunResult. */
+  async execute(deviceId: string, raw: unknown): Promise<RunResult> {
+    const parsed = mobScriptSchema.safeParse(raw);
+    if (!parsed.success) {
+      // Named so the HTTP layer can map it to 400 without importing zod.
+      const error = new Error(`invalid .mob script: ${parsed.error.message}`);
+      error.name = 'DslValidationError';
+      throw error;
+    }
+    const script: MobScript = substituteParams(parsed.data);
+    const startedAt = new Date().toISOString();
+    const t0 = Date.now();
+    const steps: StepResult[] = [];
+    for (const step of script.steps) {
+      const result = await this.runStep(deviceId, step);
+      steps.push(result);
+      const strategy = step.onFailure?.strategy ?? 'abort';
+      if (result.status === 'failed' && strategy === 'abort') break;
+    }
+    const status = steps.some((s) => s.status === 'failed') ? 'failed' : 'passed';
+    return { name: script.name, status, steps, startedAt, durationMs: Date.now() - t0 };
+  }
+
+  /** Runs one step, applying its failure strategy; never throws. */
+  private async runStep(deviceId: string, step: Step): Promise<StepResult> {
+    const fs = step.onFailure ?? { strategy: 'abort' as const };
+    const maxAttempts = fs.strategy === 'retry' ? fs.max : 1;
+    const t0 = Date.now();
+    let lastError: unknown;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        await this.dispatch(deviceId, step);
+        return { action: step.action, status: 'passed', durationMs: Date.now() - t0 };
+      } catch (err) {
+        lastError = err;
+        if (fs.strategy === 'retry' && attempt < maxAttempts - 1) {
+          await delay(fs.backoffMs * 2 ** attempt);
+        }
+      }
+    }
+    const message = lastError instanceof Error ? lastError.message : String(lastError);
+    return {
+      action: step.action,
+      status: fs.strategy === 'skip' ? 'skipped' : 'failed',
+      durationMs: Date.now() - t0,
+      error: message,
+    };
+  }
+
+  /** Executes a single step's action; throws on failure. */
+  private async dispatch(deviceId: string, step: Step): Promise<void> {
+    switch (step.action) {
+      case 'open_app':
+        return this.engine.launchApp(deviceId, step.package);
+      case 'kill_app':
+        return this.engine.killApp(deviceId, step.package);
+      case 'press_key':
+        return this.engine.pressKey(deviceId, step.key);
+      case 'swipe':
+        return this.engine.swipe(deviceId, step.from, step.to, step.durationMs);
+      case 'delay':
+        return delay(step.ms);
+      default:
+        throw new Error(`DSL action not implemented: ${step.action}`);
+    }
+  }
+}
