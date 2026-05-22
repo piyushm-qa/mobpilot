@@ -129,6 +129,27 @@ export class DslEngine {
       }
       case 'wait_for':
         return this.waitFor(deviceId, step.predicate, step.timeoutMs ?? 5000);
+      case 'assert_exists': {
+        const matches = findNodes(await this.engine.uiTree(deviceId), step.predicate);
+        if (matches.length === 0) {
+          throw new Error(`assert_exists: no node matched ${JSON.stringify(step.predicate)}`);
+        }
+        return;
+      }
+      case 'assert_count': {
+        const matches = findNodes(await this.engine.uiTree(deviceId), step.predicate);
+        if (matches.length !== step.count) {
+          throw new Error(`assert_count: expected ${step.count}, found ${matches.length}`);
+        }
+        return;
+      }
+      case 'assert_text': {
+        const node = await this.resolveOne(deviceId, step.predicate);
+        if (node.text !== step.equals) {
+          throw new Error(`assert_text: expected "${step.equals}", got "${node.text}"`);
+        }
+        return;
+      }
       default:
         throw new Error(`DSL action not implemented: ${step.action}`);
     }

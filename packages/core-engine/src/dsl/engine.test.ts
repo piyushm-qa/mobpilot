@@ -181,3 +181,56 @@ describe('DslEngine — wait_for', () => {
     expect(timeout.steps[0]!.error).toContain('timed out');
   });
 });
+
+describe('DslEngine — assertions', () => {
+  const tree = uiNode({
+    children: [
+      uiNode({ text: 'Dashboard', className: 'Header' }),
+      uiNode({ text: 'Row', className: 'Item' }),
+      uiNode({ text: 'Row', className: 'Item' }),
+    ],
+  });
+
+  it('assert_exists passes when a node matches, fails when none does', async () => {
+    const engine = new DslEngine(fakeController(tree).ctrl);
+    const ok = await engine.execute('EMU1', {
+      version: 1, name: 'x',
+      steps: [{ action: 'assert_exists', predicate: { text: 'Dashboard' } }],
+    });
+    expect(ok.status).toBe('passed');
+    const bad = await engine.execute('EMU1', {
+      version: 1, name: 'x',
+      steps: [{ action: 'assert_exists', predicate: { text: 'Nope' } }],
+    });
+    expect(bad.status).toBe('failed');
+  });
+
+  it('assert_count checks the number of matches', async () => {
+    const engine = new DslEngine(fakeController(tree).ctrl);
+    const ok = await engine.execute('EMU1', {
+      version: 1, name: 'x',
+      steps: [{ action: 'assert_count', predicate: { className: 'Item' }, count: 2 }],
+    });
+    expect(ok.status).toBe('passed');
+    const bad = await engine.execute('EMU1', {
+      version: 1, name: 'x',
+      steps: [{ action: 'assert_count', predicate: { className: 'Item' }, count: 5 }],
+    });
+    expect(bad.status).toBe('failed');
+    expect(bad.steps[0]!.error).toContain('expected 5');
+  });
+
+  it('assert_text compares the matched node text', async () => {
+    const engine = new DslEngine(fakeController(tree).ctrl);
+    const ok = await engine.execute('EMU1', {
+      version: 1, name: 'x',
+      steps: [{ action: 'assert_text', predicate: { className: 'Header' }, equals: 'Dashboard' }],
+    });
+    expect(ok.status).toBe('passed');
+    const bad = await engine.execute('EMU1', {
+      version: 1, name: 'x',
+      steps: [{ action: 'assert_text', predicate: { className: 'Header' }, equals: 'Wrong' }],
+    });
+    expect(bad.status).toBe('failed');
+  });
+});
