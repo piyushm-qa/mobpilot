@@ -8,6 +8,7 @@ function createWindow(): void {
     title: 'MobPilot',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
+      // required: the preload reaches Node built-ins (child_process) via @mobpilot/core-engine
       sandbox: false,
     },
   });
