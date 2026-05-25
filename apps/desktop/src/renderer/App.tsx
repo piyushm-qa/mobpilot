@@ -3,6 +3,7 @@ import { Placeholder } from './views/Placeholder';
 import { DevicesView } from './views/DevicesView';
 import { SettingsView } from './views/SettingsView';
 import { SuitesView } from './views/SuitesView';
+import { TestEditorView } from './views/TestEditorView';
 
 const VIEWS = [
   'Devices', 'Agent', 'Editor', 'Suites',
@@ -34,6 +35,7 @@ export default function App(): JSX.Element {
         {active === 'Devices' ? <DevicesView /> :
          active === 'Settings' ? <SettingsView /> :
          active === 'Suites' ? <SuitesView onViewResults={() => setActive('Results')} /> :
+         active === 'Editor' ? <TestEditorView /> :
          <Placeholder name={active} />}
       </main>
     </div>

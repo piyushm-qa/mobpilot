@@ -19,6 +19,7 @@
     "fastify": "^5.0.0"
   },
   "devDependencies": {
+    "@monaco-editor/react": "^4.6.0",
     "electron": "^33.0.0",
     "electron-vite": "^2.3.0",
     "electron-builder": "^25.1.0",
