@@ -12,6 +12,7 @@ const WORKSPACE = [
   '@mobpilot/http-api',
   '@mobpilot/report-store',
   '@mobpilot/shared',
+  '@mobpilot/webhooks',
 ];
 
 export default defineConfig({
