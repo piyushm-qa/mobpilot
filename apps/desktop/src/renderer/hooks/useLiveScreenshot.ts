@@ -1,31 +1,51 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { api } from '../api';
 
 /**
  * Returns a continually-refreshed data URL for a device's screen. Polls every
  * `intervalMs` (default 700). Empty deviceId or paused=true → no fetches.
+ *
+ * Also tracks the duration between successive frames (lastFrameMs) and the
+ * instantaneous FPS (fps), which the caller can display below the bezel.
  */
 export function useLiveScreenshot(
   deviceId: string | undefined,
   intervalMs = 700,
   paused = false,
-): { src: string | null; error: string | null } {
+): { src: string | null; error: string | null; lastFrameMs: number | null; fps: number | null } {
   const [src, setSrc] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [lastFrameMs, setLastFrameMs] = useState<number | null>(null);
+  const [fps, setFps] = useState<number | null>(null);
+  const lastFrameTimeRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!deviceId || paused) return;
+    if (!deviceId || paused) {
+      lastFrameTimeRef.current = null;
+      return;
+    }
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
     const tick = async (): Promise<void> => {
       if (cancelled) return;
+      const fetchStart = Date.now();
       try {
         const res = await fetch(api.screenshotUrl(deviceId));
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const blob = await res.blob();
         if (cancelled) return;
         const url = URL.createObjectURL(blob);
+        const now = Date.now();
+
+        // Track time between frames
+        if (lastFrameTimeRef.current !== null) {
+          const delta = now - lastFrameTimeRef.current;
+          setLastFrameMs(delta);
+          setFps(delta > 0 ? Math.round((1000 / delta) * 10) / 10 : null);
+        }
+        lastFrameTimeRef.current = now;
+
         setSrc((prev) => {
           if (prev) URL.revokeObjectURL(prev);
           return url;
@@ -34,13 +54,18 @@ export function useLiveScreenshot(
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : String(err));
       }
-      if (!cancelled) timer = setTimeout(() => { void tick(); }, intervalMs);
+      if (!cancelled) {
+        const elapsed = Date.now() - fetchStart;
+        const delay = Math.max(0, intervalMs - elapsed);
+        timer = setTimeout(() => { void tick(); }, delay);
+      }
     };
 
     void tick();
     return () => {
       cancelled = true;
       if (timer) clearTimeout(timer);
+      lastFrameTimeRef.current = null;
       setSrc((prev) => {
         if (prev) URL.revokeObjectURL(prev);
         return null;
@@ -48,5 +73,5 @@ export function useLiveScreenshot(
     };
   }, [deviceId, intervalMs, paused]);
 
-  return { src, error };
+  return { src, error, lastFrameMs, fps };
 }
