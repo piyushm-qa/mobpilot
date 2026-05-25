@@ -333,8 +333,9 @@ import { join } from 'node:path';
 import type { RunResult } from '@mobpilot/shared';
 import type { RunKind, RunRecord, RunRecordSummary } from './types';
 
-/** uuids only — blocks path traversal via the `id` URL parameter. */
-const SAFE_ID = /^[A-Za-z0-9-]+$/;
+/** Blocks path-traversal via the `id` URL parameter — run ids are uuids. */
+const SAFE_ID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** Persists test runs as one JSON file per run under a root directory. */
 export class ReportStore {
