@@ -3,7 +3,15 @@ import type { Project } from '@mobpilot/core-engine';
 import type { RunRecord, RunRecordSummary } from '@mobpilot/report-store';
 import type { WebhookRegistration } from '@mobpilot/webhooks';
 
-const BASE = 'http://127.0.0.1:8686/api/v1';
+export const BASE = 'http://127.0.0.1:8686/api/v1';
+
+export interface VisualDiffResult {
+  width: number;
+  height: number;
+  mismatchPixels: number;
+  mismatchRatio: number;
+  diffImageBase64: string;
+}
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, init);
@@ -47,6 +55,11 @@ export const api = {
     req<WebhookRegistration>('/webhooks', json({ url, ...(headers ? { headers } : {}) })),
   removeWebhook: (id: string) =>
     fetch(`${BASE}/webhooks/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  // visual diff
+  visualDiff: (body: { deviceId: string; reference: { kind: 'figma'; fileKey: string; nodeId: string } }) =>
+    req<VisualDiffResult>('/visual-diff', json(body)),
+  figmaImageUrl: (fileKey: string, nodeId: string) =>
+    `${BASE}/figma/files/${encodeURIComponent(fileKey)}/nodes/${encodeURIComponent(nodeId)}/image`,
   // SSE URLs (consumed via EventSource in later views)
   eventsUrl: () => `${BASE}/events`,
   logsUrl: (id: string, filter?: { level?: string; tag?: string }) => {
