@@ -8,6 +8,7 @@ import tailwindcss from '@tailwindcss/vite';
 const WORKSPACE = [
   '@mobpilot/ai-orchestrator',
   '@mobpilot/core-engine',
+  '@mobpilot/figma-diff',
   '@mobpilot/http-api',
   '@mobpilot/report-store',
   '@mobpilot/shared',

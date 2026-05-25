@@ -46,6 +46,9 @@ void app.whenReady().then(() => {
   startServer(engine, 8686, {
     projectsRoot,
     reportsRoot,
+    figma: process.env['FIGMA_TOKEN']
+      ? { token: process.env['FIGMA_TOKEN'] }
+      : undefined,
     agent: {
       claudeBin: process.env['MOBPILOT_CLAUDE_BIN'] ?? 'claude',
       mcpServerPath,
