@@ -55,6 +55,9 @@ export const api = {
     req<WebhookRegistration>('/webhooks', json({ url, ...(headers ? { headers } : {}) })),
   removeWebhook: (id: string) =>
     fetch(`${BASE}/webhooks/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  // apps
+  listApps: (deviceId: string) =>
+    req<{ packageName: string }[]>(`/devices/${encodeURIComponent(deviceId)}/apps`),
   // visual diff
   visualDiff: (body: { deviceId: string; reference: { kind: 'figma'; fileKey: string; nodeId: string } }) =>
     req<VisualDiffResult>('/visual-diff', json(body)),
