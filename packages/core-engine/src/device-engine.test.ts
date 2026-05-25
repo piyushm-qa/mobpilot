@@ -218,6 +218,35 @@ describe('DeviceEngine.streamLogcat', () => {
   });
 });
 
+describe('DeviceEngine — port forwarding and stop emulator', () => {
+  it('forwardPort runs `forward tcp:<local> tcp:<remote>`', async () => {
+    let seen: string[] = [];
+    const e = new DeviceEngine(new AdbClient(async (args) => {
+      seen = args; return Buffer.alloc(0);
+    }));
+    await e.forwardPort('EMU1', 8080, 9090);
+    expect(seen).toEqual(['-s', 'EMU1', 'forward', 'tcp:8080', 'tcp:9090']);
+  });
+
+  it('reversePort runs `reverse tcp:<local> tcp:<remote>`', async () => {
+    let seen: string[] = [];
+    const e = new DeviceEngine(new AdbClient(async (args) => {
+      seen = args; return Buffer.alloc(0);
+    }));
+    await e.reversePort('EMU1', 8081, 9091);
+    expect(seen).toEqual(['-s', 'EMU1', 'reverse', 'tcp:8081', 'tcp:9091']);
+  });
+
+  it('stopEmulator runs `emu kill` on the serial', async () => {
+    let seen: string[] = [];
+    const e = new DeviceEngine(new AdbClient(async (args) => {
+      seen = args; return Buffer.alloc(0);
+    }));
+    await e.stopEmulator('emulator-5554');
+    expect(seen).toEqual(['-s', 'emulator-5554', 'emu', 'kill']);
+  });
+});
+
 describe('DeviceEngine metrics', () => {
   const cpuOut = '12% TOTAL: 8% user + 3.5% kernel';
   const batteryOut = 'level: 85\ntemperature: 320\n';
