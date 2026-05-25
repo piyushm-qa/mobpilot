@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { ChevronDown, X, Loader2 } from 'lucide-react';
+import { Package, ChevronDown, X, Loader2 } from 'lucide-react';
 import { api } from '../api';
 
 interface AppEntry {
@@ -85,7 +85,7 @@ export function AppCombobox({ deviceId, value, onChange, disabled }: Props): JSX
     setSearch('');
   }, [onChange]);
 
-  const displayText = value || (loading ? 'Loading apps…' : 'Select an app…');
+  const displayText = value || (loading ? 'Loading apps…' : 'Select package…');
 
   return (
     <div ref={containerRef} className="relative min-w-[200px]">
@@ -94,9 +94,12 @@ export function AppCombobox({ deviceId, value, onChange, disabled }: Props): JSX
         type="button"
         disabled={disabled || loading}
         onClick={() => !disabled && !loading && setOpen((v) => !v)}
-        className="flex w-full items-center gap-1.5 rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200 transition hover:border-slate-600 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:opacity-40"
+        className="flex w-full items-center gap-1.5 rounded-lg border border-slate-700/60 bg-slate-800/60 px-2.5 py-1.5 text-xs text-slate-200 transition hover:border-slate-600 focus:outline-none focus:ring-1 focus:ring-emerald-500/50 disabled:opacity-40"
       >
-        {loading && <Loader2 size={12} className="animate-spin text-slate-400 shrink-0" />}
+        {loading
+          ? <Loader2 size={12} className="animate-spin text-slate-400 shrink-0" />
+          : <Package size={12} className="text-emerald-400 shrink-0" />
+        }
         <span className={`flex-1 truncate text-left ${!value ? 'text-slate-500' : ''}`}>
           {displayText}
         </span>
@@ -110,31 +113,33 @@ export function AppCombobox({ deviceId, value, onChange, disabled }: Props): JSX
         {!value && <ChevronDown size={12} className="shrink-0 text-slate-400" />}
       </button>
 
-      {/* Dropdown panel */}
+      {/* Dropdown panel — opens upward since we're at the bottom of the viewport */}
       {open && (
-        <div className="absolute left-0 top-full z-50 mt-1 w-full min-w-[260px] rounded border border-slate-700 bg-slate-900 shadow-xl animate-[fadeIn_0.15s_ease-out]">
+        <div className="absolute bottom-full left-0 z-50 mb-1 w-full min-w-[260px] rounded-lg border border-slate-700/60 bg-slate-900 shadow-2xl animate-[fadeIn_0.15s_ease-out]">
           {/* Search */}
-          <div className="border-b border-slate-800 p-1.5">
+          <div className="border-b border-slate-800/80 p-1.5">
             <input
               ref={searchRef}
               type="text"
               placeholder="Search packages…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full rounded bg-slate-800 px-2 py-1 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              className="w-full rounded-md bg-slate-800 px-2 py-1 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/50"
             />
           </div>
 
           {/* List */}
-          <div className="max-h-[calc(8*2rem)] overflow-y-auto">
+          <div className="max-h-72 overflow-y-auto">
             {fetchError ? (
               <p className="px-3 py-3 text-xs text-amber-400">
                 No apps — start the bridge and reconnect
               </p>
-            ) : filtered.length === 0 ? (
+            ) : apps.length === 0 && !loading ? (
               <p className="px-3 py-3 text-xs text-slate-500">
-                {apps.length === 0 ? 'No apps found' : 'No matches'}
+                No apps found — bridge may not be active
               </p>
+            ) : filtered.length === 0 ? (
+              <p className="px-3 py-3 text-xs text-slate-500">No matches</p>
             ) : (
               filtered.map((a) => (
                 <button
@@ -143,7 +148,7 @@ export function AppCombobox({ deviceId, value, onChange, disabled }: Props): JSX
                   onClick={() => handleSelect(a.packageName)}
                   className={`block w-full truncate px-3 py-1.5 text-left text-xs transition hover:bg-slate-800 ${
                     a.packageName === value
-                      ? 'bg-indigo-500/20 text-indigo-300'
+                      ? 'bg-emerald-500/20 text-emerald-300'
                       : 'text-slate-300'
                   }`}
                 >
