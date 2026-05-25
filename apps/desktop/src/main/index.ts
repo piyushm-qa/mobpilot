@@ -1,10 +1,22 @@
 import { join, resolve } from 'node:path';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync, existsSync } from 'node:fs';
 import { app, BrowserWindow } from 'electron';
 import type { FastifyInstance } from 'fastify';
 import { DeviceEngine } from '@mobpilot/core-engine';
 import { startServer } from '@mobpilot/http-api';
 import { registerIpc } from './ipc';
+
+interface UserConfig { figmaToken?: string }
+
+function loadUserConfig(): UserConfig {
+  const path = join(app.getPath('userData'), 'mobpilot.json');
+  if (!existsSync(path)) return {};
+  try {
+    return JSON.parse(readFileSync(path, 'utf8')) as UserConfig;
+  } catch {
+    return {};
+  }
+}
 
 let httpServer: FastifyInstance | null = null;
 
@@ -46,13 +58,14 @@ void app.whenReady().then(() => {
     : resolve(app.getAppPath(), '../../packages/mcp-server/dist/index.js');
   const mcpServerPath = process.env['MOBPILOT_MCP_PATH'] ?? defaultMcpPath;
 
+  const userConfig = loadUserConfig();
+  const figmaToken = process.env['FIGMA_TOKEN'] ?? userConfig.figmaToken;
+
   startServer(engine, 8686, {
     projectsRoot,
     reportsRoot,
     webhooksFile,
-    figma: process.env['FIGMA_TOKEN']
-      ? { token: process.env['FIGMA_TOKEN'] }
-      : undefined,
+    figma: figmaToken ? { token: figmaToken } : undefined,
     agent: {
       claudeBin: process.env['MOBPILOT_CLAUDE_BIN'] ?? 'claude',
       mcpServerPath,
