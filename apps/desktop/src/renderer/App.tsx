@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Placeholder } from './views/Placeholder';
 import { DevicesView } from './views/DevicesView';
 import { SettingsView } from './views/SettingsView';
+import { SuitesView } from './views/SuitesView';
 
 const VIEWS = [
   'Devices', 'Agent', 'Editor', 'Suites',
@@ -32,6 +33,7 @@ export default function App(): JSX.Element {
       <main className="flex-1 overflow-auto">
         {active === 'Devices' ? <DevicesView /> :
          active === 'Settings' ? <SettingsView /> :
+         active === 'Suites' ? <SuitesView onViewResults={() => setActive('Results')} /> :
          <Placeholder name={active} />}
       </main>
     </div>
