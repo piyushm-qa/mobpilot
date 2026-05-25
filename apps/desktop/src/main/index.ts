@@ -39,13 +39,17 @@ void app.whenReady().then(() => {
   mkdirSync(projectsRoot, { recursive: true });
   const reportsRoot = join(app.getPath('userData'), 'runs');
   mkdirSync(reportsRoot, { recursive: true });
-  // The mobpilot-mcp server must be built (`npm run build`); its path can be
-  // overridden via MOBPILOT_MCP_PATH (packaging wires this properly in a later phase).
-  const mcpServerPath = process.env['MOBPILOT_MCP_PATH']
-    ?? resolve(app.getAppPath(), '../../packages/mcp-server/dist/index.js');
+  const webhooksFile = join(app.getPath('userData'), 'webhooks.json');
+
+  const defaultMcpPath = app.isPackaged
+    ? join(process.resourcesPath, 'mcp-server', 'index.js')
+    : resolve(app.getAppPath(), '../../packages/mcp-server/dist/index.js');
+  const mcpServerPath = process.env['MOBPILOT_MCP_PATH'] ?? defaultMcpPath;
+
   startServer(engine, 8686, {
     projectsRoot,
     reportsRoot,
+    webhooksFile,
     figma: process.env['FIGMA_TOKEN']
       ? { token: process.env['FIGMA_TOKEN'] }
       : undefined,

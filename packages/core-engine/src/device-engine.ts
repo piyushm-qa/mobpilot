@@ -120,6 +120,18 @@ export class DeviceEngine {
     spawnEmulator(name);
   }
 
+  async forwardPort(id: string, localPort: number, remotePort: number): Promise<void> {
+    await this.adb.run(['-s', id, 'forward', `tcp:${localPort}`, `tcp:${remotePort}`]);
+  }
+
+  async reversePort(id: string, localPort: number, remotePort: number): Promise<void> {
+    await this.adb.run(['-s', id, 'reverse', `tcp:${localPort}`, `tcp:${remotePort}`]);
+  }
+
+  async stopEmulator(id: string): Promise<void> {
+    await this.adb.run(['-s', id, 'emu', 'kill']);
+  }
+
   async *streamLogcat(id: string, filter: LogFilter = {}): AsyncGenerator<LogLine> {
     const source = this.streamer(['-s', id, 'logcat', '-v', 'threadtime']);
     for await (const raw of source) {

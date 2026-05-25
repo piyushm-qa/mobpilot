@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { DeviceEngine } from '@mobpilot/core-engine';
 import type { InputCommand } from '@mobpilot/shared';
+import type { EventBus } from '@mobpilot/webhooks';
 
 async function dispatchInput(
   engine: DeviceEngine,
@@ -23,7 +24,11 @@ async function dispatchInput(
   }
 }
 
-export function registerDeviceRoutes(app: FastifyInstance, engine: DeviceEngine): void {
+export function registerDeviceRoutes(
+  app: FastifyInstance,
+  engine: DeviceEngine,
+  bus: EventBus | undefined,
+): void {
   app.get('/api/v1/devices', () => engine.listDevices());
 
   app.get<{ Params: { id: string } }>(
@@ -33,7 +38,14 @@ export function registerDeviceRoutes(app: FastifyInstance, engine: DeviceEngine)
 
   app.post<{ Params: { id: string } }>(
     '/api/v1/devices/:id/bridge',
-    (req) => engine.startBridge(req.params.id),
+    async (req) => {
+      const status = await engine.startBridge(req.params.id);
+      bus?.publish({
+        type: 'bridge.up', deviceId: req.params.id,
+        timestamp: new Date().toISOString(),
+      });
+      return status;
+    },
   );
 
   app.delete<{ Params: { id: string } }>(
@@ -41,6 +53,10 @@ export function registerDeviceRoutes(app: FastifyInstance, engine: DeviceEngine)
     (req) => {
       // stopBridge is synchronous; bridgeStatus reflects the post-stop state.
       engine.stopBridge(req.params.id);
+      bus?.publish({
+        type: 'bridge.down', deviceId: req.params.id,
+        timestamp: new Date().toISOString(),
+      });
       return engine.bridgeStatus(req.params.id);
     },
   );
@@ -91,6 +107,18 @@ export function registerDeviceRoutes(app: FastifyInstance, engine: DeviceEngine)
     '/api/v1/devices/:id/apps/:pkg/launch',
     async (req) => {
       await engine.launchApp(req.params.id, req.params.pkg);
+      return { ok: true };
+    },
+  );
+
+  app.post<{ Params: { id: string }; Body: { localPort?: unknown; remotePort?: unknown } }>(
+    '/api/v1/devices/:id/forward',
+    async (req, reply) => {
+      const { localPort, remotePort } = req.body;
+      if (typeof localPort !== 'number' || typeof remotePort !== 'number') {
+        return reply.status(400).send({ error: 'body must include numeric localPort and remotePort' });
+      }
+      await engine.forwardPort(req.params.id, localPort, remotePort);
       return { ok: true };
     },
   );

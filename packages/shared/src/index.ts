@@ -94,7 +94,11 @@ export interface MetricSample {
   batteryTemperature: number; // degrees Celsius
 }
 
-export type DeviceEventType = 'device.connected' | 'device.disconnected';
+export type DeviceEventType =
+  | 'device.connected'
+  | 'device.disconnected'
+  | 'bridge.up'
+  | 'bridge.down';
 
 export interface DeviceEvent {
   type: DeviceEventType;

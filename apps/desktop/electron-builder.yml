@@ -4,6 +4,10 @@ directories:
   output: dist
 files:
   - out/**
+extraResources:
+  - from: ../../packages/mcp-server/dist
+    to: mcp-server
+    filter: ["**/*"]
 linux:
   target: [AppImage, deb, rpm]
   category: Development

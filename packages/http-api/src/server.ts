@@ -11,12 +11,16 @@ import { ReportStore } from '@mobpilot/report-store';
 import { registerReportRoutes } from './routes/reports';
 import { FigmaClient } from '@mobpilot/figma-diff';
 import { registerFigmaRoutes } from './routes/figma';
+import { EventBus, WebhookStore, WebhookDispatcher } from '@mobpilot/webhooks';
+import { startDeviceFeeder } from './event-source';
+import { registerWebhookRoutes } from './routes/webhooks';
 
 export interface ServerOptions {
   watchIntervalMs?: number;
   metricsIntervalMs?: number;
   projectsRoot?: string;
   reportsRoot?: string;
+  webhooksFile?: string;
   agent?: AgentConfig;
   figma?: { token: string };
 }
@@ -41,10 +45,16 @@ export function createServer(engine: DeviceEngine, opts: ServerOptions = {}): Fa
     void reply.status(status).send({ error: message });
   });
 
+  const bus = new EventBus();
+  const stopFeeder = startDeviceFeeder(engine, bus, { watchIntervalMs: opts.watchIntervalMs });
+  app.addHook('onClose', async () => {
+    stopFeeder();
+  });
+
   app.get('/api/v1/health', () => ({ status: 'ok' }));
-  registerDeviceRoutes(app, engine);
+  registerDeviceRoutes(app, engine, bus);
   registerEmulatorRoutes(app, engine);
-  registerStreamRoutes(app, engine, opts);
+  registerStreamRoutes(app, engine, bus, opts);
 
   const dslEngine = new DslEngine(engine);
   const projectStore = new ProjectStore(opts.projectsRoot ?? './mobpilot-projects');
@@ -55,6 +65,14 @@ export function createServer(engine: DeviceEngine, opts: ServerOptions = {}): Fa
 
   const figmaClient = opts.figma ? new FigmaClient(opts.figma.token) : undefined;
   registerFigmaRoutes(app, engine, figmaClient);
+
+  if (opts.webhooksFile) {
+    const webhookStore = new WebhookStore(opts.webhooksFile);
+    registerWebhookRoutes(app, webhookStore);
+    const dispatcher = new WebhookDispatcher(bus, webhookStore);
+    const stopDispatcher = dispatcher.start();
+    app.addHook('onClose', async () => stopDispatcher());
+  }
 
   return app;
 }
