@@ -16,7 +16,7 @@ describe('SSE /api/v1/events', () => {
         ]),
       ),
     );
-    const app = createServer(engine, { watchIntervalMs: 20 });
+    const app = await createServer(engine, { watchIntervalMs: 20 });
     await app.listen({ host: '127.0.0.1', port: 0 });
     const { port } = app.server.address() as AddressInfo;
 

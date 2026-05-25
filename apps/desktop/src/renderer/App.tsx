@@ -1,6 +1,14 @@
 import { useState } from 'react';
 import { Placeholder } from './views/Placeholder';
 import { DevicesView } from './views/DevicesView';
+import { SettingsView } from './views/SettingsView';
+import { SuitesView } from './views/SuitesView';
+import { TestEditorView } from './views/TestEditorView';
+import { ResultsView } from './views/ResultsView';
+import { LogsView } from './views/LogsView';
+import { MetricsView } from './views/MetricsView';
+import { DesignView } from './views/DesignView';
+import { AgentView } from './views/AgentView';
 
 const VIEWS = [
   'Devices', 'Agent', 'Editor', 'Suites',
@@ -29,7 +37,16 @@ export default function App(): JSX.Element {
         ))}
       </nav>
       <main className="flex-1 overflow-auto">
-        {active === 'Devices' ? <DevicesView /> : <Placeholder name={active} />}
+        {active === 'Devices' ? <DevicesView /> :
+         active === 'Settings' ? <SettingsView /> :
+         active === 'Suites' ? <SuitesView onViewResults={() => setActive('Results')} /> :
+         active === 'Editor' ? <TestEditorView /> :
+         active === 'Results' ? <ResultsView /> :
+         active === 'Logs' ? <LogsView /> :
+         active === 'Metrics' ? <MetricsView /> :
+         active === 'Design' ? <DesignView /> :
+         active === 'Agent' ? <AgentView /> :
+         <Placeholder name={active} />}
       </main>
     </div>
   );
