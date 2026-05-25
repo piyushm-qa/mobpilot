@@ -6,6 +6,11 @@ import { DeviceEngine } from '@mobpilot/core-engine';
 import { startServer } from '@mobpilot/http-api';
 import { registerIpc } from './ipc';
 
+// Pin the app name so `app.getPath('userData')` is `~/.config/MobPilot` in both
+// the packaged build (where productName = MobPilot) AND when launched via
+// `npx electron out/main/index.js` (where the package.json name would otherwise win).
+app.setName('MobPilot');
+
 interface UserConfig { figmaToken?: string }
 
 function loadUserConfig(): UserConfig {
