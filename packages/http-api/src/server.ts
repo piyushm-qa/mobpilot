@@ -9,6 +9,8 @@ import type { AgentConfig } from '@mobpilot/ai-orchestrator';
 import { registerAgentRoutes } from './routes/agent';
 import { ReportStore } from '@mobpilot/report-store';
 import { registerReportRoutes } from './routes/reports';
+import { FigmaClient } from '@mobpilot/figma-diff';
+import { registerFigmaRoutes } from './routes/figma';
 
 export interface ServerOptions {
   watchIntervalMs?: number;
@@ -16,6 +18,7 @@ export interface ServerOptions {
   projectsRoot?: string;
   reportsRoot?: string;
   agent?: AgentConfig;
+  figma?: { token: string };
 }
 
 /** Builds the MobPilot HTTP API around a DeviceEngine (does not listen). */
@@ -28,8 +31,13 @@ export function createServer(engine: DeviceEngine, opts: ServerOptions = {}): Fa
     const name = err instanceof Error ? err.name : '';
     // 400: invalid .mob script or bad path segment. 404: project/test not found.
     let status = 500;
-    if (name === 'DslValidationError' || name === 'InvalidSegmentError') status = 400;
-    else if (name === 'TestNotFoundError') status = 404;
+    if (name === 'DslValidationError'
+        || name === 'InvalidSegmentError'
+        || name === 'ImageSizeMismatchError') {
+      status = 400;
+    } else if (name === 'TestNotFoundError') {
+      status = 404;
+    }
     void reply.status(status).send({ error: message });
   });
 
@@ -44,6 +52,9 @@ export function createServer(engine: DeviceEngine, opts: ServerOptions = {}): Fa
   registerDslRoutes(app, dslEngine, projectStore, reportStore);
   registerReportRoutes(app, reportStore);
   registerAgentRoutes(app, opts.agent);
+
+  const figmaClient = opts.figma ? new FigmaClient(opts.figma.token) : undefined;
+  registerFigmaRoutes(app, engine, figmaClient);
 
   return app;
 }
