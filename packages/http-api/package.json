@@ -5,6 +5,7 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "dependencies": {
+    "@fastify/cors": "^10.0.0",
     "@mobpilot/ai-orchestrator": "0.1.0",
     "@mobpilot/core-engine": "0.1.0",
     "@mobpilot/figma-diff": "0.1.0",

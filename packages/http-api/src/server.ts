@@ -1,4 +1,5 @@
 import Fastify, { type FastifyInstance } from 'fastify';
+import cors from '@fastify/cors';
 import type { DeviceEngine } from '@mobpilot/core-engine';
 import { DslEngine, ProjectStore } from '@mobpilot/core-engine';
 import { registerDeviceRoutes } from './routes/devices';
@@ -26,8 +27,10 @@ export interface ServerOptions {
 }
 
 /** Builds the MobPilot HTTP API around a DeviceEngine (does not listen). */
-export function createServer(engine: DeviceEngine, opts: ServerOptions = {}): FastifyInstance {
+export async function createServer(engine: DeviceEngine, opts: ServerOptions = {}): Promise<FastifyInstance> {
   const app = Fastify({ logger: false });
+
+  await app.register(cors, { origin: true });
 
   app.setErrorHandler((err, _req, reply) => {
     // Fastify 5 types the error param as `unknown`; narrow before reading fields.
@@ -83,7 +86,7 @@ export async function startServer(
   port = 8686,
   opts: ServerOptions = {},
 ): Promise<FastifyInstance> {
-  const app = createServer(engine, opts);
+  const app = await createServer(engine, opts);
   await app.listen({ host: '127.0.0.1', port });
   return app;
 }

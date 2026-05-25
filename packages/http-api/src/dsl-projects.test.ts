@@ -25,7 +25,7 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-function serverWithProjects() {
+async function serverWithProjects() {
   // The engine never reaches adb for a delay-only script, but a runner is required.
   const engine = new DeviceEngine(
     new AdbClient(fakeRunner([{ match: argsInclude('devices'), out: '' }])),
@@ -35,14 +35,14 @@ function serverWithProjects() {
 
 describe('project test runs', () => {
   it('lists the project and its tests', async () => {
-    const app = serverWithProjects();
+    const app = await serverWithProjects();
     const res = await app.inject({ method: 'GET', url: '/api/v1/projects' });
     expect(res.json()).toEqual([{ id: 'smoke', name: 'smoke', tests: ['launch'] }]);
     await app.close();
   });
 
   it('runs a stored .mob test by project and name', async () => {
-    const app = serverWithProjects();
+    const app = await serverWithProjects();
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/projects/smoke/tests/launch/run',
@@ -55,7 +55,7 @@ describe('project test runs', () => {
   });
 
   it('returns 400 for a path-traversal project id', async () => {
-    const app = serverWithProjects();
+    const app = await serverWithProjects();
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/projects/..%2Fetc/tests/launch/run',
@@ -66,7 +66,7 @@ describe('project test runs', () => {
   });
 
   it('returns 404 for a project test that does not exist', async () => {
-    const app = serverWithProjects();
+    const app = await serverWithProjects();
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/projects/smoke/tests/missing/run',

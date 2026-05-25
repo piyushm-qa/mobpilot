@@ -20,13 +20,13 @@ function testEngine() {
   );
 }
 
-function testServer(opts: Parameters<typeof createServer>[1] = {}) {
+async function testServer(opts: Parameters<typeof createServer>[1] = {}) {
   return createServer(testEngine(), opts);
 }
 
 describe('HTTP API', () => {
   it('GET /api/v1/health returns ok', async () => {
-    const app = testServer();
+    const app = await testServer();
     const res = await app.inject({ method: 'GET', url: '/api/v1/health' });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ status: 'ok' });
@@ -34,7 +34,7 @@ describe('HTTP API', () => {
   });
 
   it('GET /api/v1/devices returns the parsed device list', async () => {
-    const app = testServer();
+    const app = await testServer();
     const res = await app.inject({ method: 'GET', url: '/api/v1/devices' });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toHaveLength(1);
@@ -43,7 +43,7 @@ describe('HTTP API', () => {
   });
 
   it('GET /api/v1/emulators returns a list (route registered)', async () => {
-    const app = testServer();
+    const app = await testServer();
     const res = await app.inject({ method: 'GET', url: '/api/v1/emulators' });
     expect(res.statusCode).toBe(200);
     expect(Array.isArray(res.json())).toBe(true);
@@ -56,7 +56,7 @@ describe('HTTP API', () => {
         throw new Error('device offline');
       }),
     );
-    const app = createServer(engine, {});
+    const app = await createServer(engine, {});
     const res = await app.inject({ method: 'GET', url: '/api/v1/devices' });
     expect(res.statusCode).toBe(500);
     expect(res.json().error).toBe('device offline');
@@ -66,7 +66,7 @@ describe('HTTP API', () => {
 
 describe('HTTP API — DSL', () => {
   it('POST /api/v1/dsl/execute runs a script and returns a RunResult', async () => {
-    const app = testServer();
+    const app = await testServer();
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/dsl/execute',
@@ -82,7 +82,7 @@ describe('HTTP API — DSL', () => {
   });
 
   it('maps an invalid script to a 400', async () => {
-    const app = testServer();
+    const app = await testServer();
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/dsl/execute',
@@ -93,7 +93,7 @@ describe('HTTP API — DSL', () => {
   });
 
   it('GET /api/v1/projects returns an array', async () => {
-    const app = testServer();
+    const app = await testServer();
     const res = await app.inject({ method: 'GET', url: '/api/v1/projects' });
     expect(res.statusCode).toBe(200);
     expect(Array.isArray(res.json())).toBe(true);
@@ -101,7 +101,7 @@ describe('HTTP API — DSL', () => {
   });
 
   it('POST /api/v1/dsl/execute returns 400 for a missing body', async () => {
-    const app = testServer();
+    const app = await testServer();
     const res = await app.inject({ method: 'POST', url: '/api/v1/dsl/execute' });
     expect(res.statusCode).toBe(400);
     await app.close();
@@ -110,7 +110,7 @@ describe('HTTP API — DSL', () => {
 
 describe('HTTP API — agent', () => {
   it('POST /api/v1/agent/run returns 503 when the agent is not configured', async () => {
-    const app = testServer();
+    const app = await testServer();
     const res = await app.inject({
       method: 'POST', url: '/api/v1/agent/run', payload: { goal: 'test login' },
     });
@@ -119,7 +119,7 @@ describe('HTTP API — agent', () => {
   });
 
   it('POST /api/v1/agent/run returns 400 for an empty goal when configured', async () => {
-    const app = createServer(testEngine(), {
+    const app = await createServer(testEngine(), {
       agent: { claudeBin: 'claude', mcpServerPath: '/tmp/mcp.js', apiBaseUrl: 'http://127.0.0.1:8686' },
     });
     const res = await app.inject({
@@ -132,7 +132,7 @@ describe('HTTP API — agent', () => {
 
 describe('HTTP API — run history', () => {
   it('GET /api/v1/runs is an empty array when reporting is unconfigured', async () => {
-    const app = testServer();
+    const app = await testServer();
     const res = await app.inject({ method: 'GET', url: '/api/v1/runs' });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual([]);
@@ -142,7 +142,7 @@ describe('HTTP API — run history', () => {
   it('persists a dsl run and serves it back via /runs', async () => {
     const root = await mkdtemp(join(tmpdir(), 'mobpilot-runs-test-'));
     try {
-      const app = createServer(testEngine(), { reportsRoot: root });
+      const app = await createServer(testEngine(), { reportsRoot: root });
       const run = await app.inject({
         method: 'POST',
         url: '/api/v1/dsl/execute',
@@ -172,7 +172,7 @@ describe('HTTP API — run history', () => {
   });
 
   it('GET /api/v1/runs/:id returns 404 for an unknown id', async () => {
-    const app = testServer();
+    const app = await testServer();
     const res = await app.inject({ method: 'GET', url: '/api/v1/runs/nope' });
     expect(res.statusCode).toBe(404);
     await app.close();
@@ -196,7 +196,7 @@ describe('HTTP API — visual-diff', () => {
     const enginePng = Buffer.from(solidPngBase64([255, 0, 0, 255]), 'base64');
     const engine = testEngine();
     engine.screenshot = async () => enginePng;
-    const app = createServer(engine, {});
+    const app = await createServer(engine, {});
 
     const res = await app.inject({
       method: 'POST',
@@ -217,7 +217,7 @@ describe('HTTP API — visual-diff', () => {
     const engine = testEngine();
     // 2x2 red screenshot
     engine.screenshot = async () => Buffer.from(solidPngBase64([255, 0, 0, 255]), 'base64');
-    const app = createServer(engine, {});
+    const app = await createServer(engine, {});
 
     // 1x1 reference — different size
     const png = new PNG({ width: 1, height: 1 });
@@ -235,7 +235,7 @@ describe('HTTP API — visual-diff', () => {
   });
 
   it('GET /api/v1/figma/.../image returns 503 when figma is not configured', async () => {
-    const app = testServer();
+    const app = await testServer();
     const res = await app.inject({
       method: 'GET',
       url: '/api/v1/figma/files/KEY/nodes/12%3A34/image',
@@ -245,7 +245,7 @@ describe('HTTP API — visual-diff', () => {
   });
 
   it('POST /api/v1/visual-diff returns 400 for a malformed body', async () => {
-    const app = testServer();
+    const app = await testServer();
     const res = await app.inject({
       method: 'POST', url: '/api/v1/visual-diff', payload: { deviceId: 'EMU1' },
     });
@@ -261,7 +261,7 @@ describe('HTTP API — port forwarding and emulator stop', () => {
     engine.forwardPort = async (id, local, remote) => {
       seen = { id, local, remote };
     };
-    const app = createServer(engine, {});
+    const app = await createServer(engine, {});
     const res = await app.inject({
       method: 'POST', url: '/api/v1/devices/EMU1/forward',
       payload: { localPort: 8080, remotePort: 9090 },
@@ -277,7 +277,7 @@ describe('HTTP API — port forwarding and emulator stop', () => {
     engine.stopEmulator = async (id) => {
       killed = id;
     };
-    const app = createServer(engine, {});
+    const app = await createServer(engine, {});
     const res = await app.inject({ method: 'DELETE', url: '/api/v1/emulators/emulator-5554' });
     expect(res.statusCode).toBe(200);
     expect(killed).toBe('emulator-5554');
@@ -299,7 +299,7 @@ describe('HTTP API — webhooks', () => {
   });
 
   it('POST /api/v1/webhooks registers, GET lists, DELETE removes', async () => {
-    const app = createServer(testEngine(), { webhooksFile: webhooksPath });
+    const app = await createServer(testEngine(), { webhooksFile: webhooksPath });
     const create = await app.inject({
       method: 'POST', url: '/api/v1/webhooks',
       payload: { url: 'https://example.test/hook' },
@@ -321,7 +321,7 @@ describe('HTTP API — webhooks', () => {
   });
 
   it('POST /api/v1/webhooks returns 400 for a missing url', async () => {
-    const app = createServer(testEngine(), { webhooksFile: webhooksPath });
+    const app = await createServer(testEngine(), { webhooksFile: webhooksPath });
     const res = await app.inject({
       method: 'POST', url: '/api/v1/webhooks', payload: {},
     });
