@@ -254,6 +254,37 @@ describe('HTTP API — visual-diff', () => {
   });
 });
 
+describe('HTTP API — port forwarding and emulator stop', () => {
+  it('POST /devices/:id/forward calls engine.forwardPort', async () => {
+    const engine = testEngine();
+    let seen: { id?: string; local?: number; remote?: number } = {};
+    engine.forwardPort = async (id, local, remote) => {
+      seen = { id, local, remote };
+    };
+    const app = createServer(engine, {});
+    const res = await app.inject({
+      method: 'POST', url: '/api/v1/devices/EMU1/forward',
+      payload: { localPort: 8080, remotePort: 9090 },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(seen).toEqual({ id: 'EMU1', local: 8080, remote: 9090 });
+    await app.close();
+  });
+
+  it('DELETE /emulators/:id calls engine.stopEmulator', async () => {
+    const engine = testEngine();
+    let killed = '';
+    engine.stopEmulator = async (id) => {
+      killed = id;
+    };
+    const app = createServer(engine, {});
+    const res = await app.inject({ method: 'DELETE', url: '/api/v1/emulators/emulator-5554' });
+    expect(res.statusCode).toBe(200);
+    expect(killed).toBe('emulator-5554');
+    await app.close();
+  });
+});
+
 describe('HTTP API — webhooks', () => {
   let webhooksDir: string;
   let webhooksPath: string;

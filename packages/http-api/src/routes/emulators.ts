@@ -10,4 +10,12 @@ export function registerEmulatorRoutes(app: FastifyInstance, engine: DeviceEngin
     engine.startEmulator(req.body.name);
     return { ok: true };
   });
+
+  app.delete<{ Params: { id: string } }>(
+    '/api/v1/emulators/:id',
+    async (req) => {
+      await engine.stopEmulator(req.params.id);
+      return { ok: true };
+    },
+  );
 }

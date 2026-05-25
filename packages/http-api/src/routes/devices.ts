@@ -110,4 +110,16 @@ export function registerDeviceRoutes(
       return { ok: true };
     },
   );
+
+  app.post<{ Params: { id: string }; Body: { localPort?: unknown; remotePort?: unknown } }>(
+    '/api/v1/devices/:id/forward',
+    async (req, reply) => {
+      const { localPort, remotePort } = req.body;
+      if (typeof localPort !== 'number' || typeof remotePort !== 'number') {
+        return reply.status(400).send({ error: 'body must include numeric localPort and remotePort' });
+      }
+      await engine.forwardPort(req.params.id, localPort, remotePort);
+      return { ok: true };
+    },
+  );
 }
