@@ -1,5 +1,6 @@
 appId: run.mobpilot.app
 productName: MobPilot
+electronVersion: 33.4.11
 directories:
   output: dist
 files:
@@ -9,5 +10,7 @@ extraResources:
     to: mcp-server
     filter: ["**/*"]
 linux:
-  target: [AppImage, deb, rpm]
+  # rpm dropped: needs system `rpmbuild`. Add back with `apt install rpm` on a build host.
+  target: [AppImage, deb]
   category: Development
+  maintainer: Tushar Pankhaniya <mobile@webmobtech.com>

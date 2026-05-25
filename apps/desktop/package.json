@@ -2,6 +2,12 @@
   "name": "mobpilot-desktop",
   "version": "0.1.0",
   "private": true,
+  "description": "MobPilot — Linux desktop mobile-testing app driven by Claude.",
+  "homepage": "https://github.com/wmt-tushar/mobpilot",
+  "author": {
+    "name": "Tushar Pankhaniya",
+    "email": "mobile@webmobtech.com"
+  },
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
