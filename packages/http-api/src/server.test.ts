@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { PNG } from 'pngjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -248,6 +248,51 @@ describe('HTTP API — visual-diff', () => {
     const app = testServer();
     const res = await app.inject({
       method: 'POST', url: '/api/v1/visual-diff', payload: { deviceId: 'EMU1' },
+    });
+    expect(res.statusCode).toBe(400);
+    await app.close();
+  });
+});
+
+describe('HTTP API — webhooks', () => {
+  let webhooksDir: string;
+  let webhooksPath: string;
+
+  beforeEach(async () => {
+    webhooksDir = await mkdtemp(join(tmpdir(), 'mobpilot-webhooks-test-'));
+    webhooksPath = join(webhooksDir, 'webhooks.json');
+  });
+
+  afterEach(async () => {
+    await rm(webhooksDir, { recursive: true, force: true });
+  });
+
+  it('POST /api/v1/webhooks registers, GET lists, DELETE removes', async () => {
+    const app = createServer(testEngine(), { webhooksFile: webhooksPath });
+    const create = await app.inject({
+      method: 'POST', url: '/api/v1/webhooks',
+      payload: { url: 'https://example.test/hook' },
+    });
+    expect(create.statusCode).toBe(200);
+    const id = create.json().id as string;
+    expect(id).toMatch(/[0-9a-f-]+/);
+
+    const list = await app.inject({ method: 'GET', url: '/api/v1/webhooks' });
+    expect(list.json()).toHaveLength(1);
+
+    const remove = await app.inject({ method: 'DELETE', url: `/api/v1/webhooks/${id}` });
+    expect(remove.statusCode).toBe(200);
+
+    const empty = await app.inject({ method: 'GET', url: '/api/v1/webhooks' });
+    expect(empty.json()).toEqual([]);
+
+    await app.close();
+  });
+
+  it('POST /api/v1/webhooks returns 400 for a missing url', async () => {
+    const app = createServer(testEngine(), { webhooksFile: webhooksPath });
+    const res = await app.inject({
+      method: 'POST', url: '/api/v1/webhooks', payload: {},
     });
     expect(res.statusCode).toBe(400);
     await app.close();
