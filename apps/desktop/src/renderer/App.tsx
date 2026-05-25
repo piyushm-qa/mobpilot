@@ -9,16 +9,17 @@ import { LogsView } from './views/LogsView';
 import { MetricsView } from './views/MetricsView';
 import { DesignView } from './views/DesignView';
 import { AgentView } from './views/AgentView';
+import { StudioView } from './views/StudioView';
 
 const VIEWS = [
-  'Devices', 'Agent', 'Editor', 'Suites',
+  'Studio', 'Devices', 'Agent', 'Editor', 'Suites',
   'Results', 'Design', 'Metrics', 'Logs', 'Settings',
 ] as const;
 
 type ViewName = (typeof VIEWS)[number];
 
 export default function App(): JSX.Element {
-  const [active, setActive] = useState<ViewName>('Devices');
+  const [active, setActive] = useState<ViewName>('Studio');
 
   return (
     <div className="flex h-screen bg-slate-900 text-slate-100">
@@ -37,7 +38,8 @@ export default function App(): JSX.Element {
         ))}
       </nav>
       <main className="flex-1 overflow-auto">
-        {active === 'Devices' ? <DevicesView /> :
+        {active === 'Studio' ? <StudioView /> :
+         active === 'Devices' ? <DevicesView /> :
          active === 'Settings' ? <SettingsView /> :
          active === 'Suites' ? <SuitesView onViewResults={() => setActive('Results')} /> :
          active === 'Editor' ? <TestEditorView /> :
