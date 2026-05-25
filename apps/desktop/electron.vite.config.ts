@@ -9,6 +9,7 @@ const WORKSPACE = [
   '@mobpilot/ai-orchestrator',
   '@mobpilot/core-engine',
   '@mobpilot/http-api',
+  '@mobpilot/report-store',
   '@mobpilot/shared',
 ];
 

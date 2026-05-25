@@ -333,8 +333,9 @@ import { join } from 'node:path';
 import type { RunResult } from '@mobpilot/shared';
 import type { RunKind, RunRecord, RunRecordSummary } from './types';
 
-/** uuids only — blocks path traversal via the `id` URL parameter. */
-const SAFE_ID = /^[A-Za-z0-9-]+$/;
+/** Blocks path-traversal via the `id` URL parameter — run ids are uuids. */
+const SAFE_ID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** Persists test runs as one JSON file per run under a root directory. */
 export class ReportStore {
@@ -368,9 +369,15 @@ export class ReportStore {
     const summaries: RunRecordSummary[] = [];
     for (const file of files) {
       if (!file.endsWith('.json')) continue;
-      const record = JSON.parse(
-        await readFile(join(this.root, file), 'utf8'),
-      ) as RunRecord;
+      let raw: string;
+      try {
+        raw = await readFile(join(this.root, file), 'utf8');
+      } catch (err) {
+        // a run file deleted between readdir and read — skip it
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
+        throw err;
+      }
+      const record = JSON.parse(raw) as RunRecord;
       summaries.push({
         id: record.id,
         kind: record.kind,
