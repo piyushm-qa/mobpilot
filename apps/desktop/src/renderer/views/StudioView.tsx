@@ -4,10 +4,96 @@ import { BASE, api } from '../api';
 import type { VisualDiffResult } from '../api';
 import { useDevicesStore } from '../store/devices';
 import { useStudioStore } from '../store/studio';
-import { Page, Card, Button } from '../ui';
 import { AgentTranscript, AgentToolLog } from '../components/AgentTranscript';
 import type { ToolEntry } from '../components/AgentTranscript';
 import { useLiveScreenshot } from '../hooks/useLiveScreenshot';
+import { AppCombobox } from '../components/AppCombobox';
+import {
+  Bot,
+  Circle,
+  MoreVertical,
+  X,
+  Smartphone,
+  Home,
+  ArrowLeft,
+  SquareStack,
+  Play,
+  Square,
+  Send,
+  Wrench,
+  Settings,
+} from 'lucide-react';
+
+// ─── Secondary view names ─────────────────────────────────────────────────────
+
+type SecondaryView =
+  | 'Devices'
+  | 'Agent'
+  | 'Design'
+  | 'Logs'
+  | 'Metrics'
+  | 'Results'
+  | 'Suites'
+  | 'TestEditor'
+  | 'Settings';
+
+const SECONDARY_VIEWS: SecondaryView[] = [
+  'Devices',
+  'Agent',
+  'Design',
+  'Logs',
+  'Metrics',
+  'Results',
+  'Suites',
+  'TestEditor',
+  'Settings',
+];
+
+// ─── Lazy view loaders ────────────────────────────────────────────────────────
+
+import { lazy, Suspense } from 'react';
+
+const DevicesView = lazy(() =>
+  import('./DevicesView').then((m) => ({ default: m.DevicesView }))
+);
+const AgentView = lazy(() =>
+  import('./AgentView').then((m) => ({ default: m.AgentView }))
+);
+const DesignView = lazy(() =>
+  import('./DesignView').then((m) => ({ default: m.DesignView }))
+);
+const LogsView = lazy(() =>
+  import('./LogsView').then((m) => ({ default: m.LogsView }))
+);
+const MetricsView = lazy(() =>
+  import('./MetricsView').then((m) => ({ default: m.MetricsView }))
+);
+const ResultsView = lazy(() =>
+  import('./ResultsView').then((m) => ({ default: m.ResultsView }))
+);
+const SuitesView = lazy(() =>
+  import('./SuitesView').then((m) => ({ default: m.SuitesView }))
+);
+const TestEditorView = lazy(() =>
+  import('./TestEditorView').then((m) => ({ default: m.TestEditorView }))
+);
+const SettingsView = lazy(() =>
+  import('./SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+
+function renderSecondaryView(name: SecondaryView): JSX.Element {
+  switch (name) {
+    case 'Devices': return <DevicesView />;
+    case 'Agent': return <AgentView />;
+    case 'Design': return <DesignView />;
+    case 'Logs': return <LogsView />;
+    case 'Metrics': return <MetricsView />;
+    case 'Results': return <ResultsView />;
+    case 'Suites': return <SuitesView />;
+    case 'TestEditor': return <TestEditorView />;
+    case 'Settings': return <SettingsView />;
+  }
+}
 
 // ─── Quick key-press helper ───────────────────────────────────────────────────
 
@@ -45,7 +131,454 @@ Device serial: ${deviceId}
 Target package: ${packageName}`;
 }
 
-// ─── Studio view ──────────────────────────────────────────────────────────────
+// ─── Header bar ───────────────────────────────────────────────────────────────
+
+function StudioHeader({
+  activeDevice,
+  onOpenView,
+}: {
+  activeDevice: { id: string; name: string; state: string } | undefined;
+  onOpenView: (view: SecondaryView) => void;
+}): JSX.Element {
+  const [kebabOpen, setKebabOpen] = useState(false);
+  const kebabRef = useRef<HTMLDivElement>(null);
+
+  // Close kebab on outside click
+  useEffect(() => {
+    if (!kebabOpen) return;
+    const handler = (e: MouseEvent): void => {
+      if (!kebabRef.current?.contains(e.target as Node)) setKebabOpen(false);
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [kebabOpen]);
+
+  const dotColor =
+    activeDevice?.state === 'device'
+      ? 'text-emerald-500'
+      : activeDevice?.state === 'offline' || activeDevice?.state === 'unauthorized'
+      ? 'text-amber-400'
+      : 'text-red-500';
+
+  const statusLabel = activeDevice
+    ? `${activeDevice.name} connected`
+    : 'No device';
+
+  const isPulsing = activeDevice?.state === 'device';
+
+  return (
+    <header className="flex h-12 items-center justify-between border-b border-slate-800/70 bg-slate-900/60 px-4 backdrop-blur-sm shrink-0">
+      {/* Brand */}
+      <div className="flex items-center gap-2">
+        <Bot size={18} className="text-emerald-400" />
+        <span className="text-slate-100 font-semibold tracking-tight text-sm">MobPilot</span>
+      </div>
+
+      {/* Status pill */}
+      <div className="flex items-center gap-1.5 rounded-full border border-slate-700/60 bg-slate-800/60 px-3 py-1 text-xs text-slate-300">
+        <Circle
+          size={8}
+          className={`fill-current ${dotColor} ${isPulsing ? 'animate-[pulse-dot_2s_ease-in-out_infinite]' : ''}`}
+        />
+        <span>{statusLabel}</span>
+      </div>
+
+      {/* Kebab menu */}
+      <div ref={kebabRef} className="relative">
+        <button
+          type="button"
+          onClick={() => setKebabOpen((v) => !v)}
+          className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-200"
+          aria-label="Open views menu"
+        >
+          <MoreVertical size={16} />
+        </button>
+
+        {kebabOpen && (
+          <div className="absolute right-0 top-full z-50 mt-1 w-44 rounded-xl border border-slate-700/60 bg-slate-900 p-1 shadow-2xl animate-[fadeIn_0.15s_ease-out]">
+            {SECONDARY_VIEWS.map((v) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => { setKebabOpen(false); onOpenView(v); }}
+                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs text-slate-300 transition hover:bg-slate-800 hover:text-slate-100"
+              >
+                {v === 'Settings' ? <Settings size={12} className="text-slate-500" /> : <Wrench size={12} className="text-slate-500" />}
+                {v}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </header>
+  );
+}
+
+// ─── Devices column ───────────────────────────────────────────────────────────
+
+function DevicesColumn({
+  selectedDeviceId,
+  onSelect,
+}: {
+  selectedDeviceId: string;
+  onSelect: (id: string) => void;
+}): JSX.Element {
+  const { devices, refresh } = useDevicesStore();
+  const connectedDevices = devices.filter((d) => d.state === 'device' || d.state === 'offline' || d.state === 'unauthorized');
+
+  // Poll every 5s
+  useEffect(() => {
+    void refresh();
+    const interval = setInterval(() => { void refresh(); }, 5000);
+    return () => clearInterval(interval);
+  }, [refresh]);
+
+  return (
+    <div className="flex flex-col gap-2 w-56 shrink-0 animate-[fadeIn_0.25s_ease-out]">
+      <div className="rounded-xl border border-slate-800/70 bg-slate-900/60 backdrop-blur-sm p-3 flex flex-col gap-2 overflow-auto flex-1">
+        <h3 className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Devices</h3>
+        {connectedDevices.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-8 text-center gap-2">
+            <Smartphone size={24} className="text-slate-700" />
+            <span className="text-[11px] text-slate-600">No devices detected</span>
+          </div>
+        ) : (
+          connectedDevices.map((d) => {
+            const isActive = d.id === selectedDeviceId;
+            const isOnline = d.state === 'device';
+            return (
+              <button
+                key={d.id}
+                type="button"
+                onClick={() => onSelect(d.id)}
+                className={`rounded-lg border p-2.5 text-left transition ${
+                  isActive
+                    ? 'border-emerald-500/40 bg-emerald-500/10'
+                    : 'border-slate-800/60 bg-slate-800/40 hover:border-slate-700 hover:bg-slate-800/70'
+                }`}
+              >
+                <div className="flex items-center gap-1.5 mb-1">
+                  <Circle
+                    size={7}
+                    className={`fill-current shrink-0 ${
+                      isOnline ? 'text-emerald-500' : 'text-amber-400'
+                    }`}
+                  />
+                  <span className="text-[11px] font-medium text-slate-200 truncate">{d.name || d.id}</span>
+                </div>
+                <div className="text-[10px] text-slate-500 truncate pl-3">
+                  Bridge: {isOnline ? (
+                    <span className="text-emerald-400">Active</span>
+                  ) : (
+                    <span className="text-slate-600">Idle</span>
+                  )}
+                </div>
+                <div className="mt-1.5 flex gap-1 pl-3">
+                  <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); void api.startBridge(d.id); }}
+                    className="rounded px-1.5 py-0.5 text-[10px] bg-slate-700/60 text-slate-300 hover:bg-slate-700 transition"
+                  >
+                    Bridge
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); void api.stopBridge(d.id); }}
+                    className="rounded px-1.5 py-0.5 text-[10px] bg-slate-700/60 text-slate-300 hover:bg-red-900/60 hover:text-red-300 transition"
+                  >
+                    Stop
+                  </button>
+                </div>
+              </button>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ─── Center mirror ────────────────────────────────────────────────────────────
+
+function CenterMirror({
+  deviceId,
+  running,
+}: {
+  deviceId: string;
+  running: boolean;
+}): JSX.Element {
+  const { src: liveSrc, lastFrameMs, fps } = useLiveScreenshot(deviceId || undefined, 700, running);
+
+  const fpsLabel = fps !== null ? `${fps} fps` : '— fps';
+  const frameLabel =
+    lastFrameMs !== null
+      ? `${(lastFrameMs / 1000).toFixed(1)}s ago`
+      : '—';
+
+  return (
+    <div className="flex-1 flex flex-col items-center justify-center min-h-0 animate-[fadeIn_0.25s_ease-out]">
+      {!deviceId ? (
+        <div className="flex flex-col items-center gap-3 text-center">
+          <Smartphone size={48} className="text-slate-700" />
+          <span className="text-sm text-slate-600">Connect a device to begin</span>
+        </div>
+      ) : (
+        <>
+          {/* Frame metadata */}
+          <div className="mb-2 text-[11px] text-slate-500 font-mono flex items-center gap-2">
+            <span className="text-emerald-500">●</span>
+            <span>live · {frameLabel} · {fpsLabel}</span>
+          </div>
+
+          {/* Phone bezel */}
+          <div
+            className="border-[10px] border-slate-800 rounded-[2.25rem] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.03)] bg-slate-950 overflow-hidden"
+            style={{
+              maxHeight: 'calc(100vh - 180px)',
+              maxWidth: '280px',
+              width: '100%',
+              aspectRatio: '9/19.5',
+            }}
+          >
+            {liveSrc ? (
+              <img
+                src={liveSrc}
+                alt="Live device screen"
+                className="h-full w-full object-contain object-center"
+              />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center text-[11px] text-slate-600 text-center px-4">
+                Waiting for screenshot…
+              </div>
+            )}
+          </div>
+
+          {/* Navigation pill buttons */}
+          <div className="mt-3 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => { void pressKey(deviceId, 'HOME'); }}
+              className="flex items-center gap-1 rounded-full border border-slate-700/60 bg-slate-800/60 px-3 py-1.5 text-[11px] text-slate-400 transition hover:bg-slate-800 hover:text-slate-200"
+              title="Home"
+            >
+              <Home size={12} />
+            </button>
+            <button
+              type="button"
+              onClick={() => { void pressKey(deviceId, 'BACK'); }}
+              className="flex items-center gap-1 rounded-full border border-slate-700/60 bg-slate-800/60 px-3 py-1.5 text-[11px] text-slate-400 transition hover:bg-slate-800 hover:text-slate-200"
+              title="Back"
+            >
+              <ArrowLeft size={12} />
+            </button>
+            <button
+              type="button"
+              onClick={() => { void pressKey(deviceId, 'APP_SWITCH'); }}
+              className="flex items-center gap-1 rounded-full border border-slate-700/60 bg-slate-800/60 px-3 py-1.5 text-[11px] text-slate-400 transition hover:bg-slate-800 hover:text-slate-200"
+              title="Recent apps"
+            >
+              <SquareStack size={12} />
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// ─── Agent column ──────────────────────────────────────────────────────────────
+
+function AgentColumn({
+  events,
+  tools,
+  running,
+  goal,
+  onGoalChange,
+  onRunGoal,
+  onStop,
+}: {
+  events: AgentEvent[];
+  tools: ToolEntry[];
+  running: boolean;
+  goal: string;
+  onGoalChange: (v: string) => void;
+  onRunGoal: () => void;
+  onStop: () => void;
+}): JSX.Element {
+  const transcriptRef = useRef<HTMLDivElement>(null);
+
+  // Auto-scroll transcript
+  useEffect(() => {
+    transcriptRef.current?.scrollTo({ top: transcriptRef.current.scrollHeight, behavior: 'smooth' });
+  }, [events]);
+
+  return (
+    <div className="w-80 shrink-0 flex flex-col gap-3 min-h-0 animate-[fadeIn_0.25s_ease-out]">
+      {/* Agent transcript */}
+      <div className="flex-1 flex flex-col min-h-0 rounded-xl border border-slate-800/70 bg-slate-900/60 backdrop-blur-sm p-3">
+        <h3 className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-2">Agent Activity</h3>
+        <div
+          ref={transcriptRef}
+          className="flex-1 overflow-auto min-h-0 space-y-1"
+        >
+          <AgentTranscript events={events} running={running} />
+        </div>
+
+        {/* Divider + tool log */}
+        {tools.length > 0 && (
+          <>
+            <div className="my-2 border-t border-slate-800/80" />
+            <div className="shrink-0 overflow-auto" style={{ maxHeight: '120px' }}>
+              <AgentToolLog tools={tools} />
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ─── Bottom cockpit bar ────────────────────────────────────────────────────────
+
+function CockpitBar({
+  activeDeviceId,
+  packageName,
+  onPackageChange,
+  fileKey,
+  onFileKeyChange,
+  nodeId,
+  onNodeIdChange,
+  goal,
+  onGoalChange,
+  running,
+  onStart,
+  onStop,
+}: {
+  activeDeviceId: string;
+  packageName: string;
+  onPackageChange: (v: string) => void;
+  fileKey: string;
+  onFileKeyChange: (v: string) => void;
+  nodeId: string;
+  onNodeIdChange: (v: string) => void;
+  goal: string;
+  onGoalChange: (v: string) => void;
+  running: boolean;
+  onStart: () => void;
+  onStop: () => void;
+}): JSX.Element {
+  return (
+    <div className="h-16 shrink-0 border-t border-slate-800/70 bg-slate-900/40 backdrop-blur-sm">
+      <div className="flex h-full items-center gap-3 px-4">
+        {/* Package combobox */}
+        <AppCombobox
+          deviceId={activeDeviceId}
+          value={packageName}
+          onChange={onPackageChange}
+          disabled={running}
+        />
+
+        {/* Divider */}
+        <div className="h-6 w-px bg-slate-800" />
+
+        {/* Figma fileKey */}
+        <input
+          type="text"
+          placeholder="fileKey"
+          value={fileKey}
+          onChange={(e) => onFileKeyChange(e.target.value)}
+          disabled={running}
+          className="w-28 rounded-lg border border-slate-700/60 bg-slate-800/60 px-2 py-1.5 font-mono text-[11px] text-slate-200 placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-emerald-500/50 disabled:opacity-40"
+        />
+
+        {/* Figma nodeId */}
+        <input
+          type="text"
+          placeholder="nodeId"
+          value={nodeId}
+          onChange={(e) => onNodeIdChange(e.target.value)}
+          disabled={running}
+          className="w-20 rounded-lg border border-slate-700/60 bg-slate-800/60 px-2 py-1.5 font-mono text-[11px] text-slate-200 placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-emerald-500/50 disabled:opacity-40"
+        />
+
+        {/* Divider */}
+        <div className="h-6 w-px bg-slate-800" />
+
+        {/* Goal input — grows to fill */}
+        <input
+          type="text"
+          placeholder="Goal — describe what you want the agent to do…"
+          value={goal}
+          onChange={(e) => onGoalChange(e.target.value)}
+          disabled={running}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !running && goal.trim()) onStart();
+          }}
+          className="flex-1 rounded-lg border border-slate-700/60 bg-slate-800/60 px-3 py-1.5 text-xs text-slate-100 placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-emerald-500/50 disabled:opacity-40"
+        />
+
+        {/* Start / Stop */}
+        {running ? (
+          <button
+            type="button"
+            onClick={onStop}
+            className="flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-red-500"
+          >
+            <Square size={12} />
+            Stop
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onStart}
+            disabled={!activeDeviceId && !goal.trim()}
+            className="flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-medium text-slate-950 transition hover:bg-emerald-400 disabled:opacity-40"
+          >
+            <Play size={12} />
+            Run
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ─── Secondary view overlay ───────────────────────────────────────────────────
+
+function SecondaryOverlay({
+  view,
+  onClose,
+}: {
+  view: SecondaryView;
+  onClose: () => void;
+}): JSX.Element {
+  return (
+    <div className="absolute inset-0 z-40 flex flex-col bg-[#0d0e12] animate-[fadeIn_0.2s_ease-out]">
+      <div className="flex h-12 items-center justify-between border-b border-slate-800/70 bg-slate-900/60 px-4 shrink-0">
+        <span className="text-sm font-semibold text-slate-100">{view}</span>
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-200"
+          aria-label="Close"
+        >
+          <X size={16} />
+        </button>
+      </div>
+      <div className="flex-1 overflow-auto">
+        <Suspense fallback={
+          <div className="flex h-full items-center justify-center text-xs text-slate-500">
+            Loading…
+          </div>
+        }>
+          {renderSecondaryView(view)}
+        </Suspense>
+      </div>
+    </div>
+  );
+}
+
+// ─── Studio view (root) ───────────────────────────────────────────────────────
 
 export function StudioView(): JSX.Element {
   const { devices } = useDevicesStore();
@@ -53,37 +586,22 @@ export function StudioView(): JSX.Element {
 
   const { events, tools, running, addEvent, setTools, reset, setRunning } = useStudioStore();
 
-  // Top-bar inputs
+  // Input state
   const [selectedDeviceId, setSelectedDeviceId] = useState('');
   const [packageName, setPackageName] = useState('');
   const [fileKey, setFileKey] = useState('');
   const [nodeId, setNodeId] = useState('');
-
-  // Agent inline goal input
   const [goal, setGoal] = useState('');
   const [error, setError] = useState('');
 
-  // Visual diff state
-  const [diffResult, setDiffResult] = useState<VisualDiffResult | null>(null);
-  const [diffRunning, setDiffRunning] = useState(false);
-  const [diffError, setDiffError] = useState('');
-  const [figmaError, setFigmaError] = useState('');
-  const [showDiffOverlay, setShowDiffOverlay] = useState(false);
+  // Secondary view overlay
+  const [secondaryView, setSecondaryView] = useState<SecondaryView | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
-  const transcriptRef = useRef<HTMLDivElement>(null);
   const toolCounter = useRef(0);
 
   const activeDeviceId = selectedDeviceId || connectedDevices[0]?.id || '';
-  const activeDevice = connectedDevices.find((d) => d.id === activeDeviceId);
-
-  // Live device mirror
-  const { src: liveSrc } = useLiveScreenshot(activeDeviceId || undefined, 700, running);
-
-  // Auto-scroll transcript
-  useEffect(() => {
-    transcriptRef.current?.scrollTo({ top: transcriptRef.current.scrollHeight, behavior: 'smooth' });
-  }, [events]);
+  const activeDevice = devices.find((d) => d.id === activeDeviceId);
 
   // ── SSE stream runner ──────────────────────────────────────────────────────
 
@@ -175,325 +693,105 @@ export function StudioView(): JSX.Element {
     }
   }, [addEvent, reset, setRunning, setTools]);
 
-  // ── E2E button ─────────────────────────────────────────────────────────────
+  // ── E2E run (Start button) ─────────────────────────────────────────────────
 
-  const handleStartE2E = useCallback((): void => {
-    if (!activeDeviceId || !packageName.trim()) {
-      setError('Select a device and enter a package name before starting E2E.');
-      return;
+  const handleStart = useCallback((): void => {
+    if (goal.trim()) {
+      void runStream(goal.trim());
+    } else if (activeDeviceId && packageName.trim()) {
+      const goalText = buildE2EGoal({
+        deviceId: activeDeviceId,
+        packageName: packageName.trim(),
+        fileKey,
+        nodeId,
+      });
+      void runStream(goalText);
+    } else {
+      setError('Enter a goal or select a device + package to start E2E.');
     }
-    const goalText = buildE2EGoal({
-      deviceId: activeDeviceId,
-      packageName: packageName.trim(),
-      fileKey,
-      nodeId,
-    });
-    void runStream(goalText);
-  }, [activeDeviceId, packageName, fileKey, nodeId, runStream]);
-
-  // ── Inline goal run ────────────────────────────────────────────────────────
-
-  const handleRunGoal = useCallback((): void => {
-    if (!goal.trim()) {
-      setError('Enter a goal first.');
-      return;
-    }
-    void runStream(goal.trim());
-  }, [goal, runStream]);
+  }, [goal, activeDeviceId, packageName, fileKey, nodeId, runStream]);
 
   const handleStop = useCallback((): void => {
     abortRef.current?.abort();
     setRunning(false);
   }, [setRunning]);
 
-  // ── Visual diff ────────────────────────────────────────────────────────────
-
-  const handleRunDiff = useCallback(async (): Promise<void> => {
-    if (!activeDeviceId || !fileKey || !nodeId) {
-      setDiffError('Need a connected device and Figma fileKey + nodeId.');
-      return;
-    }
-    setDiffRunning(true);
-    setDiffError('');
-    setFigmaError('');
-    try {
-      const result = await api.visualDiff({
-        deviceId: activeDeviceId,
-        reference: { kind: 'figma', fileKey, nodeId },
-      });
-      setDiffResult(result);
-    } catch (err) {
-      setDiffError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setDiffRunning(false);
-    }
-  }, [activeDeviceId, fileKey, nodeId]);
-
-  // ── Figma image ────────────────────────────────────────────────────────────
-
-  const figmaImageSrc = fileKey && nodeId ? api.figmaImageUrl(fileKey, nodeId) : null;
-
-  const handleFigmaError = useCallback(async (e: React.SyntheticEvent<HTMLImageElement>): Promise<void> => {
-    // Check if it was a 503 (token not configured)
-    try {
-      const res = await fetch(api.figmaImageUrl(fileKey, nodeId));
-      if (res.status === 503) {
-        setFigmaError('Figma not configured. Restart MobPilot after setting `figmaToken` in `~/.config/MobPilot/mobpilot.json` or `FIGMA_TOKEN`.');
-        return;
-      }
-    } catch {
-      // ignore
-    }
-    setFigmaError(`Failed to load Figma image: ${(e.target as HTMLImageElement).src}`);
-  }, [fileKey, nodeId]);
-
   // ─────────────────────────────────────────────────────────────────────────
 
-  const mismatchPct = diffResult
-    ? (diffResult.mismatchRatio * 100).toFixed(1)
-    : null;
-  const mismatchPx = diffResult
-    ? diffResult.mismatchPixels.toLocaleString()
-    : null;
-
   return (
-    <Page
-      title="MobPilot · Studio"
-      actions={
-        <div className="flex items-center gap-3 flex-wrap">
-          {/* Device dropdown */}
-          <div className="flex flex-col gap-0.5">
-            <label className="text-xs text-slate-400">Device</label>
-            <select
-              value={activeDeviceId}
-              onChange={(e) => setSelectedDeviceId(e.target.value)}
-              disabled={running}
-              className="rounded border border-slate-600 bg-slate-900 px-2 py-1 text-xs text-slate-200"
-            >
-              {connectedDevices.length === 0 && (
-                <option value="">No devices</option>
-              )}
-              {connectedDevices.map((d) => (
-                <option key={d.id} value={d.id}>{d.name}</option>
-              ))}
-            </select>
-          </div>
+    <div className="relative flex h-screen flex-col bg-[#0d0e12] text-slate-200 overflow-hidden">
+      {/* Header */}
+      <StudioHeader
+        activeDevice={activeDevice}
+        onOpenView={setSecondaryView}
+      />
 
-          {/* Package name */}
-          <div className="flex flex-col gap-0.5">
-            <label className="text-xs text-slate-400">Package</label>
-            <input
-              type="text"
-              placeholder="com.example.app"
-              value={packageName}
-              onChange={(e) => setPackageName(e.target.value)}
-              disabled={running}
-              className="rounded border border-slate-600 bg-slate-900 px-2 py-1 text-xs text-slate-200 placeholder-slate-500 w-44"
-            />
-          </div>
-
-          {/* Figma fileKey + nodeId */}
-          <div className="flex flex-col gap-0.5">
-            <label className="text-xs text-slate-400">Figma fileKey</label>
-            <input
-              type="text"
-              placeholder="AbCd1234..."
-              value={fileKey}
-              onChange={(e) => setFileKey(e.target.value)}
-              disabled={running}
-              className="rounded border border-slate-600 bg-slate-900 px-2 py-1 text-xs text-slate-200 placeholder-slate-500 w-32"
-            />
-          </div>
-          <div className="flex flex-col gap-0.5">
-            <label className="text-xs text-slate-400">nodeId</label>
-            <input
-              type="text"
-              placeholder="1:2"
-              value={nodeId}
-              onChange={(e) => setNodeId(e.target.value)}
-              disabled={running}
-              className="rounded border border-slate-600 bg-slate-900 px-2 py-1 text-xs text-slate-200 placeholder-slate-500 w-20"
-            />
-          </div>
-
-          {/* Start E2E */}
-          {running ? (
-            <Button onClick={handleStop} variant="danger" size="md">Stop</Button>
-          ) : (
-            <Button
-              onClick={handleStartE2E}
-              disabled={!activeDeviceId || !packageName.trim()}
-              variant="primary"
-              size="md"
-            >
-              Start E2E &#x25B6;
-            </Button>
-          )}
-        </div>
-      }
-    >
+      {/* Error banner */}
       {error && (
-        <div className="mb-3 rounded border border-red-700/60 bg-red-950/40 px-4 py-2 text-sm text-red-300">
+        <div className="shrink-0 border-b border-red-900/60 bg-red-950/40 px-4 py-2 text-xs text-red-300">
           {error}
+          <button
+            type="button"
+            onClick={() => setError('')}
+            className="ml-3 text-red-400 hover:text-red-200"
+          >
+            ×
+          </button>
         </div>
       )}
 
-      {/* Three-column layout */}
-      <div className="flex gap-4 h-[calc(100vh-200px)] min-h-0">
+      {/* Three-column workspace */}
+      <div
+        className="flex flex-1 gap-3 overflow-hidden p-3"
+        style={{
+          backgroundImage: 'radial-gradient(rgba(255,255,255,0.04) 1px, transparent 1px)',
+          backgroundSize: '24px 24px',
+        }}
+      >
+        {/* Devices column */}
+        <DevicesColumn
+          selectedDeviceId={activeDeviceId}
+          onSelect={setSelectedDeviceId}
+        />
 
-        {/* ── Left col: Figma reference ── */}
-        <div className="flex flex-col gap-3 min-h-0" style={{ flex: '0 0 32%' }}>
-          <Card title="Figma Reference">
-            {figmaError ? (
-              <div className="rounded border border-amber-700/60 bg-amber-950/30 px-3 py-2 text-xs text-amber-300">
-                {figmaError}
-              </div>
-            ) : figmaImageSrc ? (
-              <img
-                src={showDiffOverlay && diffResult
-                  ? `data:image/png;base64,${diffResult.diffImageBase64}`
-                  : figmaImageSrc}
-                alt="Figma reference"
-                className="w-full rounded border border-slate-700 bg-slate-900 object-contain"
-                style={{ maxHeight: 380 }}
-                onError={(e) => { void handleFigmaError(e); }}
-              />
-            ) : (
-              <div className="flex items-center justify-center text-center py-10 text-xs text-slate-500 px-2">
-                Enter a Figma fileKey + nodeId to load a reference
-              </div>
-            )}
+        {/* Center mirror */}
+        <CenterMirror deviceId={activeDeviceId} running={running} />
 
-            {/* Diff controls */}
-            <div className="mt-3 flex items-center gap-2 flex-wrap">
-              <Button
-                onClick={() => { void handleRunDiff(); }}
-                variant="secondary"
-                size="sm"
-                disabled={diffRunning || !fileKey || !nodeId || !activeDeviceId}
-              >
-                {diffRunning ? 'Comparing…' : 'Run visual diff now'}
-              </Button>
-              {diffResult && (
-                <Button
-                  onClick={() => setShowDiffOverlay((v) => !v)}
-                  variant="secondary"
-                  size="sm"
-                >
-                  {showDiffOverlay ? 'Show Figma' : 'Show Diff'}
-                </Button>
-              )}
-            </div>
-
-            {diffError && (
-              <p className="mt-2 text-xs text-red-400">{diffError}</p>
-            )}
-
-            {diffResult && (
-              <div className="mt-2 rounded bg-slate-700 px-2 py-1 text-xs text-slate-300">
-                {mismatchPct}% mismatch · {mismatchPx} px
-              </div>
-            )}
-          </Card>
-        </div>
-
-        {/* ── Center col: Live device ── */}
-        <div className="flex flex-col gap-3 min-h-0" style={{ flex: '0 0 32%' }}>
-          <Card title={activeDevice ? `${activeDevice.name} · live` : 'Device Live'}>
-            <div className="relative rounded-2xl border-4 border-slate-600 bg-slate-950 overflow-hidden">
-              {liveSrc ? (
-                <img
-                  src={liveSrc}
-                  alt="Live device screen"
-                  className="w-full h-auto rounded"
-                />
-              ) : (
-                <div className="flex items-center justify-center py-20 text-xs text-slate-500 text-center px-4">
-                  {activeDeviceId
-                    ? 'Waiting for screenshot…'
-                    : 'Select a device from the dropdown above'}
-                </div>
-              )}
-            </div>
-
-            {/* Quick gesture toolbar */}
-            {activeDeviceId && (
-              <div className="mt-3 flex gap-2 justify-center">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => { void pressKey(activeDeviceId, 'HOME'); }}
-                >
-                  Home
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => { void pressKey(activeDeviceId, 'BACK'); }}
-                >
-                  Back
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => { void pressKey(activeDeviceId, 'APP_SWITCH'); }}
-                >
-                  Recent
-                </Button>
-              </div>
-            )}
-          </Card>
-        </div>
-
-        {/* ── Right col: Agent activity ── */}
-        <div className="flex flex-col gap-3 min-h-0 flex-1">
-          {/* Transcript */}
-          <div className="flex-1 flex flex-col min-h-0">
-            <Card title="Agent Activity">
-              <div
-                ref={transcriptRef}
-                className="overflow-auto"
-                style={{ maxHeight: 'calc(100vh - 480px)' }}
-              >
-                <AgentTranscript
-                  events={events}
-                  running={running}
-                />
-              </div>
-
-              {/* Inline goal input */}
-              <div className="mt-3 flex gap-2 items-center border-t border-slate-700 pt-3">
-                <input
-                  type="text"
-                  placeholder="goal…"
-                  value={goal}
-                  onChange={(e) => setGoal(e.target.value)}
-                  disabled={running}
-                  onKeyDown={(e) => { if (e.key === 'Enter' && !running) handleRunGoal(); }}
-                  className="flex-1 rounded border border-slate-600 bg-slate-900 px-2 py-1 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                />
-                {running ? (
-                  <Button onClick={handleStop} variant="danger" size="sm">Stop</Button>
-                ) : (
-                  <Button
-                    onClick={handleRunGoal}
-                    disabled={!goal.trim() || !activeDeviceId}
-                    variant="primary"
-                    size="sm"
-                  >
-                    &#x25B6;
-                  </Button>
-                )}
-              </div>
-            </Card>
-          </div>
-
-          {/* Tool log */}
-          <Card title="Tool Log">
-            <AgentToolLog tools={tools} />
-          </Card>
-        </div>
+        {/* Agent column */}
+        <AgentColumn
+          events={events}
+          tools={tools}
+          running={running}
+          goal={goal}
+          onGoalChange={setGoal}
+          onRunGoal={handleStart}
+          onStop={handleStop}
+        />
       </div>
-    </Page>
+
+      {/* Cockpit bar */}
+      <CockpitBar
+        activeDeviceId={activeDeviceId}
+        packageName={packageName}
+        onPackageChange={setPackageName}
+        fileKey={fileKey}
+        onFileKeyChange={setFileKey}
+        nodeId={nodeId}
+        onNodeIdChange={setNodeId}
+        goal={goal}
+        onGoalChange={setGoal}
+        running={running}
+        onStart={handleStart}
+        onStop={handleStop}
+      />
+
+      {/* Secondary view overlay */}
+      {secondaryView && (
+        <SecondaryOverlay
+          view={secondaryView}
+          onClose={() => setSecondaryView(null)}
+        />
+      )}
+    </div>
   );
 }

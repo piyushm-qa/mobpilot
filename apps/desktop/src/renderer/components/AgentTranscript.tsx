@@ -14,33 +14,44 @@ export interface ToolEntry {
 
 // ─── Per-event chat bubble ───────────────────────────────────────────────────
 
+function formatTime(now: Date = new Date()): string {
+  return now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
 export function EventBubble({ event }: { event: AgentEvent }): JSX.Element | null {
+  const time = formatTime();
+
   switch (event.kind) {
     case 'init':
       return (
         <div className="text-center py-1">
-          <span className="rounded-full bg-slate-700 px-3 py-0.5 text-xs text-slate-400">
-            Session started · {event.sessionId.slice(0, 8)}
+          <span className="rounded-full bg-slate-800/60 border border-slate-700/60 px-2.5 py-0.5 text-[10px] text-slate-500">
+            Session · {event.sessionId.slice(0, 8)}
           </span>
         </div>
       );
     case 'text':
       return (
-        <div className="flex gap-2 my-1">
-          <span className="text-base leading-none pt-0.5">&#x1F916;</span>
-          <div className="rounded-lg bg-slate-700 px-3 py-2 text-sm text-slate-100 whitespace-pre-wrap max-w-full">
+        <div className="flex gap-2 my-1 group">
+          <span className="text-[10px] text-slate-600 font-mono shrink-0 mt-0.5 select-none">
+            {time} ▸
+          </span>
+          <div className="rounded-lg bg-slate-800/60 border border-slate-700/40 px-2.5 py-1.5 text-xs text-slate-200 whitespace-pre-wrap min-w-0 flex-1">
             {event.text}
           </div>
         </div>
       );
     case 'tool_use':
       return (
-        <div className="my-1">
-          <details className="rounded border border-indigo-700/60 bg-indigo-950/40 px-3 py-2">
-            <summary className="cursor-pointer text-xs text-indigo-300 select-none">
-              &#x1F527; {event.toolName}
+        <div className="my-1 flex gap-2">
+          <span className="text-[10px] text-slate-600 font-mono shrink-0 mt-0.5 select-none">
+            {time} ▸
+          </span>
+          <details className="flex-1 rounded-lg border border-violet-700/30 bg-violet-950/20 px-2.5 py-1.5 min-w-0">
+            <summary className="cursor-pointer text-[11px] text-violet-300 select-none font-mono">
+              ⚙ {event.toolName}
             </summary>
-            <pre className="mt-2 overflow-auto text-xs text-slate-300 max-h-32">
+            <pre className="mt-1.5 overflow-auto text-[10px] text-emerald-300 font-mono max-h-24">
               {JSON.stringify(event.input, null, 2)}
             </pre>
           </details>
@@ -48,22 +59,27 @@ export function EventBubble({ event }: { event: AgentEvent }): JSX.Element | nul
       );
     case 'tool_result':
       return (
-        <div className="my-1 rounded border border-emerald-700/60 bg-emerald-950/30 px-3 py-2">
-          <span className="text-xs text-emerald-400">
-            {event.isError ? '✗ tool error' : '✓ result'}
+        <div className="my-1 flex gap-2">
+          <span className="text-[10px] text-slate-600 font-mono shrink-0 mt-0.5 select-none">
+            {time} ▸
           </span>
-          {event.text && (
-            <p className="mt-1 text-xs text-slate-300 whitespace-pre-wrap max-h-24 overflow-auto">
-              {event.text}
-            </p>
-          )}
+          <div className="flex-1 rounded-lg border border-emerald-700/30 bg-emerald-950/20 px-2.5 py-1.5">
+            <span className="text-[10px] text-emerald-400 font-mono">
+              {event.isError ? '✗ error' : '✓ ok'}
+            </span>
+            {event.text && (
+              <p className="mt-1 text-[10px] text-slate-400 whitespace-pre-wrap max-h-20 overflow-auto font-mono">
+                {event.text}
+              </p>
+            )}
+          </div>
         </div>
       );
     case 'result':
       return (
-        <div className="flex items-center gap-2 py-2">
+        <div className="flex items-center gap-2 py-1.5">
           <Badge status={event.isError ? 'failed' : 'passed'} />
-          <span className="text-sm text-slate-200">{event.summary}</span>
+          <span className="text-xs text-slate-200">{event.summary}</span>
         </div>
       );
     default:
@@ -85,17 +101,17 @@ export function AgentTranscript({
   return (
     <div
       ref={transcriptRef}
-      className="overflow-auto flex-1"
+      className="overflow-auto flex-1 space-y-0.5"
       style={{ maxHeight: '100%' }}
     >
       {events.length === 0 && !running && (
-        <p className="text-sm text-slate-500">Run a goal to see the agent transcript here.</p>
+        <p className="text-xs text-slate-600 px-1">Run a goal to see the agent transcript here.</p>
       )}
       {events.map((ev, i) => (
         <EventBubble key={i} event={ev} />
       ))}
       {running && events.length === 0 && (
-        <p className="text-sm text-slate-400 animate-pulse">Agent starting…</p>
+        <p className="text-xs text-slate-500 animate-pulse px-1">Agent starting…</p>
       )}
     </div>
   );
@@ -105,15 +121,15 @@ export function AgentTranscript({
 
 export function AgentToolLog({ tools }: { tools: ToolEntry[] }): JSX.Element {
   return (
-    <div className="overflow-auto" style={{ maxHeight: 'calc(100vh - 500px)' }}>
+    <div className="overflow-auto">
       {tools.length === 0 ? (
-        <p className="text-xs text-slate-500">No tool calls yet.</p>
+        <p className="text-[10px] text-slate-600 font-mono">No tool calls yet.</p>
       ) : (
-        <ul className="space-y-1.5">
+        <ul className="space-y-1">
           {tools.map((t) => (
-            <li key={t.id} className="flex items-center gap-2 text-xs">
+            <li key={t.id} className="flex items-center gap-2 font-mono text-xs text-emerald-300">
               <span
-                className={`w-2 h-2 rounded-full shrink-0 ${
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                   t.status === 'pending'
                     ? 'bg-amber-400 animate-pulse'
                     : t.status === 'succeeded'
@@ -121,8 +137,12 @@ export function AgentToolLog({ tools }: { tools: ToolEntry[] }): JSX.Element {
                     : 'bg-red-400'
                 }`}
               />
-              <span className="font-mono text-slate-300 truncate">{t.toolName}</span>
-              <span className="text-slate-500 shrink-0">{t.status}</span>
+              <span className="truncate">{t.toolName}</span>
+              <span className={`shrink-0 text-[10px] ${
+                t.status === 'pending' ? 'text-amber-400/60' :
+                t.status === 'succeeded' ? 'text-emerald-500/60' :
+                'text-red-400/60'
+              }`}>{t.status}</span>
             </li>
           ))}
         </ul>
