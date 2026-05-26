@@ -1,0 +1,1 @@
+MobPilot docs static assets

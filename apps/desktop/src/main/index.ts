@@ -43,6 +43,8 @@ function createWindow(): void {
   } else {
     void win.loadFile(join(__dirname, '../renderer/index.html'));
   }
+  // DevTools is available via Ctrl+Shift+I; we don't auto-open it so the
+  // packaged release looks like a normal app on first launch.
 }
 
 void app.whenReady().then(() => {
@@ -58,23 +60,44 @@ void app.whenReady().then(() => {
   mkdirSync(reportsRoot, { recursive: true });
   const webhooksFile = join(app.getPath('userData'), 'webhooks.json');
 
+  // __dirname at runtime is `<repo>/apps/desktop/out/main`, so we walk up FOUR
+  // levels (main → out → desktop → apps → mobpilot/) and then into packages/.
+  // In packaged builds, electron-builder ships mcp-server/dist as extraResources.
+  //
+  // We point at `bundle.mjs` (an esbuild-bundled, self-contained ESM file)
+  // rather than `index.js` so the spawned MCP subprocess has no dependency on
+  // a runnable node_modules — it's a single file with all deps inlined.
+  // Spawned via Electron's own binary with ELECTRON_RUN_AS_NODE=1, so users
+  // don't need Node.js installed system-wide.
   const defaultMcpPath = app.isPackaged
-    ? join(process.resourcesPath, 'mcp-server', 'index.js')
-    : resolve(app.getAppPath(), '../../packages/mcp-server/dist/index.js');
+    ? join(process.resourcesPath, 'mcp-server', 'bundle.mjs')
+    : resolve(__dirname, '../../../../packages/mcp-server/dist/bundle.mjs');
   const mcpServerPath = process.env['MOBPILOT_MCP_PATH'] ?? defaultMcpPath;
+  console.log('[mobpilot] MCP server path:', mcpServerPath);
 
   const userConfig = loadUserConfig();
   const figmaToken = process.env['FIGMA_TOKEN'] ?? userConfig.figmaToken;
 
+  // On Windows, `@anthropic-ai/claude-code` installs as `claude.cmd` in
+  // %APPDATA%\npm\. Without picking the .cmd extension, spawn would silently
+  // fail and Settings would show the agent as "Not configured".
+  const defaultClaudeBin = process.platform === 'win32' ? 'claude.cmd' : 'claude';
+
+  // Packaged Electron ships its own Node-capable runtime. Spawning the MCP
+  // server via process.execPath + ELECTRON_RUN_AS_NODE=1 means we don't need
+  // the user to have Node.js installed system-wide — fixes "MCP not available"
+  // when the .deb is launched from the app launcher (no terminal PATH).
   startServer(engine, 8686, {
     projectsRoot,
     reportsRoot,
     webhooksFile,
     figma: figmaToken ? { token: figmaToken } : undefined,
     agent: {
-      claudeBin: process.env['MOBPILOT_CLAUDE_BIN'] ?? 'claude',
+      claudeBin: process.env['MOBPILOT_CLAUDE_BIN'] ?? defaultClaudeBin,
       mcpServerPath,
       apiBaseUrl: 'http://127.0.0.1:8686',
+      mcpRuntimeCommand: process.execPath,
+      mcpRuntimeEnv: { ELECTRON_RUN_AS_NODE: '1' },
     },
   })
     .then((srv) => {

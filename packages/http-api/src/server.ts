@@ -1,5 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
+import { readFile } from 'node:fs/promises';
+import { extname } from 'node:path';
 import type { DeviceEngine } from '@mobpilot/core-engine';
 import { DslEngine, ProjectStore } from '@mobpilot/core-engine';
 import { registerDeviceRoutes } from './routes/devices';
@@ -12,6 +14,7 @@ import { ReportStore } from '@mobpilot/report-store';
 import { registerReportRoutes } from './routes/reports';
 import { FigmaClient } from '@mobpilot/figma-diff';
 import { registerFigmaRoutes } from './routes/figma';
+import { registerMirrorRoutes } from './routes/mirror';
 import { EventBus, WebhookStore, WebhookDispatcher } from '@mobpilot/webhooks';
 import { startDeviceFeeder } from './event-source';
 import { registerWebhookRoutes } from './routes/webhooks';
@@ -55,6 +58,32 @@ export async function createServer(engine: DeviceEngine, opts: ServerOptions = {
   });
 
   app.get('/api/v1/health', () => ({ status: 'ok' }));
+
+  // Serve a local file (e.g. a screenshot attachment referenced in a bug report).
+  // This intentionally allows any absolute path the server can read — MobPilot
+  // runs entirely on localhost so this is acceptable. We still set a sensible
+  // image content-type from the extension.
+  app.get<{ Querystring: { path?: string } }>('/api/v1/files', async (req, reply) => {
+    const path = req.query.path;
+    if (typeof path !== 'string' || path.trim().length === 0) {
+      return reply.status(400).send({ error: 'query param "path" is required' });
+    }
+    try {
+      const data = await readFile(path);
+      const ext = extname(path).toLowerCase();
+      const mime =
+        ext === '.png'  ? 'image/png'  :
+        ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' :
+        ext === '.gif'  ? 'image/gif'  :
+        ext === '.webp' ? 'image/webp' :
+        ext === '.mp4'  ? 'video/mp4'  :
+        ext === '.mov'  ? 'video/quicktime' :
+        'application/octet-stream';
+      return reply.type(mime).send(data);
+    } catch (e) {
+      return reply.status(404).send({ error: (e as Error).message });
+    }
+  });
   registerDeviceRoutes(app, engine, bus);
   registerEmulatorRoutes(app, engine);
   registerStreamRoutes(app, engine, bus, opts);
@@ -68,6 +97,7 @@ export async function createServer(engine: DeviceEngine, opts: ServerOptions = {
 
   const figmaClient = opts.figma ? new FigmaClient(opts.figma.token) : undefined;
   registerFigmaRoutes(app, engine, figmaClient);
+  registerMirrorRoutes(app);
 
   if (opts.webhooksFile) {
     const webhookStore = new WebhookStore(opts.webhooksFile);

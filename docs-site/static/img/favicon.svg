@@ -1,0 +1,16 @@
+<svg width="64" height="64" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%"  stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+  </defs>
+  <!-- Solid emerald rounded square — high contrast at tab-icon size -->
+  <rect x="0" y="0" width="64" height="64" rx="14" fill="url(#bg)"/>
+  <!-- White phone bezel -->
+  <rect x="20" y="11" width="24" height="42" rx="5" fill="#0a0a0b" stroke="#fff" stroke-width="2.5"/>
+  <!-- White play triangle -->
+  <path d="M 28 26 L 28 38 L 40 32 Z" fill="#fff"/>
+  <!-- Live dot under the screen -->
+  <circle cx="32" cy="46" r="1.6" fill="#34d399"/>
+</svg>

@@ -1,7 +1,18 @@
+import { useState } from 'react';
+import { ProjectsView } from './views/ProjectsView';
 import { StudioView } from './views/StudioView';
 
-// All other views are accessible via the kebab menu inside StudioView.
-// The sidebar has been removed; Studio is now the fullscreen root.
 export default function App(): JSX.Element {
-  return <StudioView />;
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+
+  if (!activeProjectId) {
+    return <ProjectsView onOpen={setActiveProjectId} />;
+  }
+
+  return (
+    <StudioView
+      projectId={activeProjectId}
+      onBackToProjects={() => setActiveProjectId(null)}
+    />
+  );
 }

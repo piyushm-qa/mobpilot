@@ -9,3 +9,34 @@
   0%, 100% { opacity: 1; }
   50% { opacity: 0.4; }
 }
+
+/* ── Themed scrollbars ────────────────────────────────────────────────────────
+ * Thin, dark, no track background — matches the zinc-on-black studio aesthetic.
+ * Applied globally (renderer is fullscreen Electron, no marketing-style scroll).
+ */
+
+/* Chromium / Electron */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #27272a;            /* zinc-800 */
+  border-radius: 999px;
+  transition: background 0.15s ease;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #3f3f46;            /* zinc-700 */
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Firefox */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #27272a transparent;
+}

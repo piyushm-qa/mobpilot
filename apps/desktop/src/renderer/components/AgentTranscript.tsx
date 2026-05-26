@@ -1,6 +1,36 @@
+import { useState } from 'react';
 import type React from 'react';
 import type { AgentEvent } from '@mobpilot/ai-orchestrator';
 import { Badge } from '../ui';
+
+function ToolResultImage({ data, mimeType }: { data: string; mimeType: string }): JSX.Element {
+  const [zoomed, setZoomed] = useState(false);
+  const src = `data:${mimeType};base64,${data}`;
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setZoomed(true)}
+        className="block overflow-hidden rounded-md border border-zinc-700 bg-black transition hover:border-emerald-500/40"
+        title="Click to enlarge"
+      >
+        <img src={src} alt="agent capture" className="max-h-48 w-full object-contain" />
+      </button>
+      {zoomed && (
+        <div
+          onClick={() => setZoomed(false)}
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/85 p-8 animate-[fadeIn_0.15s_ease-out]"
+        >
+          <img
+            src={src}
+            alt="agent capture (enlarged)"
+            className="max-h-full max-w-full rounded-lg shadow-2xl"
+          />
+        </div>
+      )}
+    </>
+  );
+}
 
 // ─── Tool-call timeline entry ───────────────────────────────────────────────
 
@@ -25,7 +55,7 @@ export function EventBubble({ event }: { event: AgentEvent }): JSX.Element | nul
     case 'init':
       return (
         <div className="text-center py-1">
-          <span className="rounded-full bg-slate-800/60 border border-slate-700/60 px-2.5 py-0.5 text-[10px] text-slate-500">
+          <span className="rounded-full bg-zinc-700/60 border border-zinc-600 px-2.5 py-0.5 text-[10px] text-zinc-300">
             Session · {event.sessionId.slice(0, 8)}
           </span>
         </div>
@@ -33,10 +63,10 @@ export function EventBubble({ event }: { event: AgentEvent }): JSX.Element | nul
     case 'text':
       return (
         <div className="flex gap-2 my-1 group">
-          <span className="text-[10px] text-slate-600 font-mono shrink-0 mt-0.5 select-none">
+          <span className="text-[10px] text-zinc-400 font-mono shrink-0 mt-0.5 select-none">
             {time} ▸
           </span>
-          <div className="rounded-lg bg-slate-800/60 border border-slate-700/40 px-2.5 py-1.5 text-xs text-slate-200 whitespace-pre-wrap min-w-0 flex-1">
+          <div className="rounded-lg bg-zinc-700/50 border border-zinc-600/60 px-2.5 py-1.5 text-xs text-zinc-100 whitespace-pre-wrap min-w-0 flex-1">
             {event.text}
           </div>
         </div>
@@ -44,7 +74,7 @@ export function EventBubble({ event }: { event: AgentEvent }): JSX.Element | nul
     case 'tool_use':
       return (
         <div className="my-1 flex gap-2">
-          <span className="text-[10px] text-slate-600 font-mono shrink-0 mt-0.5 select-none">
+          <span className="text-[10px] text-zinc-400 font-mono shrink-0 mt-0.5 select-none">
             {time} ▸
           </span>
           <details className="flex-1 rounded-lg border border-violet-700/30 bg-violet-950/20 px-2.5 py-1.5 min-w-0">
@@ -57,29 +87,48 @@ export function EventBubble({ event }: { event: AgentEvent }): JSX.Element | nul
           </details>
         </div>
       );
-    case 'tool_result':
+    case 'tool_result': {
+      const images = event.images ?? [];
       return (
         <div className="my-1 flex gap-2">
-          <span className="text-[10px] text-slate-600 font-mono shrink-0 mt-0.5 select-none">
+          <span className="text-[10px] text-zinc-400 font-mono shrink-0 mt-0.5 select-none">
             {time} ▸
           </span>
-          <div className="flex-1 rounded-lg border border-emerald-700/30 bg-emerald-950/20 px-2.5 py-1.5">
-            <span className="text-[10px] text-emerald-400 font-mono">
+          <div className={`flex-1 rounded-lg border px-2.5 py-1.5 ${
+            event.isError
+              ? 'border-red-700/40 bg-red-950/20'
+              : 'border-emerald-700/30 bg-emerald-950/20'
+          }`}>
+            <span className={`text-[10px] font-mono ${event.isError ? 'text-red-400' : 'text-emerald-400'}`}>
               {event.isError ? '✗ error' : '✓ ok'}
+              {images.length > 0 && (
+                <span className="ml-2 text-zinc-500">· {images.length} image{images.length > 1 ? 's' : ''}</span>
+              )}
             </span>
+
+            {/* Inline screenshots */}
+            {images.length > 0 && (
+              <div className={`mt-1.5 grid gap-1.5 ${images.length === 1 ? 'grid-cols-1' : 'grid-cols-2'}`}>
+                {images.map((img, i) => (
+                  <ToolResultImage key={i} data={img.data} mimeType={img.mimeType} />
+                ))}
+              </div>
+            )}
+
             {event.text && (
-              <p className="mt-1 text-[10px] text-slate-400 whitespace-pre-wrap max-h-20 overflow-auto font-mono">
+              <p className="mt-1 text-[10px] text-zinc-400 whitespace-pre-wrap max-h-24 overflow-auto font-mono">
                 {event.text}
               </p>
             )}
           </div>
         </div>
       );
+    }
     case 'result':
       return (
         <div className="flex items-center gap-2 py-1.5">
           <Badge status={event.isError ? 'failed' : 'passed'} />
-          <span className="text-xs text-slate-200">{event.summary}</span>
+          <span className="text-xs text-zinc-200">{event.summary}</span>
         </div>
       );
     default:
@@ -105,13 +154,13 @@ export function AgentTranscript({
       style={{ maxHeight: '100%' }}
     >
       {events.length === 0 && !running && (
-        <p className="text-xs text-slate-600 px-1">Run a goal to see the agent transcript here.</p>
+        <p className="text-xs text-zinc-400 px-1">Run a goal to see the agent transcript here.</p>
       )}
       {events.map((ev, i) => (
         <EventBubble key={i} event={ev} />
       ))}
       {running && events.length === 0 && (
-        <p className="text-xs text-slate-500 animate-pulse px-1">Agent starting…</p>
+        <p className="text-xs text-zinc-300 animate-pulse px-1">Agent starting…</p>
       )}
     </div>
   );
@@ -123,7 +172,7 @@ export function AgentToolLog({ tools }: { tools: ToolEntry[] }): JSX.Element {
   return (
     <div className="overflow-auto">
       {tools.length === 0 ? (
-        <p className="text-[10px] text-slate-600 font-mono">No tool calls yet.</p>
+        <p className="text-[10px] text-zinc-600 font-mono">No tool calls yet.</p>
       ) : (
         <ul className="space-y-1">
           {tools.map((t) => (

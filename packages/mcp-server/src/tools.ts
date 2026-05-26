@@ -87,12 +87,48 @@ export function buildTools(api: ApiClient): McpToolDef[] {
     {
       name: 'execute_dsl',
       description:
-        'Run a .mob DSL script on a device. Returns a RunResult with the per-step trace.',
+        'Run a .mob DSL script on a device. Returns a RunResult with the per-step trace. ' +
+        'Use this to drive the UI — steps include open_app, tap, swipe, input_text, press_key, ' +
+        'wait_for, observe (captures the UI tree), assert_exists, assert_text. ' +
+        'IMPORTANT: pass `script` as a JSON OBJECT, NOT as a string. ' +
+        'Example: { "version": 1, "name": "step", "steps": [{ "action": "open_app", "package": "com.x" }] }',
       inputShape: {
         ...deviceId,
-        script: z.unknown().describe('a .mob script object (version, name, steps)'),
+        script: z
+          .unknown()
+          .describe('a .mob script OBJECT (version, name, steps) — NOT a JSON string'),
       },
-      handler: async (a) => text(await api.executeDsl(a.deviceId as string, a.script)),
+      handler: async (a) => {
+        // Be forgiving: if the agent passes the script as a JSON string, parse it.
+        let script = a.script;
+        if (typeof script === 'string') {
+          try { script = JSON.parse(script); }
+          catch {
+            return text({ error: 'script must be a JSON object, not a JSON string. Re-call with script as an object literal.' });
+          }
+        }
+        return text(await api.executeDsl(a.deviceId as string, script));
+      },
+    },
+    {
+      name: 'visual_diff',
+      description:
+        'Compare the current device screen against a Figma reference. Returns ' +
+        '{ width, height, mismatchPixels, mismatchRatio, diffImageBase64 }. ' +
+        'A mismatchRatio > 0.05 is a visual bug.',
+      inputShape: {
+        ...deviceId,
+        fileKey: z.string().describe('Figma file key'),
+        nodeId: z.string().describe('Figma node id of the reference frame'),
+      },
+      handler: async (a) =>
+        text(
+          await api.visualDiff(a.deviceId as string, {
+            kind: 'figma',
+            fileKey: a.fileKey as string,
+            nodeId: a.nodeId as string,
+          }),
+        ),
     },
     {
       name: 'test_list_projects',

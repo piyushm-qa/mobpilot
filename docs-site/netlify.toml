@@ -1,0 +1,27 @@
+# Netlify config for the MobPilot docs site.
+# Drop-in: connect this repo to Netlify and these settings apply automatically.
+
+[build]
+  base = "docs-site"
+  command = "npm run build"
+  publish = "build"
+
+[build.environment]
+  NODE_VERSION = "20"
+
+# SPA-style fallback so direct links to deep doc pages (e.g. /features/bugs)
+# resolve correctly when the user pastes a URL.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+[[headers]]
+  for = "/*.html"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"

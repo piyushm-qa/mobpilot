@@ -26,6 +26,40 @@ export function registerFigmaRoutes(
   engine: DeviceEngine,
   figma: FigmaClient | undefined,
 ): void {
+  app.get('/api/v1/figma/status', async () => {
+    return { configured: figma !== undefined };
+  });
+
+  app.get<{ Params: { key: string } }>(
+    '/api/v1/figma/files/:key/frames',
+    async (req, reply) => {
+      if (!figma) {
+        return reply.status(503).send({ error: 'figma token not configured' });
+      }
+      try {
+        const frames = await figma.listFrames(req.params.key);
+        return { frames };
+      } catch (e) {
+        return reply.status(502).send({ error: (e as Error).message });
+      }
+    },
+  );
+
+  app.get<{ Params: { key: string } }>(
+    '/api/v1/figma/files/:key/flows',
+    async (req, reply) => {
+      if (!figma) {
+        return reply.status(503).send({ error: 'figma token not configured' });
+      }
+      try {
+        const flows = await figma.listFlows(req.params.key);
+        return { flows };
+      } catch (e) {
+        return reply.status(502).send({ error: (e as Error).message });
+      }
+    },
+  );
+
   app.get<{ Params: { key: string; nodeId: string } }>(
     '/api/v1/figma/files/:key/nodes/:nodeId/image',
     async (req, reply) => {

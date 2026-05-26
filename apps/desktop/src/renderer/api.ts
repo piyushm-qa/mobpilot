@@ -63,6 +63,48 @@ export const api = {
     req<VisualDiffResult>('/visual-diff', json(body)),
   figmaImageUrl: (fileKey: string, nodeId: string) =>
     `${BASE}/figma/files/${encodeURIComponent(fileKey)}/nodes/${encodeURIComponent(nodeId)}/image`,
+  listFigmaFrames: (fileKey: string) =>
+    req<{ frames: { id: string; name: string; page: string; type: string }[] }>(
+      `/figma/files/${encodeURIComponent(fileKey)}/frames`,
+    ),
+  listFigmaFlows: (fileKey: string) =>
+    req<{
+      flows: {
+        id: string;
+        name: string;
+        page: string;
+        frames: { id: string; name: string; page: string; type: string }[];
+      }[];
+    }>(`/figma/files/${encodeURIComponent(fileKey)}/flows`),
+  // Send a follow-up user message into a live agent session.
+  agentReply: (sessionId: string, text: string) =>
+    req<{ delivered: true }>('/agent/reply', json({ sessionId, text })),
+  // Kill a live agent run on the backend (terminates the Claude subprocess).
+  stopAgentSession: (sessionId: string) =>
+    fetch(`${BASE}/agent/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' })
+      .then((r) => r.ok),
+  // scrcpy live mirror
+  // Local file fetch — used to render bug attachment screenshots inline.
+  fileUrl: (absolutePath: string) =>
+    `${BASE}/files?path=${encodeURIComponent(absolutePath)}`,
+  // Launch an installed app on a device by running a one-step open_app DSL.
+  openApp: (deviceId: string, packageName: string) =>
+    req<unknown>('/dsl/execute', json({
+      deviceId,
+      script: {
+        version: 1,
+        name: 'launch',
+        steps: [{ action: 'open_app', package: packageName }],
+      },
+    })),
+  startMirror: (deviceId: string, title?: string) =>
+    req<{ running: boolean; pid: number | null }>(
+      `/devices/${encodeURIComponent(deviceId)}/mirror`,
+      json({ title }),
+    ),
+  stopMirror: (deviceId: string) =>
+    fetch(`${BASE}/devices/${encodeURIComponent(deviceId)}/mirror`, { method: 'DELETE' })
+      .then((r) => r.json() as Promise<{ running: boolean; killed?: boolean }>),
   // SSE URLs (consumed via EventSource in later views)
   eventsUrl: () => `${BASE}/events`,
   logsUrl: (id: string, filter?: { level?: string; tag?: string }) => {

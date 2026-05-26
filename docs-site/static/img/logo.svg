@@ -1,0 +1,39 @@
+<svg width="32" height="32" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+  <!-- Rounded square chassis, brushed-metal gradient like the MobPilot device bezel -->
+  <defs>
+    <linearGradient id="chassis" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%"  stop-color="#3f3f46"/>
+      <stop offset="35%" stop-color="#18181b"/>
+      <stop offset="65%" stop-color="#09090b"/>
+      <stop offset="100%" stop-color="#27272a"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="0" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%"  stop-color="#10b981" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0.05"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="32" cy="38" r="22" gradientUnits="userSpaceOnUse">
+      <stop offset="0%"  stop-color="#34d399" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#34d399" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Outer chassis -->
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#chassis)"/>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="none" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
+
+  <!-- Phone bezel inside -->
+  <rect x="18" y="10" width="28" height="44" rx="6" fill="#09090b" stroke="#27272a" stroke-width="2"/>
+
+  <!-- Screen content area with subtle emerald glow -->
+  <rect x="20.5" y="14.5" width="23" height="35" rx="3" fill="url(#screen)"/>
+  <circle cx="32" cy="38" r="18" fill="url(#glow)"/>
+
+  <!-- Dynamic-island pill at the top of the screen -->
+  <rect x="27" y="14" width="10" height="2.2" rx="1.1" fill="#000"/>
+
+  <!-- Play/run triangle in the center — emerald — the QA agent mark -->
+  <path d="M 28 27 L 28 41 L 40 34 Z" fill="#10b981"/>
+
+  <!-- Live indicator dot (lower right of phone) -->
+  <circle cx="40" cy="48" r="1.8" fill="#34d399"/>
+</svg>

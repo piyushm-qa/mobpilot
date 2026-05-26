@@ -1,0 +1,161 @@
+# MobPilot CI/CD
+#
+# Pipelines:
+#   On every push  → install → build-linux + build-windows + build-docs in parallel
+#   On main push   → deploy-docs (auto-publishes to Netlify)
+#   On a tag       → release (creates a GitLab Release with the .deb/.exe attached)
+#
+# Required GitLab CI/CD variables (Settings → CI/CD → Variables, masked):
+#   NETLIFY_AUTH_TOKEN   - personal access token from Netlify → Applications → Personal access tokens
+#   NETLIFY_SITE_ID      - from Netlify site → Site settings → Site ID
+#
+# Optional:
+#   FIGMA_TOKEN          - if you want CI to smoke-test against a Figma file
+
+stages:
+  - install
+  - build
+  - package
+  - deploy
+  - release
+
+# We use the electronuserland Wine image for the Linux + Windows desktop builds —
+# it has wine, mono, node, and the tools electron-builder needs cross-compile
+# Windows on Linux. Zero native modules in MobPilot makes Wine cross-build safe.
+.electron-builder-image: &electron-builder-image
+  image: electronuserland/builder:wine
+
+.node-image: &node-image
+  image: node:20-bullseye
+
+# ──────────────────────────────────────────────────────────────────────────────
+# install — hydrate workspaces once, share node_modules with downstream jobs
+# ──────────────────────────────────────────────────────────────────────────────
+install:
+  <<: *node-image
+  stage: install
+  cache:
+    key:
+      files:
+        - package-lock.json
+    paths:
+      - node_modules/
+      - apps/desktop/node_modules/
+      - packages/*/node_modules/
+  script:
+    - npm install
+  artifacts:
+    paths:
+      - node_modules/
+      - apps/desktop/node_modules/
+      - packages/*/node_modules/
+    expire_in: 1 hour
+
+# ──────────────────────────────────────────────────────────────────────────────
+# package — produce the Linux .deb
+# ──────────────────────────────────────────────────────────────────────────────
+build-linux:
+  <<: *electron-builder-image
+  stage: package
+  needs: [install]
+  script:
+    - cd apps/desktop
+    - npm run release:linux
+  artifacts:
+    name: "mobpilot-linux-$CI_COMMIT_SHORT_SHA"
+    paths:
+      - apps/desktop/dist/*.deb
+      - apps/desktop/dist/*.AppImage
+    expire_in: 30 days
+
+# ──────────────────────────────────────────────────────────────────────────────
+# package — produce the Windows .exe (NSIS installer + portable)
+# ──────────────────────────────────────────────────────────────────────────────
+build-windows:
+  <<: *electron-builder-image
+  stage: package
+  needs: [install]
+  script:
+    - cd apps/desktop
+    - npm run release:win
+  artifacts:
+    name: "mobpilot-windows-$CI_COMMIT_SHORT_SHA"
+    paths:
+      - apps/desktop/dist/MobPilot-*.exe
+    expire_in: 30 days
+
+# ──────────────────────────────────────────────────────────────────────────────
+# build — compile the docs site (separate npm install so it has its own cache)
+# ──────────────────────────────────────────────────────────────────────────────
+build-docs:
+  <<: *node-image
+  stage: build
+  cache:
+    key: docs-site
+    paths:
+      - docs-site/node_modules/
+  script:
+    - cd docs-site
+    - npm install
+    - npm run build
+  artifacts:
+    paths:
+      - docs-site/build
+    expire_in: 30 days
+
+# ──────────────────────────────────────────────────────────────────────────────
+# deploy — push the docs site to Netlify whenever main moves
+# ──────────────────────────────────────────────────────────────────────────────
+deploy-docs:
+  <<: *node-image
+  stage: deploy
+  needs: [build-docs]
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+  before_script:
+    - npm install -g netlify-cli
+  script:
+    - cd docs-site
+    - netlify deploy
+        --dir=build
+        --site=$NETLIFY_SITE_ID
+        --auth=$NETLIFY_AUTH_TOKEN
+        --prod
+        --message="$CI_COMMIT_TITLE ($CI_COMMIT_SHORT_SHA)"
+
+# ──────────────────────────────────────────────────────────────────────────────
+# release — when a Git tag is pushed (e.g. v0.1.0), attach the desktop artifacts
+# to a GitLab Release so users can `wget` the .deb / .exe directly.
+# ──────────────────────────────────────────────────────────────────────────────
+release:
+  stage: release
+  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  rules:
+    - if: $CI_COMMIT_TAG
+  needs:
+    - job: build-linux
+      artifacts: true
+    - job: build-windows
+      artifacts: true
+  script:
+    - echo "Building release notes for $CI_COMMIT_TAG"
+  release:
+    name: "MobPilot $CI_COMMIT_TAG"
+    tag_name: "$CI_COMMIT_TAG"
+    description: |
+      Automated release built from commit $CI_COMMIT_SHORT_SHA.
+
+      ## Downloads
+      Linux: `mobpilot-desktop_*_amd64.deb`
+      Windows installer: `MobPilot-*-Setup-x64.exe`
+      Windows portable:  `MobPilot-*-Portable-x64.exe`
+
+      See the [installation guide](https://YOUR-NETLIFY-DOMAIN/installation) for setup.
+    assets:
+      links:
+        - name: "Linux .deb"
+          url: "$CI_PROJECT_URL/-/jobs/$CI_JOB_ID/artifacts/raw/apps/desktop/dist/mobpilot-desktop_${CI_COMMIT_TAG:1}_amd64.deb"
+        - name: "Windows installer"
+          url: "$CI_PROJECT_URL/-/jobs/$CI_JOB_ID/artifacts/raw/apps/desktop/dist/MobPilot-${CI_COMMIT_TAG:1}-Setup-x64.exe"
+        - name: "Windows portable"
+          url: "$CI_PROJECT_URL/-/jobs/$CI_JOB_ID/artifacts/raw/apps/desktop/dist/MobPilot-${CI_COMMIT_TAG:1}-Portable-x64.exe"

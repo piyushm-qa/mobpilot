@@ -2,7 +2,7 @@
   "name": "mobpilot-desktop",
   "version": "0.1.0",
   "private": true,
-  "description": "MobPilot — Linux desktop mobile-testing app driven by Claude.",
+  "description": "MobPilot — AI-driven mobile QA studio. Drive Android devices through end-to-end test flows using Claude CLI.",
   "homepage": "https://github.com/wmt-tushar/mobpilot",
   "author": {
     "name": "Tushar Pankhaniya",
@@ -12,7 +12,10 @@
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
-    "package": "electron-vite build && electron-builder --config electron-builder.yml"
+    "package": "electron-vite build && electron-builder --config electron-builder.yml",
+    "release:linux": "electron-vite build && electron-builder --config electron-builder.yml --linux deb",
+    "release:win": "electron-vite build && electron-builder --config electron-builder.yml --win --x64",
+    "release": "electron-vite build && electron-builder --config electron-builder.yml --linux --win --x64"
   },
   "dependencies": {
     "@mobpilot/ai-orchestrator": "0.1.0",

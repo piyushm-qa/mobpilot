@@ -1,0 +1,52 @@
+<svg width="1200" height="630" viewBox="0 0 1200 630" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="630" gradientUnits="userSpaceOnUse">
+      <stop offset="0%"  stop-color="#09090b"/>
+      <stop offset="100%" stop-color="#18181b"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="900" cy="315" r="500" gradientUnits="userSpaceOnUse">
+      <stop offset="0%"  stop-color="#10b981" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="chassis" x1="0" y1="0" x2="0" y2="500" gradientUnits="userSpaceOnUse">
+      <stop offset="0%"  stop-color="#3f3f46"/>
+      <stop offset="50%" stop-color="#18181b"/>
+      <stop offset="100%" stop-color="#27272a"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Background -->
+  <rect x="0" y="0" width="1200" height="630" fill="url(#bg)"/>
+  <rect x="0" y="0" width="1200" height="630" fill="url(#glow)"/>
+
+  <!-- Phone mockup on the right -->
+  <g transform="translate(780, 60)">
+    <rect x="0" y="0" width="320" height="510" rx="42" fill="url(#chassis)" stroke="rgba(255,255,255,0.08)" stroke-width="1.5"/>
+    <rect x="10" y="10" width="300" height="490" rx="34" fill="#0a0a0b"/>
+    <!-- Dynamic island -->
+    <rect x="135" y="22" width="50" height="14" rx="7" fill="#000"/>
+    <!-- App content silhouette -->
+    <rect x="40" y="60" width="240" height="36" rx="6" fill="#27272a"/>
+    <rect x="40" y="116" width="180" height="22" rx="4" fill="#27272a"/>
+    <rect x="40" y="160" width="240" height="80" rx="10" fill="#27272a"/>
+    <rect x="40" y="260" width="240" height="80" rx="10" fill="#27272a"/>
+    <rect x="40" y="360" width="240" height="80" rx="10" fill="#27272a"/>
+    <!-- Live dot -->
+    <circle cx="280" cy="478" r="6" fill="#34d399"/>
+  </g>
+
+  <!-- Logo + text on the left -->
+  <g transform="translate(80, 230)">
+    <!-- Logo mark -->
+    <g transform="scale(2.2)">
+      <rect x="0" y="0" width="64" height="64" rx="14" fill="#10b981"/>
+      <rect x="20" y="11" width="24" height="42" rx="5" fill="#0a0a0b" stroke="#fff" stroke-width="2.5"/>
+      <path d="M 28 26 L 28 38 L 40 32 Z" fill="#fff"/>
+    </g>
+  </g>
+
+  <!-- Title + tagline -->
+  <text x="80" y="430" font-family="-apple-system, system-ui, sans-serif" font-size="92" font-weight="700" fill="#fafafa">MobPilot</text>
+  <text x="80" y="478" font-family="-apple-system, system-ui, sans-serif" font-size="32" font-weight="400" fill="#a1a1aa">AI-driven mobile QA studio</text>
+  <text x="80" y="525" font-family="-apple-system, system-ui, sans-serif" font-size="22" font-weight="400" fill="#6ee7b7">Connect device · Pick Figma flow · Let Claude test it</text>
+</svg>

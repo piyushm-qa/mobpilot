@@ -4,3 +4,25 @@ out/
 .vite/
 *.log
 *.tsbuildinfo
+
+# Docusaurus docs site build output
+docs-site/build/
+docs-site/.docusaurus/
+
+# Local OS / editor crud
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+# User-specific runtime artefacts
+**/test-report/
+**/captures/
+.env
+.env.local
+*.apk
+*.aab
+mobpilot.json
+
+# Local Netlify folder
+.netlify

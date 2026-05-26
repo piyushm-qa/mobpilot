@@ -51,6 +51,12 @@ export class ApiClient {
   executeDsl(deviceId: string, script: unknown): Promise<unknown> {
     return this.post('/dsl/execute', { deviceId, script });
   }
+  visualDiff(
+    deviceId: string,
+    reference: { kind: 'figma'; fileKey: string; nodeId: string } | { kind: 'base64'; data: string },
+  ): Promise<unknown> {
+    return this.post('/visual-diff', { deviceId, reference });
+  }
   listProjects(): Promise<unknown> {
     return this.json('/projects');
   }
