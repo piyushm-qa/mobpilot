@@ -165,21 +165,22 @@ function NewProjectDialog({
   const [env, setEnv] = useState<QAProject['env']>('Dev');
   const [module, setModule] = useState('');
   const [description, setDescription] = useState('');
+  const [startUrl, setStartUrl] = useState('');
 
-  const canCreate = name.trim().length > 0;
+  const canCreate = name.trim().length > 0
+    && (platform !== 'Web' || startUrl.trim().length > 0);
 
   const handleCreate = (): void => {
     if (!canCreate) return;
-    // packageName is intentionally NOT set here — the user picks it from the device's
-    // installed apps inside the Studio cockpit. That way no project starts with a
-    // hardcoded default package the user didn't ask for.
     const p = create({
       name: name.trim(),
+      // packageName is set in the Studio for Mob; unused for Web.
       packageName: '',
       platform,
       env,
       module: module.trim(),
       description: description.trim(),
+      ...(platform === 'Web' ? { startUrl: startUrl.trim() } : {}),
     });
     onCreated(p.id);
   };
@@ -235,6 +236,18 @@ function NewProjectDialog({
               />
             </Field>
           </div>
+
+          {platform === 'Web' && (
+            <Field label="Start URL *" hint="The URL the browser opens to on every Run">
+              <input
+                type="url"
+                value={startUrl}
+                onChange={(e) => setStartUrl(e.target.value)}
+                placeholder="https://example.com"
+                className="w-full rounded-lg border border-zinc-800 bg-zinc-950/60 px-3 py-2 font-mono text-xs text-zinc-100 placeholder-zinc-600 focus:outline-none focus:ring-1 focus:ring-emerald-500/50"
+              />
+            </Field>
+          )}
 
           <Field label="Description" hint="What does this project test?">
             <textarea

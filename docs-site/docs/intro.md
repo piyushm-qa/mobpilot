@@ -3,12 +3,15 @@ sidebar_position: 1
 slug: /
 ---
 
+<img src="/img/logo.svg" alt="MobPilot" width="120" style={{display:'block', marginBottom: '1rem', color: '#10b981'}} />
+
 # MobPilot
 
-**AI-driven mobile QA studio.** Drive Android devices through end-to-end test
-flows using Claude as your automation agent. Pair a connected device, pick a
-flow from Figma, and let MobPilot walk the app while collecting screenshots,
-test cases, and ClickUp-formatted bug reports.
+**AI-driven mobile + web QA studio.** Drive Android devices via **Maestro** OR
+web browsers via **Playwright** through end-to-end test flows using Claude as
+your automation agent. Pair a device or pick a URL, hand it a Figma flow, and
+let MobPilot walk the app while collecting screenshots, test cases, and
+ClickUp-formatted bug reports.
 
 ## 📥 Download
 

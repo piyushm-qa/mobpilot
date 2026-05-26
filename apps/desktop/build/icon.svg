@@ -1,0 +1,19 @@
+<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+  <!-- Emerald rounded square background so the white mark pops at tab-icon size -->
+  <rect width="64" height="64" rx="14" fill="#10b981"/>
+  <g fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Phone -->
+    <rect x="10" y="10" width="28" height="40" rx="5"/>
+    <path d="M 18 14 L 26 14" stroke-width="2.5"/>
+    <!-- Bug body + head + antennae -->
+    <ellipse cx="24" cy="32" rx="7" ry="9"/>
+    <circle cx="24" cy="24" r="3"/>
+    <path d="M 21 22 L 18 18"/>
+    <path d="M 27 22 L 30 18"/>
+    <path d="M 24 26 L 24 39"/>
+    <!-- Rising arrow on the right -->
+    <path d="M 30 50 Q 44 38 54 12"/>
+    <path d="M 54 12 L 48 16"/>
+    <path d="M 54 12 L 52 20"/>
+  </g>
+</svg>

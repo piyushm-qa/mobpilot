@@ -18,6 +18,8 @@ export interface QAProject {
   figmaNodeId?: string;
   // Project docs (uploaded text content for grounding the agent)
   docs?: string;
+  /** Web projects only — initial URL the browser opens to on Run. */
+  startUrl?: string;
   createdAt: number;
   updatedAt: number;
 }

@@ -9,22 +9,26 @@ extraResources:
   - from: ../../packages/mcp-server/dist
     to: mcp-server
     filter: ["**/*"]
+  - from: build/icon.png
+    to: icon.png
 
 linux:
   # rpm dropped: needs system `rpmbuild`. Add back with `apt install rpm` on a build host.
   target: [AppImage, deb]
   category: Development
   maintainer: Tushar Pankhaniya <mobile@webmobtech.com>
-  synopsis: AI-driven mobile QA studio
+  synopsis: AI-driven mobile + web QA studio
+  icon: build/icon.png
   description: |
-    MobPilot is a Linux desktop application that drives Android devices through
-    end-to-end QA flows using the Claude CLI as its automation agent. Pair it
-    with a connected device, pick a flow from Figma, and let the agent walk the
-    app while collecting screenshots, bug reports, and ClickUp-formatted defects.
+    MobPilot is a desktop QA studio that drives Android devices (via Maestro)
+    and web browsers (via Playwright) through end-to-end test flows with Claude
+    as its automation agent. Pair a device or pick a URL, hand it a Figma flow,
+    and let MobPilot walk the app while collecting screenshots, test cases, and
+    ClickUp-formatted bug reports.
   desktop:
     entry:
       Name: MobPilot
-      Comment: AI-driven mobile QA studio
+      Comment: AI-driven mobile + web QA studio
       Categories: Development;Utility
 
 win:
@@ -33,6 +37,7 @@ win:
       arch: [x64]
     - target: portable
       arch: [x64]
+  icon: build/icon.png
   # Differentiate the two outputs — without this, the portable build overwrites
   # the NSIS installer because both default to the same filename.
   publisherName: WebMobTech

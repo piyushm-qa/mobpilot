@@ -57,6 +57,28 @@ export class ApiClient {
   ): Promise<unknown> {
     return this.post('/visual-diff', { deviceId, reference });
   }
+  // ─── Script tab (Maestro YAML / Playwright JS) ──────────────────────────
+  writeScript(
+    projectId: string,
+    sessionId: string,
+    content: string,
+    language: 'yaml' | 'javascript',
+  ): Promise<unknown> {
+    return this.post(
+      `/scripts/${encodeURIComponent(projectId)}/${encodeURIComponent(sessionId)}`,
+      { content, language },
+    );
+  }
+  runScript(
+    projectId: string,
+    sessionId: string,
+    args: { platform: 'Mob' | 'Web'; deviceId?: string; startUrl?: string },
+  ): Promise<unknown> {
+    return this.post(
+      `/scripts/${encodeURIComponent(projectId)}/${encodeURIComponent(sessionId)}/run`,
+      args,
+    );
+  }
   listProjects(): Promise<unknown> {
     return this.json('/projects');
   }

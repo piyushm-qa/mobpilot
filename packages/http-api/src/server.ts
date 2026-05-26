@@ -15,6 +15,7 @@ import { registerReportRoutes } from './routes/reports';
 import { FigmaClient } from '@mobpilot/figma-diff';
 import { registerFigmaRoutes } from './routes/figma';
 import { registerMirrorRoutes } from './routes/mirror';
+import { registerScriptRoutes } from './routes/scripts';
 import { EventBus, WebhookStore, WebhookDispatcher } from '@mobpilot/webhooks';
 import { startDeviceFeeder } from './event-source';
 import { registerWebhookRoutes } from './routes/webhooks';
@@ -25,6 +26,8 @@ export interface ServerOptions {
   projectsRoot?: string;
   reportsRoot?: string;
   webhooksFile?: string;
+  /** Where Maestro YAML / Playwright scripts are stored, one per session. */
+  scriptsRoot?: string;
   agent?: AgentConfig;
   figma?: { token: string };
 }
@@ -98,6 +101,10 @@ export async function createServer(engine: DeviceEngine, opts: ServerOptions = {
   const figmaClient = opts.figma ? new FigmaClient(opts.figma.token) : undefined;
   registerFigmaRoutes(app, engine, figmaClient);
   registerMirrorRoutes(app);
+
+  if (opts.scriptsRoot) {
+    registerScriptRoutes(app, { scriptsRoot: opts.scriptsRoot });
+  }
 
   if (opts.webhooksFile) {
     const webhookStore = new WebhookStore(opts.webhooksFile);

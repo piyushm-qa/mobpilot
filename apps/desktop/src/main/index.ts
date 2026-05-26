@@ -26,10 +26,14 @@ function loadUserConfig(): UserConfig {
 let httpServer: FastifyInstance | null = null;
 
 function createWindow(): void {
+  const iconPath = app.isPackaged
+    ? join(process.resourcesPath, 'icon.png')
+    : resolve(__dirname, '../../build/icon.png');
   const win = new BrowserWindow({
     width: 1280,
     height: 800,
     title: 'MobPilot',
+    icon: iconPath,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       // required: the preload reaches Node built-ins (child_process) via @mobpilot/core-engine
@@ -43,8 +47,7 @@ function createWindow(): void {
   } else {
     void win.loadFile(join(__dirname, '../renderer/index.html'));
   }
-  // DevTools is available via Ctrl+Shift+I; we don't auto-open it so the
-  // packaged release looks like a normal app on first launch.
+  // DevTools is available via Ctrl+Shift+I; we don't auto-open it.
 }
 
 void app.whenReady().then(() => {
@@ -58,6 +61,8 @@ void app.whenReady().then(() => {
   mkdirSync(projectsRoot, { recursive: true });
   const reportsRoot = join(app.getPath('userData'), 'runs');
   mkdirSync(reportsRoot, { recursive: true });
+  const scriptsRoot = join(app.getPath('userData'), 'scripts');
+  mkdirSync(scriptsRoot, { recursive: true });
   const webhooksFile = join(app.getPath('userData'), 'webhooks.json');
 
   // __dirname at runtime is `<repo>/apps/desktop/out/main`, so we walk up FOUR
@@ -90,6 +95,7 @@ void app.whenReady().then(() => {
   startServer(engine, 8686, {
     projectsRoot,
     reportsRoot,
+    scriptsRoot,
     webhooksFile,
     figma: figmaToken ? { token: figmaToken } : undefined,
     agent: {

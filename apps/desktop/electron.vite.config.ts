@@ -10,8 +10,10 @@ const WORKSPACE = [
   '@mobpilot/core-engine',
   '@mobpilot/figma-diff',
   '@mobpilot/http-api',
+  '@mobpilot/maestro-runner',
   '@mobpilot/report-store',
   '@mobpilot/shared',
+  '@mobpilot/web-runner',
   '@mobpilot/webhooks',
 ];
 

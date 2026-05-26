@@ -87,11 +87,9 @@ export function buildTools(api: ApiClient): McpToolDef[] {
     {
       name: 'execute_dsl',
       description:
-        'Run a .mob DSL script on a device. Returns a RunResult with the per-step trace. ' +
-        'Use this to drive the UI — steps include open_app, tap, swipe, input_text, press_key, ' +
-        'wait_for, observe (captures the UI tree), assert_exists, assert_text. ' +
-        'IMPORTANT: pass `script` as a JSON OBJECT, NOT as a string. ' +
-        'Example: { "version": 1, "name": "step", "steps": [{ "action": "open_app", "package": "com.x" }] }',
+        'DEPRECATED — use write_script + run_script instead. ' +
+        'Legacy .mob DSL execution kept for backward compatibility with old test projects. ' +
+        'Returns a RunResult. Pass `script` as an object, not a JSON string.',
       inputShape: {
         ...deviceId,
         script: z
@@ -130,22 +128,52 @@ export function buildTools(api: ApiClient): McpToolDef[] {
           }),
         ),
     },
+    // ─── New script-tab driven flow (Maestro + Playwright) ──────────────
     {
-      name: 'test_list_projects',
-      description: 'List on-disk .mob test projects and their test names.',
-      inputShape: {},
-      handler: async () => text(await api.listProjects()),
-    },
-    {
-      name: 'test_run',
-      description: 'Run a stored .mob test by project id and test name on a device.',
+      name: 'write_script',
+      description:
+        'Write or replace the active flow script for the current QA session. ' +
+        'The Script tab in MobPilot live-updates as you call this. ' +
+        'For Mob projects pass language="yaml" (Maestro YAML). ' +
+        'For Web projects pass language="javascript" (a Playwright JS snippet that uses `page` and optionally `log`). ' +
+        'After writing, call run_script to execute.',
       inputShape: {
-        ...deviceId,
-        projectId: z.string().describe('the test project id'),
-        testName: z.string().describe('the .mob test name (without extension)'),
+        projectId: z.string().describe('the QA project id'),
+        sessionId: z.string().describe('the active session id'),
+        content: z.string().describe('the full script body (replaces the previous one)'),
+        language: z.enum(['yaml', 'javascript']).describe('"yaml" for Maestro, "javascript" for Playwright'),
       },
       handler: async (a) =>
-        text(await api.runTest(a.projectId as string, a.testName as string, a.deviceId as string)),
+        text(await api.writeScript(
+          a.projectId as string,
+          a.sessionId as string,
+          a.content as string,
+          a.language as 'yaml' | 'javascript',
+        )),
+    },
+    {
+      name: 'run_script',
+      description:
+        'Run the active flow script via the right runner. ' +
+        'For Mob projects this spawns `maestro test`; for Web projects it executes the Playwright JS against the live browser. ' +
+        'Returns { passed, output, durationMs }.',
+      inputShape: {
+        projectId: z.string().describe('the QA project id'),
+        sessionId: z.string().describe('the active session id'),
+        platform: z.enum(['Mob', 'Web']).describe('"Mob" routes to Maestro, "Web" to Playwright'),
+        deviceId: z.string().optional().describe('Android device serial (Mob only)'),
+        startUrl: z.string().optional().describe('URL to load before running (Web only)'),
+      },
+      handler: async (a) =>
+        text(await api.runScript(
+          a.projectId as string,
+          a.sessionId as string,
+          {
+            platform: a.platform as 'Mob' | 'Web',
+            ...(a.deviceId ? { deviceId: a.deviceId as string } : {}),
+            ...(a.startUrl ? { startUrl: a.startUrl as string } : {}),
+          },
+        )),
     },
     {
       name: 'list_emulators',

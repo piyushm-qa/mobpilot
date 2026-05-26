@@ -2,14 +2,15 @@ import { useEffect, useState, useRef } from 'react';
 import { api } from '../api';
 
 /**
- * Returns a continually-refreshed data URL for a device's screen. Polls every
- * `intervalMs` (default 700). Empty deviceId or paused=true → no fetches.
+ * Returns a continually-refreshed data URL for a screen. Polls every
+ * `intervalMs` (default 700). When `sourceUrl` is null/empty, polling is paused.
  *
- * Also tracks the duration between successive frames (lastFrameMs) and the
- * instantaneous FPS (fps), which the caller can display below the bezel.
+ * Works for both Mob (ADB device) and Web (Playwright browser) — the caller
+ * passes the right URL builder. Also tracks the duration between successive
+ * frames (lastFrameMs) and the instantaneous FPS.
  */
 export function useLiveScreenshot(
-  deviceId: string | undefined,
+  sourceUrl: string | null,
   intervalMs = 700,
   paused = false,
 ): { src: string | null; error: string | null; lastFrameMs: number | null; fps: number | null } {
@@ -20,7 +21,7 @@ export function useLiveScreenshot(
   const lastFrameTimeRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!deviceId || paused) {
+    if (!sourceUrl || paused) {
       lastFrameTimeRef.current = null;
       return;
     }
@@ -31,14 +32,13 @@ export function useLiveScreenshot(
       if (cancelled) return;
       const fetchStart = Date.now();
       try {
-        const res = await fetch(api.screenshotUrl(deviceId));
+        const res = await fetch(sourceUrl);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const blob = await res.blob();
         if (cancelled) return;
         const url = URL.createObjectURL(blob);
         const now = Date.now();
 
-        // Track time between frames
         if (lastFrameTimeRef.current !== null) {
           const delta = now - lastFrameTimeRef.current;
           setLastFrameMs(delta);
@@ -71,7 +71,17 @@ export function useLiveScreenshot(
         return null;
       });
     };
-  }, [deviceId, intervalMs, paused]);
+  }, [sourceUrl, intervalMs, paused]);
 
   return { src, error, lastFrameMs, fps };
+}
+
+/** Convenience wrapper for ADB device screenshots. */
+export function deviceScreenshotUrl(deviceId: string | undefined): string | null {
+  return deviceId ? api.screenshotUrl(deviceId) : null;
+}
+
+/** Convenience wrapper for Web (Playwright) screenshots. */
+export function webScreenshotUrl(projectId: string, startUrl?: string): string | null {
+  return projectId ? api.webScreenshotUrl(projectId, startUrl) : null;
 }

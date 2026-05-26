@@ -105,6 +105,50 @@ export const api = {
   stopMirror: (deviceId: string) =>
     fetch(`${BASE}/devices/${encodeURIComponent(deviceId)}/mirror`, { method: 'DELETE' })
       .then((r) => r.json() as Promise<{ running: boolean; killed?: boolean }>),
+  // ─── Script tab (Maestro YAML / Playwright JS) ──────────────────────────
+  getScript: (projectId: string, sessionId: string, lang: 'yaml' | 'javascript') =>
+    req<{ language: 'yaml' | 'javascript'; content: string }>(
+      `/scripts/${encodeURIComponent(projectId)}/${encodeURIComponent(sessionId)}?lang=${lang}`,
+    ),
+  saveScript: (projectId: string, sessionId: string, content: string, language: 'yaml' | 'javascript') =>
+    req<{ ok: true }>(
+      `/scripts/${encodeURIComponent(projectId)}/${encodeURIComponent(sessionId)}`,
+      json({ content, language }),
+    ),
+  runScript: (
+    projectId: string,
+    sessionId: string,
+    body: { platform: 'Mob' | 'Web'; deviceId?: string; startUrl?: string },
+  ) =>
+    req<{ passed: boolean; output: string; durationMs: number }>(
+      `/scripts/${encodeURIComponent(projectId)}/${encodeURIComponent(sessionId)}/run`,
+      json(body),
+    ),
+  scriptStreamUrl: (projectId: string, sessionId: string, lang: 'yaml' | 'javascript') =>
+    `${BASE}/scripts/${encodeURIComponent(projectId)}/${encodeURIComponent(sessionId)}/stream?lang=${lang}`,
+  closeWebRunner: (projectId: string) =>
+    fetch(`${BASE}/scripts/${encodeURIComponent(projectId)}/runner`, { method: 'DELETE' })
+      .then((r) => r.ok),
+  // ─── Web runner mirror + URL bar ────────────────────────────────────────
+  startWebRunner: (projectId: string, startUrl: string) =>
+    req<{ running: true; url: string }>(
+      `/web-runner/${encodeURIComponent(projectId)}/start`,
+      json({ startUrl }),
+    ),
+  webScreenshotUrl: (projectId: string, startUrl?: string) => {
+    const q = startUrl ? `?startUrl=${encodeURIComponent(startUrl)}` : '';
+    return `${BASE}/web-runner/${encodeURIComponent(projectId)}/screenshot${q}`;
+  },
+  webGoto: (projectId: string, url: string) =>
+    req<{ url: string }>(
+      `/web-runner/${encodeURIComponent(projectId)}/goto`,
+      json({ url }),
+    ),
+  webNav: (projectId: string, action: 'back' | 'forward' | 'reload') =>
+    req<{ url: string }>(
+      `/web-runner/${encodeURIComponent(projectId)}/${action}`,
+      json({}),
+    ),
   // SSE URLs (consumed via EventSource in later views)
   eventsUrl: () => `${BASE}/events`,
   logsUrl: (id: string, filter?: { level?: string; tag?: string }) => {

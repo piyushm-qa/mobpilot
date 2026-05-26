@@ -17,6 +17,7 @@ import { TestCaseListView } from '../components/TestCaseListView';
 import { parseTestCases } from '../lib/parseTestCases';
 import { SessionPicker } from '../components/SessionPicker';
 import { useSessionsStore } from '../store/sessions';
+import { ScriptPanel } from '../components/ScriptPanel';
 import {
   Bot,
   Circle,
@@ -39,6 +40,9 @@ import {
   Bug,
   ArrowDown,
   ListChecks,
+  FileCode2,
+  RefreshCw,
+  Globe,
 } from 'lucide-react';
 
 // ─── Secondary view names ─────────────────────────────────────────────────────
@@ -116,8 +120,15 @@ function cleanTitle(raw: string): string | null {
 // ─── Build E2E goal prompt ────────────────────────────────────────────────────
 
 function buildE2EGoal(params: {
+  /** Mob: ADB device serial. Web: ignored. */
   deviceId: string;
+  /** Mob: target Android package. Web: ignored. */
   packageName: string;
+  /** Web: starting URL the browser opens to. Mob: ignored. */
+  startUrl?: string;
+  /** Required so the agent can call write_script / run_script on it. */
+  projectId: string;
+  sessionId: string;
   fileKey: string;
   nodeId: string;
   flow?: Flow | null;
@@ -133,20 +144,21 @@ function buildE2EGoal(params: {
   preLaunched?: boolean;
 }): string {
   const {
-    deviceId, packageName, fileKey, nodeId, flow,
+    deviceId, packageName, startUrl, projectId, sessionId, fileKey, nodeId, flow,
     moduleName, platform, env, visualDiffEnabled,
     agentBehavior, preprompt, postprompt, customScript, docs,
-    preLaunched,
   } = params;
-  const titlePrefix = `${moduleName || packageName} - ${env}/${platform} -`;
-  // If the Figma toggle is off, drop visual diff entirely so the agent doesn't try.
+  const isWeb = platform === 'Web';
+  const titlePrefix = `${moduleName || packageName || (isWeb ? 'Web App' : 'App')} - ${env}/${platform} -`;
   const wantVisualDiff = visualDiffEnabled && !!fileKey;
+  const runtimeName = isWeb ? 'Playwright (web)' : 'Maestro (mobile)';
+  const scriptLang = isWeb ? 'javascript' : 'yaml';
 
   // Customization sections — only rendered when the user filled them in.
   const customSections = [
     agentBehavior?.trim() && `\n═══ AGENT BEHAVIOR (project-specific) ═══\n${agentBehavior.trim()}\n`,
-    docs?.trim() && `\n═══ PROJECT DOCS / SPEC ═══\nGround your testing in the following document. Quote it when you spot a divergence between the spec and the app.\n\n${docs.trim()}\n`,
-    customScript?.trim() && `\n═══ CUSTOM SCRIPT ═══\nA helper script is available at: ${customScript.trim()}\nUse the Bash tool to invoke it whenever it would help (logs, ADB tricks, setup, etc.). Do not modify the script.\n`,
+    docs?.trim() && `\n═══ PROJECT DOCS / SPEC ═══\nGround your testing in the following document. Quote it when you spot a divergence between spec and reality.\n\n${docs.trim()}\n`,
+    customScript?.trim() && `\n═══ CUSTOM SCRIPT ═══\nA helper script is available at: ${customScript.trim()}\nUse the Bash tool to invoke it whenever it would help (logs, setup, etc.).\n`,
     preprompt?.trim() && `\n═══ PRE-EXECUTION (run these instructions BEFORE Phase 1) ═══\n${preprompt.trim()}\n`,
   ].filter(Boolean).join('');
 
@@ -154,238 +166,173 @@ function buildE2EGoal(params: {
     ? `\n═══ POST-EXECUTION (run AFTER Phase 3 bug report) ═══\n${postprompt.trim()}\n`
     : '';
 
-  // Two-phase prompt: QA the app first (no Figma involved), then visual-diff after.
-  // The flow is required for the two-phase split. If no flow is selected, fall back
-  // to single-screen comparison so the run still does something useful.
+  // ─── Example script per platform (Claude follows this format) ──────────────
+  const sampleMaestro = `appId: ${packageName || 'com.example.app'}
+---
+- launchApp
+- assertVisible: "Get Started"
+- tapOn: "Get Started"
+- assertVisible: "Welcome"
+- tapOn: "Continue"
+- inputText: "qa@example.com"
+- tapOn: "Submit"
+- waitForAnimationToEnd
+- assertVisible: "Dashboard"`;
 
-  if (flow && flow.frames.length > 0) {
-    const orderedScreens = flow.frames.map((f, i) =>
-      wantVisualDiff
-        ? `  ${i + 1}. ${f.name}  →  figmaNodeId="${f.id}"`
-        : `  ${i + 1}. ${f.name}`,
-    ).join('\n');
+  const samplePlaywright = `// Playwright JS — has \`page\` and \`log(...)\` in scope.
+await page.goto('${startUrl || 'https://example.com'}', { waitUntil: 'domcontentloaded' });
+await page.getByText('Get Started').click();
+log('first screen ok');
+await page.getByPlaceholder('Email').fill('qa@example.com');
+await page.getByRole('button', { name: 'Submit' }).click();
+await page.waitForLoadState('networkidle');
+if (await page.getByText('Dashboard').isVisible()) {
+  log('reached dashboard');
+} else {
+  throw new Error('Dashboard did not load');
+}`;
 
-    return `You are a senior QA tester. EXECUTE IMMEDIATELY. Do not ask clarifying questions.
-Every parameter you need is below — interpret them literally and start running tools.
+  const sampleScript = isWeb ? samplePlaywright : sampleMaestro;
+  const flowList = flow && flow.frames.length > 0
+    ? flow.frames.map((f, i) =>
+        wantVisualDiff ? `  ${i + 1}. ${f.name}  →  figmaNodeId="${f.id}"` : `  ${i + 1}. ${f.name}`,
+      ).join('\n')
+    : '  (no Figma flow selected — discover screens by exploring the app)';
 
-  • Target app package : ${packageName}
-  • Target device      : ${deviceId}
-  • Flow to test       : "${flow.name}" (${flow.frames.length} screens, listed below)
-  • Environment        : ${env}  • Platform: ${platform}
-  • Figma comparison   : ${wantVisualDiff ? `ENABLED · fileKey=${fileKey}` : 'DISABLED — do NOT call visual_diff. Skip Phase 2 entirely.'}
+  return `You are a senior QA tester running ${runtimeName}. EXECUTE IMMEDIATELY. Do NOT ask clarifying questions.
+
+═══ RUN CONTEXT ═══
+  Platform   : ${platform}
+  Project ID : ${projectId}
+  Session ID : ${sessionId}
+  ${isWeb ? `Start URL  : ${startUrl ?? '(missing — fail fast)'}` : `App package: ${packageName}\n  Device     : ${deviceId}`}
+  Environment: ${env}
+  Module     : ${moduleName || '(not set)'}
+  Flow       : ${flow ? `"${flow.name}" (${flow.frames.length} screens)` : '(none — discover the flow)'}
+  Figma      : ${wantVisualDiff ? `ENABLED · fileKey=${fileKey}` : 'DISABLED — skip Phase 2'}
 ${customSections}
 
-${preLaunched
-  ? `PRE-LAUNCH STATE — MobPilot has ALREADY done this for you:
-  ✓ Bridge started on device ${deviceId}
-  ✓ App ${packageName} launched and is currently in the foreground
+═══ HOW YOU DRIVE THE APP — read this carefully ═══
 
-IMMEDIATE FIRST ACTIONS (no preamble, no questions, no plan summary):
-  1) Call mcp__mobpilot__get_screenshot { "deviceId": "${deviceId}" } to see the
-     current screen (the app's first screen — DO NOT call open_app again).
-  2) Begin Phase 0 (test plan) then Phase 1 (execute) below.`
-  : `IMMEDIATE FIRST ACTIONS (no preamble, no questions, no plan summary):
-  1) Call mcp__mobpilot__start_bridge { "deviceId": "${deviceId}" }
-  2) Call mcp__mobpilot__execute_dsl with script:
-     { "version":1, "name":"launch", "steps":[
-       { "action":"open_app", "package":"${packageName}" },
-       { "action":"delay", "ms": 2000 }
-     ]}
-  3) Call mcp__mobpilot__get_screenshot { "deviceId": "${deviceId}" } to see the first screen.
-  4) Begin Phase 0 (test plan) then Phase 1 (execute) below.`}
+You DO NOT call low-level UI tools (no tap/swipe MCP). Instead you WRITE A SCRIPT
+and then RUN it. MobPilot's Script tab shows what you've written live; the user
+can watch + edit it.
 
-CRITICAL TOOL NAMING — read carefully before doing anything else:
-  The MCP server connected to this session is named "mobpilot" (NOT "MobAI", NOT "mobai").
-  Every tool you call MUST be prefixed exactly with "mcp__mobpilot__" — e.g.
-  \`mcp__mobpilot__list_devices\`, \`mcp__mobpilot__start_bridge\`. If you try to call
-  any \`mcp__mobai__*\` tool it will fail because no such MCP is connected.
-  Do NOT call shell commands. Use ONLY the MCP tools listed below.
+Use ONLY these MCP tools (every name is exact):
+  • mcp__mobpilot__write_script { projectId, sessionId, content, language: "${scriptLang}" }
+      → Replace the active flow script. Call this whenever you want to add steps.
+  • mcp__mobpilot__run_script   { projectId, sessionId, platform: "${platform}"${isWeb ? ', startUrl' : ', deviceId'} }
+      → Execute the current script. Returns { passed, output, durationMs }.
+  • mcp__mobpilot__get_screenshot { ${isWeb ? '' : 'deviceId'} }
+      → Captures the current screen (device for Mob, browser for Web).
+  • mcp__mobpilot__visual_diff { deviceId, fileKey, nodeId } (Mob only, Phase 2)
+  • mcp__mobpilot__list_devices, mcp__mobpilot__start_bridge (Mob only)
 
-NON-INTERACTIVE RUN — you are running headless inside MobPilot. There is NO human
-to answer questions:
-  • Do NOT call AskUserQuestion, ExitPlanMode, or any other interactive prompt tool.
-    They will fail and stall the run.
-  • Do NOT ask "should I proceed?" or wait for confirmation — just proceed with sensible
-    defaults and note your assumption in the report.
-  • If something is genuinely impossible to resolve (e.g. device offline, app crashes on
-    launch, MCP tool returns an error), stop gracefully and produce a Phase 3 bug report
-    explaining what blocked you. Do NOT silently retry forever.
+The script language is **${scriptLang === 'yaml' ? 'Maestro YAML (https://maestro.mobile.dev)' : 'Playwright (the user script has `page` and `log()` in scope; no `import` needed)'}**.
 
-Available MCP tools (exact names — these are the ONLY tools you may call):
-  - mcp__mobpilot__start_bridge   { deviceId }           → call once at the start
-  - mcp__mobpilot__list_devices                          → confirm the device serial
-  - mcp__mobpilot__get_screenshot { deviceId }           → returns a PNG. Call after every screen.
-  - mcp__mobpilot__execute_dsl    { deviceId, script }   → drive the UI. See DSL format below.
-  - mcp__mobpilot__visual_diff    { deviceId, fileKey, nodeId } → ONLY in phase 2.
+═══ SCRIPT EXAMPLE — write something LIKE this ═══
 
-DSL script format (the \`script\` arg of execute_dsl):
+\`\`\`${scriptLang}
+${sampleScript}
+\`\`\`
 
-IMPORTANT: pass \`script\` as a JSON OBJECT, NOT as a string.
+═══ NON-INTERACTIVE RUN ═══
+You are running headless inside MobPilot. There is no human to answer questions.
+  • Do NOT call AskUserQuestion / ExitPlanMode / any interactive prompt — they stall the run.
+  • If something is truly impossible (device offline, page crash, runner missing),
+    stop gracefully and file a Phase 3 bug explaining what blocked you.
 
-VALID actions ONLY (use these exact strings — anything else returns 400):
-  open_app, kill_app, tap, swipe, type, press_key, wait_for, delay,
-  assert_exists, assert_count, assert_text
-
-There is NO \`observe\` action. To inspect the current screen, call the MCP tool
-\`mcp__mobpilot__get_screenshot\` instead — it returns the PNG of the live screen.
-Use \`assert_exists\` to verify a specific element/text is visible.
-
-Working example (all valid steps):
-
-  {
-    "version": 1,
-    "name": "<short-step-name>",
-    "steps": [
-      { "action": "open_app",     "package": "${packageName}" },
-      { "action": "wait_for",     "predicate": { "text": "<expected text>" }, "timeoutMs": 5000 },
-      { "action": "assert_exists","predicate": { "text": "Next" } },
-      { "action": "assert_text",  "predicate": { "id": "title" }, "equals": "Welcome" },
-      { "action": "tap",          "predicate": { "text": "Next" } },
-      { "action": "tap",          "x": 500, "y": 1200 },
-      { "action": "swipe",        "from": { "x": 500, "y": 1500 }, "to": { "x": 500, "y": 500 } },
-      { "action": "type",         "predicate": { "id": "email" }, "text": "qa@example.com" },
-      { "action": "press_key",    "key": "BACK" },
-      { "action": "delay",        "ms": 800 }
-    ]
-  }
-A predicate can use any of: { text, id, class, contentDescription } — strings are exact match.
+${flow && flow.frames.length > 0 ? `Expected flow screens (in order):\n${flowList}\n` : ''}
 
 ═══════════════════ PHASE 0 — Test cases (human-centric QA writeup) ═══════════════════
 
-Produce a numbered list of test cases for this flow. Write them like a manual QA
-engineer would in ClickUp — plain user-facing English, NO automation jargon.
+Produce a numbered list of test cases for this flow. Write like a manual QA engineer
+would in ClickUp — plain English, NO automation jargon.
 
-Format each test case EXACTLY like this (the MobPilot parser is line-based):
+Format each test case EXACTLY (the parser is line-based):
 
-  TC_${(moduleName || 'GENERAL').replace(/\s+/g, '_').toUpperCase()}_001 — <one-line title in plain English>
-  Module: ${moduleName || flow.name}
-  Flow: <sub-flow name, e.g. "Happy Path", "Validation", "Network errors">
+  TC_${(moduleName || 'GENERAL').replace(/\s+/g, '_').toUpperCase()}_001 — <plain-English one-line title>
+  Module: ${moduleName || flow?.name || 'General'}
+  Flow: <sub-flow name (e.g. "Happy Path", "Validation", "Network errors")>
   Pre-conditions: <what must be true before steps>
   Steps:
   1. <user action in plain English>
   2. <user action in plain English>
-  Expected: <what the user should see / what should happen, in plain English>
+  Expected: <what the user should see, in plain English>
   Priority: P0 | P1 | P2 | P3
 
-DO write things like:
-  - "Tap the 'Forgot Password?' link"
-  - "Enter a valid registered email and tap Continue"
-  - "The OTP screen opens with a 60-second resend timer"
+Cover: happy path, empty fields, invalid input, network failure, back navigation,
+accessibility. Aim for 10–25 test cases. Readable by a non-technical PM.
 
-DO NOT write things like:
-  - "execute_dsl with predicate text:'Forgot Password?'"
-  - "Call mcp__mobpilot__get_screenshot to verify"
-  - "assert_exists for the OTP field"
-  - References to figmaNodeId, tool names, JSON shapes, or code
+═══════════════════ PHASE 1 — Execute the flow ═══════════════════
 
-Cover at least these scenarios where they apply: happy path, empty fields,
-invalid input, network failure, back navigation, accessibility, visual parity.
-Aim for 10–25 test cases — depth over breadth.
+This is the main work. ${isWeb ? 'Drive the browser' : 'Drive the device'} end-to-end:
 
-Test cases must be readable by a non-technical PM and copy-pasteable into ClickUp.
+  1. Build the script: call write_script with content covering the whole happy path.
+     Keep it tight — one step per user action. Use the language conventions shown
+     in the example above.
 
-═══════════════════ PHASE 1 — Click through the flow (this is the main work) ═══════════════════
+  2. Run it: call run_script. Capture the output.
 
-KEEP CLICKING. Walk the entire "${flow.name}" flow end-to-end without stopping to explain.
-DO NOT compare to Figma yet. DO NOT write paragraphs of analysis between taps — just keep
-advancing.
+  3. If it passed: take screenshots between key transitions using get_screenshot
+     so the bugs (if any from edge cases) can reference real visuals.
 
-Expected ${flow.frames.length} screens, in this order:
-${orderedScreens}
+  4. If it failed: read the failure line, fix the script (call write_script again
+     to update only the broken steps), re-run. Two retries max — then file a
+     functional bug.
 
-For EACH screen, do this tight loop (each step takes one tool call):
-  1. snapshot  — mcp__mobpilot__get_screenshot { deviceId } (returns the live PNG)
-  2. verify    — execute_dsl with [{action:"assert_exists", predicate:{text:"<unique text on this screen>"}}]
-                 If the assertion fails the screen isn't what you expected — note it as a bug.
-  3. advance   — execute_dsl with the tap that progresses to the NEXT screen, e.g.
-                 [{action:"tap", predicate:{text:"Next"}}, {action:"delay", ms:800}]
-                 (use the primary CTA — Continue, Next, Get Started, etc.)
-  4. brief note — one short line: "screen N: ok" OR "screen N: <what's broken>"
+  5. After the happy path, do ONE focused edge case from Phase 0 — usually the
+     back-button journey or empty-field validation. Same write_script → run_script
+     loop.
 
-Then immediately move to the next screen. Do NOT stop mid-flow to ask "should I continue?" —
-continue automatically until you've cycled all ${flow.frames.length} screens OR you hit a blocker
-(true blocker = crash, ANR, screen stuck after 10s + retry).
+End Phase 1 with a one-line summary per screen / per scenario:
+  - happy path: PASSED / FAILED — <reason>
+  - back-button journey: PASSED / FAILED — <reason>
 
-After the happy-path walk, do ONE pass of the most important edge case from Phase 0
-(usually the back-button journey). Then stop and proceed to Phase 2 or 3.
+${wantVisualDiff ? `═══════════════════ PHASE 2 — Visual diff vs Figma ═══════════════════
 
-End phase 1 with a one-line summary per screen, e.g.:
-  1. ${flow.frames[0]?.name || 'screen 1'}: ok / FAIL — <reason>
-  2. ...
-
-${wantVisualDiff
-  ? `═══════════════════ PHASE 2 — Visual diff against Figma ═══════════════════
-
-ONLY after phase 1 finishes. For each screen, call:
-  mcp__mobpilot__visual_diff {
-    deviceId: "${deviceId}",
-    fileKey:  "${fileKey}",
-    nodeId:   "<the figmaNodeId from the list above for that screen>"
-  }
-Note: visual_diff captures a fresh screenshot of the CURRENT device state — so before each
-visual_diff call, re-navigate to that screen via execute_dsl. A mismatchRatio > 0.05 is a
-visual bug. Record (screen name, mismatchRatio).
-`
-  : `═══════════════════ PHASE 2 — SKIPPED ═══════════════════
-The user toggled off Figma comparison. Do NOT call visual_diff. Treat phase 1 issues
-as the only sources of bugs in the final report.
-`
-}
+Only Mob projects. For each flow screen, navigate to it (rerun a slice of the
+script that lands on that screen), then call:
+  mcp__mobpilot__visual_diff { deviceId: "${deviceId}", fileKey: "${fileKey}", nodeId: "<screen's figmaNodeId>" }
+A mismatchRatio > 0.05 is a visual bug. Record (screen name, mismatchRatio).
+` : `═══════════════════ PHASE 2 — SKIPPED ═══════════════════
+Figma comparison is off${isWeb ? ' (web project)' : ''}. Do NOT call visual_diff.
+`}
 ═══════════════════ PHASE 3 — Final ClickUp-style bug report ═══════════════════
 
-Combine functional issues (phase 1) and visual mismatches (phase 2). For EACH issue output the
-ClickUp template below VERBATIM (do not paraphrase the field names — the MobPilot bug parser
-matches them exactly). Use the SCREENSHOT PATH that get_screenshot returned for that screen
-as the Attachment value — every bug MUST have an attachment.
+Combine functional issues (Phase 1) + visual mismatches (Phase 2). For EACH issue
+output the template below VERBATIM. The parser is line-based — exact field names.
 
-If there are no issues, output exactly:
-  ALL CHECKS PASSED for flow "${flow.name}"
+If no issues, output exactly:
+  ALL CHECKS PASSED for ${flow ? `flow "${flow.name}"` : 'this run'}
 
-═══ WRITE LIKE A HUMAN QA TESTER, NOT LIKE AN AUTOMATION SCRIPT ═══
+═══ WRITE LIKE A HUMAN QA TESTER ═══
 
-The bug body must read as if a senior manual QA tester wrote it in ClickUp,
-not as automation log output. The reader is a project manager / dev, not
-another agent.
+DO write:  "Login to the application", "Tap Save Property", "The duplicate
+validation triggers too early", "An error toast appears with no message text"
 
-DO write things like:
-  - "Login to the application"
-  - "Navigate to Property Management"
-  - "Tap the 'Save Property' button"
-  - "Enter qa@example.com in the Email field"
-  - "The duplicate validation triggers too early"
-  - "An error toast appears with no message text"
+DO NOT write:  references to write_script / run_script / mcp__mobpilot__ /
+Playwright APIs / Maestro YAML keys. The bug must read like a tester's writeup
+that a non-technical PM will skim.
 
-DO NOT write things like:
-  - "Call execute_dsl with action:tap, predicate:..."
-  - "mcp__mobpilot__get_screenshot returned <path>"
-  - "Phase 1 step 3 failed because the assert_exists predicate did not match"
-  - "DSL step wait_for timed out after 5000ms"
-  - Code blocks, JSON snippets, tool names, or MCP terminology
-
-Even though you USED those tools, the BUG REPORT must hide that machinery.
-Treat it like a tester's writeup that a non-technical PM will read.
-
-Bug template (use these EXACT field names — the parser is line-based):
+Bug template:
 
   Title: ${titlePrefix} <one-line defect title>
   Steps to Reproduce:
   1. <user action in plain English>
   2. <user action in plain English>
-  3. <user action in plain English>
   Expected Result:
-  <one short paragraph describing what SHOULD happen, in user-facing terms>
+  <one short paragraph, user-facing terms>
   Actual Result:
-  <one short paragraph describing what ACTUALLY happens, in user-facing terms>
-  Priority: P0
-  Attachment: <path to the screenshot capture for the failing screen>
+  <one short paragraph, user-facing terms>
+  Priority: P0 | P1 | P2 | P3
+  Attachment: <path to the screenshot for the failing step>
 
 Priority guide:
-  P0 — Blocker / crash / data loss / can't proceed past this screen
-  P1 — Major flow broken but user can work around it
-  P2 — Minor functional defect, usability issue, validation timing
-  P3 — Cosmetic / polish / nice-to-have
+  P0 — Blocker / crash / can't proceed   P2 — Minor functional defect
+  P1 — Major flow broken, has workaround   P3 — Cosmetic / polish
 
-Gold reference example (this is what a perfect bug looks like — match this style EXACTLY):
+Gold reference example (match this exactly):
 
   Title: Property Management - Dev/Mob - Duplicate user validation for Property Master and Organization Master is triggered at incorrect stage
   Steps to Reproduce:
@@ -401,68 +348,11 @@ Gold reference example (this is what a perfect bug looks like — match this sty
   Priority: P1
   Attachment: /tmp/captures/property_master_duplicate.png
 
-Output one bug per defect, separated by a blank line. NO bullet lists in the body,
-NO markdown headers on the field names, NO code fences anywhere. Just plain text
-exactly matching the field labels above.
-
-Project context:
-  Device serial : ${deviceId}
-  Package       : ${packageName}
-  Module        : ${moduleName || '(not set)'}
-  Environment   : ${env}
-  Platform      : ${platform}
-  Flow          : ${flow.name} (${flow.frames.length} screens)
+One bug per defect, separated by a blank line. No bullet lists, no markdown
+headers on field names, no code fences.
 ${postSection}`;
-  }
-
-  // No flow selected — open-ended QA, optional single-frame visual diff.
-  return `You are a QA tester. EXECUTE IMMEDIATELY. Do not ask clarifying questions.
-Every parameter is below — start running tools.
-
-  • Target app package : ${packageName}
-  • Target device      : ${deviceId}
-  • Figma file key     : ${fileKey || '(none — skip Phase 2)'}
-  • Figma nodeId       : ${nodeId || '(none — skip Phase 2)'}
-
-IMMEDIATE FIRST ACTIONS:
-  1) mcp__mobpilot__start_bridge { "deviceId": "${deviceId}" }
-  2) mcp__mobpilot__execute_dsl with [{action:"open_app", package:"${packageName}"}, {action:"observe"}]
-
-CRITICAL: the MCP server is named "mobpilot" — every tool you call MUST be prefixed
-"mcp__mobpilot__". Do NOT call mcp__mobai__* — it does not exist.
-
-Use ONLY these MCP tools (exact names):
-  mcp__mobpilot__start_bridge, mcp__mobpilot__list_devices, mcp__mobpilot__get_screenshot,
-  mcp__mobpilot__execute_dsl, mcp__mobpilot__visual_diff.
-To open an app or drive the UI, use execute_dsl with steps:
-  { action: "open_app", package: "${packageName}" }
-  { action: "tap" | "swipe" | "input_text" | "press_key" | "wait_for" | "observe" | "assert_exists" | "assert_text", ... }
-
-Phase 1 — QA the app:
-  1. start_bridge
-  2. list_devices (confirm "${deviceId}")
-  3. execute_dsl with [{ action: "open_app", package: "${packageName}" }, { action: "observe" }]
-     so you can see what the app actually exposes.
-  4. Walk 3–5 real user flows you can reach (do NOT assume features like login exist —
-     work from what observe shows).
-  5. get_screenshot at each major step.
-  6. Note any functional issue (crash, wrong text, broken nav, freeze).
-
-${fileKey && nodeId
-  ? `Phase 2 — Visual diff: call visual_diff { deviceId: "${deviceId}", fileKey: "${fileKey}", nodeId: "${nodeId}" } on each captured screen. mismatchRatio > 0.05 = bug.`
-  : 'Phase 2 — skipped (no Figma reference set).'}
-
-Phase 3 — Final bug report in ClickUp format. For each issue:
-  Title: ${titlePrefix} <short defect title>
-  Steps to Reproduce: 1. 2. 3. …
-  Expected Result: …
-  Actual Result: …
-  Priority: P0 | P1 | P2 | P3
-  Attachment: <screenshot reference>
-
-If no issues, output exactly "ALL CHECKS PASSED".
-`;
 }
+
 
 // ─── Header bar ───────────────────────────────────────────────────────────────
 
@@ -661,6 +551,9 @@ function CenterMirror({
   flow,
   figmaWidth,
   onFigmaResize,
+  platform,
+  projectId,
+  startUrl,
 }: {
   deviceId: string;
   running: boolean;
@@ -671,11 +564,18 @@ function CenterMirror({
   flow: Flow | null;
   figmaWidth: number;
   onFigmaResize: (w: number) => void;
+  platform: 'Mob' | 'Web';
+  projectId: string;
+  startUrl?: string;
 }): JSX.Element {
-  // NOTE: never pause polling — we want the live mirror to keep updating *especially*
-  // while the agent is running. The third arg is `paused`, not `running`.
-  const { src: liveSrc, lastFrameMs, fps } = useLiveScreenshot(deviceId || undefined, 700, false);
-  // `running` is intentionally referenced to avoid an unused-param warning in callers.
+  const isWeb = platform === 'Web';
+  // Mirror source: ADB for Mob, Playwright for Web. Both render in the same
+  // phone bezel — Web uses Playwright's 390×844 viewport so it already looks
+  // like a phone.
+  const sourceUrl = isWeb
+    ? api.webScreenshotUrl(projectId, startUrl)
+    : deviceId ? api.screenshotUrl(deviceId) : null;
+  const { src: liveSrc, lastFrameMs, fps } = useLiveScreenshot(sourceUrl, 700, false);
   void running;
 
   const fpsLabel = fps !== null ? `${fps} fps` : '— fps';
@@ -690,10 +590,16 @@ function CenterMirror({
 
   return (
     <div className="flex-1 flex flex-col items-center justify-center min-h-0 px-4 animate-[fadeIn_0.25s_ease-out]">
-      {!deviceId ? (
+      {!isWeb && !deviceId ? (
         <div className="flex flex-col items-center gap-3 text-center">
           <Smartphone size={44} className="text-zinc-700" />
           <span className="text-sm text-zinc-500">Connect a device to begin</span>
+        </div>
+      ) : isWeb && !startUrl ? (
+        <div className="flex flex-col items-center gap-3 text-center">
+          <Smartphone size={44} className="text-zinc-700" />
+          <span className="text-sm text-zinc-500">Web project is missing a Start URL</span>
+          <span className="text-[10px] text-zinc-600">Edit the project to add one</span>
         </div>
       ) : (
         <>
@@ -779,12 +685,18 @@ function CenterMirror({
               />
             )}
 
-            {/* Device bezel — centerpiece of the studio */}
-            <div className="flex flex-col items-center shrink-0">
+            {/* Device mirror — phone bezel for Mob, flat browser frame for Web */}
+            <div className={`flex flex-col items-center ${isWeb ? 'flex-1 min-w-0' : 'shrink-0'}`}>
               {/* Outer body with soft ambient glow */}
               <div
                 className="relative"
-                style={{
+                style={isWeb ? {
+                  // Web: 16:10 desktop-ish frame, fills the available column width
+                  maxHeight: 'calc(100vh - 230px)',
+                  width: '100%',
+                  aspectRatio: '16/10',
+                } : {
+                  // Mob: vertical phone bezel
                   maxHeight: 'calc(100vh - 230px)',
                   maxWidth: '340px',
                   width: '100%',
@@ -801,7 +713,29 @@ function CenterMirror({
                   }}
                 />
 
-                {/* Phone chassis — outer shell */}
+                {isWeb ? (
+                  /* Web: flat browser-style frame — no phone bezel */
+                  <div
+                    className="relative h-full w-full overflow-hidden rounded-xl border border-zinc-800 bg-black"
+                    style={{
+                      boxShadow:
+                        '0 24px 60px -20px rgba(0,0,0,0.8), inset 0 0 0 1px rgba(255,255,255,0.04)',
+                    }}
+                  >
+                    {liveSrc ? (
+                      <img
+                        src={liveSrc}
+                        alt="Live browser"
+                        className="h-full w-full object-contain object-center"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center bg-zinc-950 text-[11px] text-zinc-600 text-center px-4">
+                        Waiting for browser…
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                /* Mob: full phone chassis */
                 <div
                   className="relative h-full w-full rounded-[2.4rem] p-[3px]"
                   style={{
@@ -866,6 +800,7 @@ function CenterMirror({
                     className="absolute right-[-3px] top-[26%] h-16 w-[3px] rounded-r-sm bg-zinc-700/70"
                   />
                 </div>
+                )}
               </div>
 
               {/* Status pill below phone */}
@@ -881,7 +816,10 @@ function CenterMirror({
             </div>
           </div>
 
-          {/* Navigation pill buttons */}
+          {/* Navigation pill buttons — branched by platform */}
+          {isWeb ? (
+            <BrowserNavBar projectId={projectId} />
+          ) : (
           <div className="mt-2 flex items-center gap-1.5">
             <button
               type="button"
@@ -908,8 +846,84 @@ function CenterMirror({
               <SquareStack size={11} />
             </button>
           </div>
+          )}
         </>
       )}
+    </div>
+  );
+}
+
+// ─── Browser nav bar (Web projects only) ─────────────────────────────────────
+
+function BrowserNavBar({ projectId }: { projectId: string }): JSX.Element {
+  const [url, setUrl] = useState('');
+  const [draftUrl, setDraftUrl] = useState('');
+  const [pending, setPending] = useState(false);
+
+  const click = async (action: 'back' | 'forward' | 'reload'): Promise<void> => {
+    setPending(true);
+    try {
+      const r = await api.webNav(projectId, action);
+      setUrl(r.url);
+      setDraftUrl(r.url);
+    } catch (e) {
+      console.warn('[web nav]', e);
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const goto = async (): Promise<void> => {
+    if (!draftUrl.trim()) return;
+    setPending(true);
+    try {
+      const r = await api.webGoto(projectId, draftUrl.trim());
+      setUrl(r.url);
+      setDraftUrl(r.url);
+    } catch (e) {
+      console.warn('[web goto]', e);
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <div className="mt-2 flex items-center gap-1.5">
+      <button
+        type="button"
+        onClick={() => { void click('back'); }}
+        disabled={pending}
+        className="flex items-center justify-center rounded-full border border-zinc-800 bg-zinc-900/60 h-7 w-7 text-zinc-500 transition hover:bg-zinc-800 hover:text-zinc-200 disabled:opacity-50"
+        title="Back"
+      >
+        <ArrowLeft size={11} />
+      </button>
+      <button
+        type="button"
+        onClick={() => { void click('forward'); }}
+        disabled={pending}
+        className="flex items-center justify-center rounded-full border border-zinc-800 bg-zinc-900/60 h-7 w-7 text-zinc-500 transition hover:bg-zinc-800 hover:text-zinc-200 disabled:opacity-50"
+        title="Forward"
+      >
+        <ArrowLeft size={11} className="rotate-180" />
+      </button>
+      <button
+        type="button"
+        onClick={() => { void click('reload'); }}
+        disabled={pending}
+        className="flex items-center justify-center rounded-full border border-zinc-800 bg-zinc-900/60 h-7 w-7 text-zinc-500 transition hover:bg-zinc-800 hover:text-zinc-200 disabled:opacity-50"
+        title="Reload"
+      >
+        <RefreshCw size={11} />
+      </button>
+      <input
+        type="text"
+        value={draftUrl}
+        onChange={(e) => setDraftUrl(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter') void goto(); }}
+        placeholder={url || 'Enter URL — Enter to go'}
+        className="w-56 rounded-full border border-zinc-800 bg-zinc-900/60 px-3 py-1 font-mono text-[10px] text-zinc-200 placeholder-zinc-600 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+      />
     </div>
   );
 }
@@ -1133,6 +1147,11 @@ function AgentColumn({
   projectName,
   projectModule,
   capturedScreenshots,
+  projectId,
+  sessionId,
+  platform,
+  deviceId,
+  startUrl,
 }: {
   events: AgentEvent[];
   tools: ToolEntry[];
@@ -1146,8 +1165,8 @@ function AgentColumn({
   onReplyDraftChange: (v: string) => void;
   onReply: () => void;
   canReply: boolean;
-  activeTab: 'agent' | 'testcases' | 'bugs';
-  onTabChange: (t: 'agent' | 'testcases' | 'bugs') => void;
+  activeTab: 'agent' | 'testcases' | 'bugs' | 'script';
+  onTabChange: (t: 'agent' | 'testcases' | 'bugs' | 'script') => void;
   parsedBugs: ParsedBug[];
   parsedTestCases: import('../lib/parseTestCases').ParsedTestCase[];
   manualBugs: ParsedBug[];
@@ -1156,6 +1175,12 @@ function AgentColumn({
   projectName: string;
   projectModule?: string;
   capturedScreenshots: { data: string; mimeType: string }[];
+  // Script tab inputs
+  projectId: string;
+  sessionId: string | null;
+  platform: 'Mob' | 'Web';
+  deviceId?: string;
+  startUrl?: string;
 }): JSX.Element {
   const transcriptRef = useRef<HTMLDivElement>(null);
   const toolLogRef = useRef<HTMLDivElement>(null);
@@ -1194,9 +1219,10 @@ function AgentColumn({
         <div className="flex shrink-0 items-center justify-between border-b border-zinc-700/80 bg-zinc-900/70 px-2 py-1.5">
           <div className="flex items-center gap-0.5">
             {([
-              { id: 'agent',     label: 'Agent',      icon: <Bot size={11} />,         count: null },
+              { id: 'agent',     label: 'Agent',      icon: <Bot size={11} />,        count: null },
               { id: 'testcases', label: 'Test Cases', icon: <ListChecks size={11} />, count: parsedTestCases.length },
-              { id: 'bugs',      label: 'Bugs',       icon: <Bug size={11} />,         count: parsedBugs.length + manualBugs.length },
+              { id: 'bugs',      label: 'Bugs',       icon: <Bug size={11} />,        count: parsedBugs.length + manualBugs.length },
+              { id: 'script',    label: 'Script',     icon: <FileCode2 size={11} />,  count: null },
             ] as const).map((t) => {
               const active = activeTab === t.id;
               return (
@@ -1250,6 +1276,17 @@ function AgentColumn({
               module={projectModule}
               onClose={() => onTabChange('agent')}
               capturedScreenshots={capturedScreenshots}
+            />
+          </div>
+        )}
+        {activeTab === 'script' && (
+          <div className="flex-1 min-h-0">
+            <ScriptPanel
+              projectId={projectId}
+              sessionId={sessionId}
+              platform={platform}
+              deviceId={deviceId}
+              startUrl={startUrl}
             />
           </div>
         )}
@@ -1362,6 +1399,8 @@ function CockpitBar({
   onStop,
   autoLaunch,
   onAutoLaunchChange,
+  platform,
+  startUrl,
 }: {
   activeDeviceId: string;
   packageName: string;
@@ -1378,17 +1417,28 @@ function CockpitBar({
   onStop: () => void;
   autoLaunch: boolean;
   onAutoLaunchChange: (v: boolean) => void;
+  platform: 'Mob' | 'Web';
+  startUrl?: string;
 }): JSX.Element {
+  const isWeb = platform === 'Web';
   return (
     <div className="h-16 shrink-0 border-t border-zinc-800/70 bg-zinc-900/40 backdrop-blur-sm">
       <div className="flex h-full items-center gap-3 px-4">
-        {/* Package combobox */}
-        <AppCombobox
-          deviceId={activeDeviceId}
-          value={packageName}
-          onChange={onPackageChange}
-          disabled={running}
-        />
+        {isWeb ? (
+          /* Web: show the Start URL as a read-only chip */
+          <div className="flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/60 px-2.5 py-1.5 text-[11px] font-mono text-zinc-300 max-w-[260px]">
+            <Globe size={11} className="text-emerald-400 shrink-0" />
+            <span className="truncate" title={startUrl}>{startUrl || 'No Start URL'}</span>
+          </div>
+        ) : (
+          /* Mob: device-installed apps dropdown */
+          <AppCombobox
+            deviceId={activeDeviceId}
+            value={packageName}
+            onChange={onPackageChange}
+            disabled={running}
+          />
+        )}
 
         {/* Divider */}
         <div className="h-6 w-px bg-zinc-800" />
@@ -1429,7 +1479,8 @@ function CockpitBar({
           className="flex-1 rounded-lg border border-zinc-700/60 bg-zinc-800/60 px-3 py-1.5 text-xs text-zinc-100 placeholder-zinc-600 focus:outline-none focus:ring-1 focus:ring-emerald-500/50 disabled:opacity-40"
         />
 
-        {/* Auto-launch toggle */}
+        {/* Auto-launch toggle — Mob only (Web auto-starts the browser anyway) */}
+        {!isWeb && (
         <label
           className={`flex items-center gap-1.5 rounded-md border px-2 py-1.5 text-[10px] font-medium transition cursor-pointer ${
             autoLaunch
@@ -1447,6 +1498,7 @@ function CockpitBar({
           />
           Auto-launch
         </label>
+        )}
 
         {/* Start / Stop */}
         {running ? (
@@ -1462,8 +1514,7 @@ function CockpitBar({
           <button
             type="button"
             onClick={onStart}
-            disabled={!activeDeviceId || !packageName.trim()}
-            className="flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-medium text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-40"
+            className="flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-medium text-zinc-950 transition hover:bg-emerald-400"
           >
             <Play size={12} />
             Run
@@ -1556,7 +1607,7 @@ export function StudioView({
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
 
   // Bug + Test case lists (parsed from the run transcript)
-  const [activeTab, setActiveTab] = useState<'agent' | 'testcases' | 'bugs'>('agent');
+  const [activeTab, setActiveTab] = useState<'agent' | 'testcases' | 'bugs' | 'script'>('agent');
   const transcriptText = events
     .map((ev) => (ev.kind === 'text' ? ev.text : ev.kind === 'result' ? ev.summary : ''))
     .filter(Boolean)
@@ -1823,8 +1874,14 @@ export function StudioView({
     if (running) {
       await hardStop();
     }
-    // Must have device + package — these provide the basic context the agent needs.
-    if (!activeDeviceId || !packageName.trim()) {
+    const isWeb = project?.platform === 'Web';
+    // Mob projects need device + package; Web projects need a Start URL.
+    if (isWeb) {
+      if (!project?.startUrl) {
+        setError('Web project is missing a Start URL. Edit the project to set one.');
+        return;
+      }
+    } else if (!activeDeviceId || !packageName.trim()) {
       setError('Connect a device and select a package before starting.');
       return;
     }
@@ -1843,9 +1900,18 @@ export function StudioView({
       }
     }
 
+    // The actual backend session id is minted server-side; the agent gets it
+    // in the first SSE frame. Until then we use a stable placeholder so the
+    // Script tab still has a target. We rewrite the prompt to reference the
+    // sessionId via a template literal the agent fills in from the init frame.
+    const placeholderSession = activeSessionId ?? 'current';
+
     const structured = buildE2EGoal({
       deviceId: activeDeviceId,
       packageName: packageName.trim(),
+      startUrl: project?.startUrl,
+      projectId,
+      sessionId: placeholderSession,
       fileKey,
       nodeId,
       flow: selectedFlow,
@@ -1866,7 +1932,7 @@ export function StudioView({
       ? `${structured}\n\n═══ EXTRA QA FOCUS FROM USER ═══\n${goal.trim()}\n`
       : structured;
     void runStream(goalText);
-  }, [goal, activeDeviceId, packageName, fileKey, nodeId, selectedFlow, project, showFigma, autoLaunch, running, hardStop, runStream]);
+  }, [goal, activeDeviceId, packageName, fileKey, nodeId, selectedFlow, project, projectId, activeSessionId, showFigma, autoLaunch, running, hardStop, runStream]);
 
   // When Figma is on + a flow is picked, show a confirmation modal so the user can
   // verify "this is the right flow / right screens" before kicking off a long agent run.
@@ -1971,13 +2037,15 @@ export function StudioView({
 
       {/* Three-column workspace */}
       <div className="flex flex-1 gap-3 overflow-hidden p-3">
-        {/* Devices column */}
-        <DevicesColumn
-          selectedDeviceId={activeDeviceId}
-          onSelect={setSelectedDeviceId}
-        />
+        {/* Devices column — Mob projects only. Web projects have no devices. */}
+        {project?.platform !== 'Web' && (
+          <DevicesColumn
+            selectedDeviceId={activeDeviceId}
+            onSelect={setSelectedDeviceId}
+          />
+        )}
 
-        {/* Center mirror */}
+        {/* Center mirror — auto-detects platform and uses the right screenshot source */}
         <CenterMirror
           deviceId={activeDeviceId}
           running={running}
@@ -1988,6 +2056,9 @@ export function StudioView({
           flow={selectedFlow}
           figmaWidth={figmaWidth}
           onFigmaResize={setFigmaWidth}
+          platform={project?.platform ?? 'Mob'}
+          projectId={projectId}
+          startUrl={project?.startUrl}
         />
 
         {/* Drag handle between mirror and agent */}
@@ -2023,6 +2094,11 @@ export function StudioView({
           projectName={project?.name ?? 'Project'}
           projectModule={project?.module}
           capturedScreenshots={capturedScreenshots}
+          projectId={projectId}
+          sessionId={activeSessionId}
+          platform={project?.platform ?? 'Mob'}
+          deviceId={activeDeviceId || undefined}
+          startUrl={project?.startUrl}
         />
       </div>
 
@@ -2043,6 +2119,8 @@ export function StudioView({
         onStop={handleStop}
         autoLaunch={autoLaunch}
         onAutoLaunchChange={setAutoLaunch}
+        platform={project?.platform ?? 'Mob'}
+        startUrl={project?.startUrl}
       />
 
       {/* Pre-run confirmation when Figma diff is enabled */}
