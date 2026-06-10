@@ -12,6 +12,13 @@
 # Optional:
 #   FIGMA_TOKEN          - if you want CI to smoke-test against a Figma file
 
+# Only run pipelines on the master branch (or on tags, so releases still fire).
+# Pushes to any other branch will not trigger CI.
+workflow:
+  rules:
+    - if: $CI_COMMIT_TAG
+    - if: $CI_COMMIT_BRANCH == "master"
+
 stages:
   - install
   - build
