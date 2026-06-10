@@ -43,6 +43,7 @@ import {
   FileCode2,
   RefreshCw,
   Globe,
+  Terminal,
 } from 'lucide-react';
 
 // ─── Secondary view names ─────────────────────────────────────────────────────
@@ -1397,6 +1398,7 @@ function CockpitBar({
   running,
   onStart,
   onStop,
+  onOpenTerminal,
   autoLaunch,
   onAutoLaunchChange,
   platform,
@@ -1415,6 +1417,7 @@ function CockpitBar({
   running: boolean;
   onStart: () => void;
   onStop: () => void;
+  onOpenTerminal: () => void;
   autoLaunch: boolean;
   onAutoLaunchChange: (v: boolean) => void;
   platform: 'Mob' | 'Web';
@@ -1520,6 +1523,16 @@ function CockpitBar({
             Run
           </button>
         )}
+        <button
+          type="button"
+          title="Run in a visible terminal window (debug mode)"
+          disabled={running || !goal.trim()}
+          onClick={onOpenTerminal}
+          className="flex items-center gap-1.5 rounded-lg border border-zinc-700 px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-zinc-500 hover:text-zinc-100 disabled:opacity-40"
+        >
+          <Terminal size={12} />
+          Terminal
+        </button>
       </div>
     </div>
   );
@@ -1751,7 +1764,10 @@ export function StudioView({
         signal: controller.signal,
       });
     } catch (e) {
-      if ((e as Error).name !== 'AbortError') setError('Could not reach the API server.');
+      if ((e as Error).name !== 'AbortError') {
+        const msg = (e as Error).message || String(e);
+        setError(`Could not reach the API server. (${msg}) — make sure MobPilot is running and port 8686 is free.`);
+      }
       setRunning(false);
       return;
     }
@@ -1949,6 +1965,12 @@ export function StudioView({
     void hardStop();
   }, [hardStop]);
 
+  const handleOpenTerminal = useCallback((): void => {
+    const goalText = goal.trim();
+    if (!goalText) return;
+    void window.mobpilot.openAgentTerminal(goalText);
+  }, [goal]);
+
   // Switch to a saved session — replay its events into the current studio store
   // so the transcript / bugs / TCs all reflect that historical run.
   const loadSession = useCallback(async (id: string): Promise<void> => {
@@ -2117,6 +2139,7 @@ export function StudioView({
         running={running}
         onStart={handleStartWithConfirm}
         onStop={handleStop}
+        onOpenTerminal={handleOpenTerminal}
         autoLaunch={autoLaunch}
         onAutoLaunchChange={setAutoLaunch}
         platform={project?.platform ?? 'Mob'}

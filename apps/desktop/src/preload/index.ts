@@ -14,6 +14,8 @@ const api = {
   listEmulators: (): Promise<Avd[]> => ipcRenderer.invoke('emulators:list'),
   startEmulator: (name: string): Promise<void> =>
     ipcRenderer.invoke('emulators:start', name),
+  openAgentTerminal: (goal: string): Promise<{ ok: boolean }> =>
+    ipcRenderer.invoke('agent:openTerminal', goal),
 };
 
 export type MobpilotApi = typeof api;

@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 
 /** Interactive session — stdout lines yielded, stdin can be written to mid-stream. */
@@ -22,9 +22,27 @@ export function spawnClaude(
   args: string[],
   initialStdin: string,
 ): SpawnHandle {
-  const proc: ChildProcessWithoutNullStreams = spawn(command, args, {
+  // Windows spawn strategy (shell:false everywhere — never shell:true):
+  //  • shell:true concatenates args into one cmd string, so a `|` in any arg
+  //    (e.g. "severity (Critical|Major|Minor)") becomes a real pipe operator.
+  //  • A bare command name ("claude") relies on the spawning process's PATH,
+  //    which the Electron GUI process does NOT reliably inherit (the standalone
+  //    installer puts claude.exe in ~/.local/bin, often missing from that PATH).
+  // Fix: callers resolve claude to an ABSOLUTE path. A .exe is spawned directly
+  // (no cmd.exe, no PATH, no shell parsing). Only .cmd/.bat need cmd.exe /c.
+  const isWin = process.platform === 'win32';
+  const needsCmdShell = isWin && /\.(cmd|bat)$/i.test(command);
+  const [spawnCmd, spawnArgs] = needsCmdShell
+    ? [process.env['COMSPEC'] ?? 'cmd.exe', ['/c', command, ...args]]
+    : [command, args];
+
+  // stdio: pipe stdin+stdout (we read/write them), inherit stderr (claude logs).
+  const proc = spawn(spawnCmd, spawnArgs, {
     stdio: ['pipe', 'pipe', 'inherit'],
+    shell: false,
   });
+  // Suppress EPIPE / ERR_STREAM_DESTROYED when the child exits before we finish writing.
+  proc.stdin.on('error', () => undefined);
   proc.stdin.write(initialStdin);
   // NOTE: do NOT end stdin here — we want to keep it open for follow-up messages.
 

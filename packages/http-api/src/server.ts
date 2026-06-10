@@ -37,6 +37,11 @@ export async function createServer(engine: DeviceEngine, opts: ServerOptions = {
   const app = Fastify({ logger: false });
 
   await app.register(cors, { origin: true });
+  // Allow Electron's renderer (loaded from localhost or file://) to reach this
+  // private-network API without triggering Chromium's Private Network Access checks.
+  app.addHook('onSend', async (_req, reply) => {
+    reply.header('Access-Control-Allow-Private-Network', 'true');
+  });
 
   app.setErrorHandler((err, _req, reply) => {
     // Fastify 5 types the error param as `unknown`; narrow before reading fields.
