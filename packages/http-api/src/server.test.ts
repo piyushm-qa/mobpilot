@@ -1,331 +1,280 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { PNG } from 'pngjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DeviceEngine, AdbClient } from '@mobpilot/core-engine';
-import { fakeRunner, argsInclude } from '@mobpilot/core-engine/src/adb/test-utils';
-import { createServer } from './server';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { AdbClient, DeviceEngine } from '@mobpilot/core-engine';
+import type { ProcessRunner } from '@mobpilot/ai-orchestrator';
+import { writeFile } from 'node:fs/promises';
+import { riskyApk } from '@mobpilot/build-audit/src/testing';
+import { createServer, type MobPilotServer } from './server';
 
-function testEngine() {
-  return new DeviceEngine(
-    new AdbClient(
-      fakeRunner([
-        {
-          match: argsInclude('devices', '-l'),
-          out: 'List of devices attached\nemulator-5554 device model:Pixel\n',
-        },
-      ]),
-    ),
-  );
-}
+const TOKEN = 'test-token';
+const H = { 'x-mobpilot-token': TOKEN };
+let dir: string;
+let srv: MobPilotServer;
+let stdinLog: string[];
 
-async function testServer(opts: Parameters<typeof createServer>[1] = {}) {
-  return createServer(testEngine(), opts);
-}
-
-describe('HTTP API', () => {
-  it('GET /api/v1/health returns ok', async () => {
-    const app = await testServer();
-    const res = await app.inject({ method: 'GET', url: '/api/v1/health' });
-    expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ status: 'ok' });
-    await app.close();
-  });
-
-  it('GET /api/v1/devices returns the parsed device list', async () => {
-    const app = await testServer();
-    const res = await app.inject({ method: 'GET', url: '/api/v1/devices' });
-    expect(res.statusCode).toBe(200);
-    expect(res.json()).toHaveLength(1);
-    expect(res.json()[0].id).toBe('emulator-5554');
-    await app.close();
-  });
-
-  it('GET /api/v1/emulators returns a list (route registered)', async () => {
-    const app = await testServer();
-    const res = await app.inject({ method: 'GET', url: '/api/v1/emulators' });
-    expect(res.statusCode).toBe(200);
-    expect(Array.isArray(res.json())).toBe(true);
-    await app.close();
-  });
-
-  it('maps an engine error to a 500 with an error message', async () => {
-    const engine = new DeviceEngine(
-      new AdbClient(async () => {
-        throw new Error('device offline');
-      }),
-    );
-    const app = await createServer(engine, {});
-    const res = await app.inject({ method: 'GET', url: '/api/v1/devices' });
-    expect(res.statusCode).toBe(500);
-    expect(res.json().error).toBe('device offline');
-    await app.close();
-  });
-});
-
-describe('HTTP API — DSL', () => {
-  it('POST /api/v1/dsl/execute runs a script and returns a RunResult', async () => {
-    const app = await testServer();
-    const res = await app.inject({
-      method: 'POST',
-      url: '/api/v1/dsl/execute',
-      payload: {
-        deviceId: 'EMU1',
-        script: { version: 1, name: 'noop', steps: [{ action: 'delay', ms: 1 }] },
-      },
-    });
-    expect(res.statusCode).toBe(200);
-    expect(res.json().status).toBe('passed');
-    expect(res.json().name).toBe('noop');
-    await app.close();
-  });
-
-  it('maps an invalid script to a 400', async () => {
-    const app = await testServer();
-    const res = await app.inject({
-      method: 'POST',
-      url: '/api/v1/dsl/execute',
-      payload: { deviceId: 'EMU1', script: { version: 1, name: 'x', steps: [{ action: 'fly' }] } },
-    });
-    expect(res.statusCode).toBe(400);
-    await app.close();
-  });
-
-  it('GET /api/v1/projects returns an array', async () => {
-    const app = await testServer();
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects' });
-    expect(res.statusCode).toBe(200);
-    expect(Array.isArray(res.json())).toBe(true);
-    await app.close();
-  });
-
-  it('POST /api/v1/dsl/execute returns 400 for a missing body', async () => {
-    const app = await testServer();
-    const res = await app.inject({ method: 'POST', url: '/api/v1/dsl/execute' });
-    expect(res.statusCode).toBe(400);
-    await app.close();
-  });
-});
-
-describe('HTTP API — agent', () => {
-  it('POST /api/v1/agent/run returns 503 when the agent is not configured', async () => {
-    const app = await testServer();
-    const res = await app.inject({
-      method: 'POST', url: '/api/v1/agent/run', payload: { goal: 'test login' },
-    });
-    expect(res.statusCode).toBe(503);
-    await app.close();
-  });
-
-  it('POST /api/v1/agent/run returns 400 for an empty goal when configured', async () => {
-    const app = await createServer(testEngine(), {
-      agent: { claudeBin: 'claude', mcpServerPath: '/tmp/mcp.js', apiBaseUrl: 'http://127.0.0.1:8686' },
-    });
-    const res = await app.inject({
-      method: 'POST', url: '/api/v1/agent/run', payload: { goal: '   ' },
-    });
-    expect(res.statusCode).toBe(400);
-    await app.close();
-  });
-});
-
-describe('HTTP API — run history', () => {
-  it('GET /api/v1/runs is an empty array when reporting is unconfigured', async () => {
-    const app = await testServer();
-    const res = await app.inject({ method: 'GET', url: '/api/v1/runs' });
-    expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual([]);
-    await app.close();
-  });
-
-  it('persists a dsl run and serves it back via /runs', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'mobpilot-runs-test-'));
-    try {
-      const app = await createServer(testEngine(), { reportsRoot: root });
-      const run = await app.inject({
-        method: 'POST',
-        url: '/api/v1/dsl/execute',
-        payload: {
-          deviceId: 'EMU1',
-          script: { version: 1, name: 'noop', steps: [{ action: 'delay', ms: 1 }] },
-        },
-      });
-      expect(run.statusCode).toBe(200);
-
-      const list = await app.inject({ method: 'GET', url: '/api/v1/runs' });
-      expect(list.json()).toHaveLength(1);
-      expect(list.json()[0]).toMatchObject({ name: 'noop', status: 'passed', kind: 'dsl' });
-
-      const id = list.json()[0].id;
-      const detail = await app.inject({ method: 'GET', url: `/api/v1/runs/${id}` });
-      expect(detail.json().result.name).toBe('noop');
-
-      const report = await app.inject({ method: 'GET', url: `/api/v1/runs/${id}/report` });
-      expect(report.headers['content-type']).toContain('text/html');
-      expect(report.body).toContain('noop');
-
-      await app.close();
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-
-  it('GET /api/v1/runs/:id returns 404 for an unknown id', async () => {
-    const app = await testServer();
-    const res = await app.inject({ method: 'GET', url: '/api/v1/runs/nope' });
-    expect(res.statusCode).toBe(404);
-    await app.close();
-  });
-});
-
-function solidPngBase64(rgba: [number, number, number, number]): string {
-  const png = new PNG({ width: 2, height: 2 });
-  for (let i = 0; i < 4; i++) {
-    png.data[i * 4] = rgba[0];
-    png.data[i * 4 + 1] = rgba[1];
-    png.data[i * 4 + 2] = rgba[2];
-    png.data[i * 4 + 3] = rgba[3];
+/** A fake `claude` that asks a question via the API-equivalent broker path, then finishes. */
+const fakeClaude: ProcessRunner = (_cmd, _args, stdin) => {
+  stdinLog.push(stdin);
+  let replies: ((s: string) => void) | null = null;
+  async function* lines(): AsyncGenerator<string> {
+    yield JSON.stringify({ type: 'system', subtype: 'init', session_id: 'claude-1' });
+    yield JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Hel' } } });
+    yield JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'Hello' }] } });
+    yield JSON.stringify({ type: 'result', is_error: false, result: 'ok' });
+    await new Promise<string>((r) => { replies = r; });
+    yield JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'Got your reply' }] } });
   }
-  return PNG.sync.write(png).toString('base64');
-}
+  return {
+    lines: lines(),
+    send: (l) => { stdinLog.push(l); replies?.(l); },
+    endInput: () => {}, kill: () => { replies?.(''); },
+    exited: new Promise(() => {}),
+  };
+};
 
-describe('HTTP API — visual-diff', () => {
-  it('POST /api/v1/visual-diff with a base64 reference returns a diff', async () => {
-    // The fake engine returns the same PNG bytes for screenshot.
-    const enginePng = Buffer.from(solidPngBase64([255, 0, 0, 255]), 'base64');
-    const engine = testEngine();
-    engine.screenshot = async () => enginePng;
-    const app = await createServer(engine, {});
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'mp-api-'));
+  stdinLog = [];
+  const engine = new DeviceEngine(new AdbClient(async () => Buffer.from('List of devices attached\n')));
+  srv = await createServer({
+    workspaceRoot: dir, token: TOKEN, apiBaseUrl: 'http://127.0.0.1:0', engine, watchIntervalMs: 60_000,
+    runtime: { runtimeDir: join(dir, 'rt'), nodeBin: process.execPath },
+    agent: { mcpServerPath: '/x.mjs', mcpRuntimeCommand: process.execPath, defaultClaudeBin: 'claude' },
+    agentRunner: fakeClaude,
+  });
+});
+afterEach(async () => {
+  await srv.app.close();
+  await rm(dir, { recursive: true, force: true });
+});
 
-    const res = await app.inject({
-      method: 'POST',
-      url: '/api/v1/visual-diff',
-      payload: {
-        deviceId: 'EMU1',
-        reference: { kind: 'base64', data: solidPngBase64([255, 0, 0, 255]) },
-      },
-    });
-    expect(res.statusCode).toBe(200);
-    expect(res.json().mismatchPixels).toBe(0);
-    expect(res.json().mismatchRatio).toBe(0);
-    expect(typeof res.json().diffImageBase64).toBe('string');
-    await app.close();
+const android = { name: 'Shop', platform: 'android', appPackage: 'com.shop', module: 'login' };
+
+describe('auth & safety', () => {
+  it('rejects requests without the token, allows health', async () => {
+    expect((await srv.app.inject({ url: '/api/v1/projects' })).statusCode).toBe(401);
+    expect((await srv.app.inject({ url: '/api/v1/projects?token=nope' })).statusCode).toBe(401);
+    expect((await srv.app.inject({ url: `/api/v1/projects?token=${TOKEN}` })).statusCode).toBe(200);
+    expect((await srv.app.inject({ url: '/api/v1/health' })).json()).toMatchObject({ status: 'ok' });
   });
 
-  it('POST /api/v1/visual-diff returns 400 when image dimensions differ', async () => {
-    const engine = testEngine();
-    // 2x2 red screenshot
-    engine.screenshot = async () => Buffer.from(solidPngBase64([255, 0, 0, 255]), 'base64');
-    const app = await createServer(engine, {});
-
-    // 1x1 reference — different size
-    const png = new PNG({ width: 1, height: 1 });
-    png.data.set([0, 255, 0, 255]);
-    const refBase64 = PNG.sync.write(png).toString('base64');
-
-    const res = await app.inject({
-      method: 'POST',
-      url: '/api/v1/visual-diff',
-      payload: { deviceId: 'EMU1', reference: { kind: 'base64', data: refBase64 } },
-    });
-    expect(res.statusCode).toBe(400);
-    expect(res.json().error).toContain('image dimensions differ');
-    await app.close();
+  it('blocks path traversal in ids', async () => {
+    const r = await srv.app.inject({ url: '/api/v1/projects/..%2F..%2Fetc', headers: H });
+    expect(r.statusCode).toBe(400);
   });
 
-  it('GET /api/v1/figma/.../image returns 503 when figma is not configured', async () => {
-    const app = await testServer();
-    const res = await app.inject({
-      method: 'GET',
-      url: '/api/v1/figma/files/KEY/nodes/12%3A34/image',
-    });
-    expect(res.statusCode).toBe(503);
-    await app.close();
-  });
-
-  it('POST /api/v1/visual-diff returns 400 for a malformed body', async () => {
-    const app = await testServer();
-    const res = await app.inject({
-      method: 'POST', url: '/api/v1/visual-diff', payload: { deviceId: 'EMU1' },
-    });
-    expect(res.statusCode).toBe(400);
-    await app.close();
+  it('does not allow arbitrary origins', async () => {
+    const r = await srv.app.inject({ method: 'OPTIONS', url: '/api/v1/projects', headers: { origin: 'https://evil.example', 'access-control-request-method': 'GET' } });
+    expect(r.headers['access-control-allow-origin']).toBeUndefined();
   });
 });
 
-describe('HTTP API — port forwarding and emulator stop', () => {
-  it('POST /devices/:id/forward calls engine.forwardPort', async () => {
-    const engine = testEngine();
-    let seen: { id?: string; local?: number; remote?: number } = {};
-    engine.forwardPort = async (id, local, remote) => {
-      seen = { id, local, remote };
-    };
-    const app = await createServer(engine, {});
-    const res = await app.inject({
-      method: 'POST', url: '/api/v1/devices/EMU1/forward',
-      payload: { localPort: 8080, remotePort: 9090 },
-    });
-    expect(res.statusCode).toBe(200);
-    expect(seen).toEqual({ id: 'EMU1', local: 8080, remote: 9090 });
-    await app.close();
+describe('projects, test cases, scripts', () => {
+  it('validates and creates projects', async () => {
+    const bad = await srv.app.inject({ method: 'POST', url: '/api/v1/projects', headers: H, payload: { name: 'x', platform: 'android' } });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().error).toContain('appPackage');
+    const p = (await srv.app.inject({ method: 'POST', url: '/api/v1/projects', headers: H, payload: android })).json();
+    expect(p).toMatchObject({ name: 'Shop', module: 'LOGIN', env: 'Dev' });
+    const upd = await srv.app.inject({ method: 'PUT', url: `/api/v1/projects/${p.id}`, headers: H, payload: { name: 'Shop 2' } });
+    expect(upd.json().name).toBe('Shop 2');
   });
 
-  it('DELETE /emulators/:id calls engine.stopEmulator', async () => {
-    const engine = testEngine();
-    let killed = '';
-    engine.stopEmulator = async (id) => {
-      killed = id;
-    };
-    const app = await createServer(engine, {});
-    const res = await app.inject({ method: 'DELETE', url: '/api/v1/emulators/emulator-5554' });
-    expect(res.statusCode).toBe(200);
-    expect(killed).toBe('emulator-5554');
-    await app.close();
+  it('accepts SOW-sized descriptions and explains over-limit fields and bad docs', async () => {
+    const sow = 'The system shall allow customers to checkout. '.repeat(1500); // ~70k chars
+    const ok = await srv.app.inject({ method: 'POST', url: '/api/v1/projects', headers: H, payload: { ...android, description: sow } });
+    expect(ok.statusCode).toBe(200);
+    const big = await srv.app.inject({ method: 'POST', url: '/api/v1/projects', headers: H, payload: { ...android, description: 'x'.repeat(100_001) } });
+    expect(big.statusCode).toBe(400);
+    expect(big.json().error).toMatch(/Description is too long.*Documents/);
+    const doc = await srv.app.inject({ method: 'POST', url: `/api/v1/projects/${ok.json().id}/docs`, headers: H,
+      payload: { name: 'sow.doc', mime: 'application/msword', base64: Buffer.from('hi').toString('base64') } });
+    expect(doc.statusCode).toBe(400);
+    expect(doc.json().error).toMatch(/\.docx/);
+  });
+
+  it('auto-numbers test cases and updates by code', async () => {
+    const p = (await srv.app.inject({ method: 'POST', url: '/api/v1/projects', headers: H, payload: android })).json();
+    const tc = { title: 'Valid login', steps: ['Open app'], expected: 'Home shown' };
+    const r1 = (await srv.app.inject({ method: 'POST', url: `/api/v1/projects/${p.id}/testcases`, headers: H, payload: { cases: [tc, tc] } })).json();
+    expect(r1.map((c: { code: string }) => c.code)).toEqual(['TC_LOGIN_001', 'TC_LOGIN_002']);
+    const r2 = await srv.app.inject({ method: 'PATCH', url: `/api/v1/projects/${p.id}/testcases/by-code/TC_LOGIN_002`, headers: H, payload: { status: 'failed', actual: 'crash' } });
+    expect(r2.json()).toMatchObject({ status: 'failed', actual: 'crash' });
+    const csv = await srv.app.inject({ url: `/api/v1/projects/${p.id}/testcases.csv`, headers: H });
+    expect(csv.body.split('\n')[1]).toContain('TC_LOGIN_001');
+  });
+
+  it('refuses agent bugs that are really environment errors and blocks env-failed cases', async () => {
+    const p = (await srv.app.inject({ method: 'POST', url: '/api/v1/projects', headers: H, payload: android })).json();
+    const url = `/api/v1/projects/${p.id}/bugs`;
+    const env = await srv.app.inject({ method: 'POST', url, headers: H,
+      payload: { title: '[Login] App fails', expected: 'Login works', actual: 'Could not start Appium session: session not created', source: 'agent' } });
+    expect(env.statusCode).toBe(422);
+    const real = await srv.app.inject({ method: 'POST', url, headers: H,
+      payload: { title: '[Login] Error text missing for wrong password', severity: 'High', reproducibility: 'Always',
+        steps: ['Launch app', 'Enter wrong password', 'Tap Sign in'], expected: 'Shows "Invalid password"', actual: 'Nothing happens', source: 'agent' } });
+    expect(real.statusCode).toBe(200);
+    expect(real.json()).toMatchObject({ priority: 'High', reproducibility: 'Always' });
+    const tc = { module: 'LOGIN', title: 'Login', type: 'Functional', priority: 'High', steps: ['a'], expected: 'b' };
+    await srv.app.inject({ method: 'POST', url: `/api/v1/projects/${p.id}/testcases`, headers: H, payload: { cases: [tc] } });
+    const upd = await srv.app.inject({ method: 'PATCH', url: `/api/v1/projects/${p.id}/testcases/by-code/TC_LOGIN_001`, headers: H,
+      payload: { status: 'failed', actual: 'adb: device offline' } });
+    expect(upd.json().status).toBe('blocked');
+  });
+
+  it('pauses on an agent bug, highlights it and saves or discards per the user', async () => {
+    const p = (await srv.app.inject({ method: 'POST', url: '/api/v1/projects', headers: H, payload: android })).json();
+    const { encodePng } = await import('./annotate');
+    const png = encodePng({ width: 200, height: 400, data: Buffer.alloc(200 * 400 * 4, 255) });
+    const shot = await srv.ctx.store.saveArtifact(p.id, 'screenshot', png, { ext: 'png', mime: 'image/png' });
+    const base = { projectId: p.id, sessionId: 'ses_1', title: '[Login] Error text overlaps password field', description: 'Overlap hides the input.',
+      category: 'UI', severity: 'Medium', steps: ['Open app', 'Tap Sign in'], expected: 'Error under the field', actual: 'Error drawn over the field',
+      screenshot: shot.id, highlight: { x: 20, y: 100, width: 160, height: 40 } };
+
+    const r1 = await srv.app.inject({ method: 'POST', url: '/api/v1/mcp/bug', headers: H, payload: base });
+    expect(r1.statusCode).toBe(200);
+    const qid = r1.json().questionId;
+    const q = srv.ctx.agents.questions.get(qid)!;
+    expect(q.kind).toBe('bug');
+    expect(q.bug).toMatchObject({ region: { x: 20, y: 100, width: 160, height: 40, shape: 'rect' }, screenshot: shot.id });
+    expect(q.bug!.annotated).toBeTruthy();
+    expect((await srv.app.inject({ url: `/api/v1/projects/${p.id}/bugs`, headers: H })).json()).toHaveLength(0); // not saved until reviewed
+
+    await srv.app.inject({ method: 'POST', url: `/api/v1/questions/${qid}/answer`, headers: H, payload: { selected: ['Save bug'], text: 'per SOW 4.2' } });
+    const poll = (await srv.app.inject({ url: `/api/v1/mcp/ask/${qid}`, headers: H })).json();
+    expect(poll.text).toMatch(/Bug saved \(bug_/);
+    const bugs = (await srv.app.inject({ url: `/api/v1/projects/${p.id}/bugs`, headers: H })).json();
+    expect(bugs).toHaveLength(1);
+    expect(bugs[0]).toMatchObject({ category: 'UI', region: { shape: 'rect' }, description: expect.stringContaining('per SOW 4.2') });
+    expect(bugs[0].attachments[0]).toBe(q.bug!.annotated);
+
+    const r2 = (await srv.app.inject({ method: 'POST', url: '/api/v1/mcp/bug', headers: H, payload: { ...base, category: 'Functional' } })).json();
+    expect(srv.ctx.agents.questions.get(r2.questionId)!.bug!.region!.shape).toBe('circle');
+    await srv.app.inject({ method: 'POST', url: `/api/v1/questions/${r2.questionId}/answer`, headers: H, payload: { selected: ['Not a bug'] } });
+    expect((await srv.app.inject({ url: `/api/v1/mcp/ask/${r2.questionId}`, headers: H })).json().text).toMatch(/NOT a bug/);
+    expect((await srv.app.inject({ url: `/api/v1/projects/${p.id}/bugs`, headers: H })).json()).toHaveLength(1);
+
+    const env = await srv.app.inject({ method: 'POST', url: '/api/v1/mcp/bug', headers: H, payload: { ...base, actual: 'Appium session not created: adb device offline' } });
+    expect(env.statusCode).toBe(422);
+  });
+
+  it('enforces script framework per platform and versions scripts', async () => {
+    const p = (await srv.app.inject({ method: 'POST', url: '/api/v1/projects', headers: H, payload: android })).json();
+    const wrong = await srv.app.inject({ method: 'POST', url: `/api/v1/projects/${p.id}/scripts`, headers: H,
+      payload: { name: 'a', framework: 'playwright', files: { 'tests/a.spec.ts': '' }, entry: 'tests/a.spec.ts' } });
+    expect(wrong.statusCode).toBe(400);
+    const s1 = (await srv.app.inject({ method: 'POST', url: `/api/v1/projects/${p.id}/scripts`, headers: H,
+      payload: { name: 'a', framework: 'appium-wdio', files: { 'specs/a.e2e.ts': 'x' }, entry: 'specs/a.e2e.ts' } })).json();
+    const s2 = (await srv.app.inject({ method: 'POST', url: `/api/v1/projects/${p.id}/scripts`, headers: H,
+      payload: { id: s1.id, name: 'a', framework: 'appium-wdio', files: { 'specs/a.e2e.ts': 'y' }, entry: 'specs/a.e2e.ts' } })).json();
+    expect(s2).toMatchObject({ id: s1.id, version: 2 });
+    const traversal = await srv.app.inject({ method: 'POST', url: `/api/v1/projects/${p.id}/scripts`, headers: H,
+      payload: { name: 'a', framework: 'appium-wdio', files: { '../evil.ts': 'x' }, entry: '../evil.ts' } });
+    expect(traversal.statusCode).toBe(200); // stored, but materialize() rejects it at run time
+    const run = await srv.app.inject({ method: 'POST', url: `/api/v1/projects/${p.id}/scripts/${s1.id}/run`, headers: H, payload: {} });
+    expect(run.statusCode).toBe(400);
+    expect(run.json().error).toContain('Select an Android device');
+  });
+
+  it('stores documents and extracts plain text from HTML', async () => {
+    const p = (await srv.app.inject({ method: 'POST', url: '/api/v1/projects', headers: H, payload: android })).json();
+    const doc = (await srv.app.inject({ method: 'POST', url: `/api/v1/projects/${p.id}/docs`, headers: H,
+      payload: { name: 'Shop SOW.html', mime: 'text/html', base64: Buffer.from('<h1>Scope</h1><p>Login and cart</p>').toString('base64') } })).json();
+    expect(doc).toMatchObject({ kind: 'sow', name: 'Shop SOW.html' });
+    expect(doc.textPath).toBeTruthy();
+    const list = (await srv.app.inject({ url: `/api/v1/projects/${p.id}/docs`, headers: H })).json();
+    expect(list).toHaveLength(1);
   });
 });
 
-describe('HTTP API — webhooks', () => {
-  let webhooksDir: string;
-  let webhooksPath: string;
+describe('agent sessions & questions', () => {
+  it('runs a session, persists events, answers a question and resumes with replies', async () => {
+    const p = (await srv.app.inject({ method: 'POST', url: '/api/v1/projects', headers: H, payload: android })).json();
+    const s = (await srv.app.inject({ method: 'POST', url: `/api/v1/projects/${p.id}/sessions`, headers: H, payload: { mode: 'kickoff' } })).json();
+    expect(s.title).toBe('Kickoff');
+    expect(JSON.parse(stdinLog[0]!).message.content).toContain('KICKOFF');
 
-  beforeEach(async () => {
-    webhooksDir = await mkdtemp(join(tmpdir(), 'mobpilot-webhooks-test-'));
-    webhooksPath = join(webhooksDir, 'webhooks.json');
+    // Agent asks a question through the MCP endpoint.
+    const { questionId } = (await srv.app.inject({ method: 'POST', url: '/api/v1/mcp/ask', headers: H,
+      payload: { projectId: p.id, sessionId: s.id, kind: 'approval', question: 'Approve plan?', body: '- TC_LOGIN_001' } })).json();
+    const poll = srv.app.inject({ url: `/api/v1/mcp/ask/${questionId}`, headers: H });
+    await new Promise((r) => setTimeout(r, 50));
+    const detail = (await srv.app.inject({ url: `/api/v1/projects/${p.id}/sessions/${s.id}`, headers: H })).json();
+    expect(detail.pending).toHaveLength(1);
+    expect(detail.pending[0].options.map((o: { label: string }) => o.label)).toEqual(['Approve', 'Request changes']);
+    await srv.app.inject({ method: 'POST', url: `/api/v1/questions/${questionId}/answer`, headers: H, payload: { selected: ['Approve'], approved: true } });
+    expect((await poll).json()).toMatchObject({ pending: false, text: 'APPROVED by the user.' });
+
+    await srv.app.inject({ method: 'POST', url: `/api/v1/projects/${p.id}/sessions/${s.id}/messages`, headers: H, payload: { text: 'continue' } });
+    await new Promise((r) => setTimeout(r, 50));
+    const after = (await srv.app.inject({ url: `/api/v1/projects/${p.id}/sessions/${s.id}`, headers: H })).json();
+    const kinds = after.events.map((e: { kind: string }) => e.kind);
+    expect(kinds).toEqual(expect.arrayContaining(['user', 'init', 'text', 'result', 'question', 'answer']));
+    expect(kinds).not.toContain('text_delta');
+    expect(after.session.claudeSessionId).toBe('claude-1');
+    expect(after.events.at(-1)).toMatchObject({ kind: 'text', text: 'Got your reply' });
+
+    const stop = await srv.app.inject({ method: 'POST', url: `/api/v1/projects/${p.id}/sessions/${s.id}/stop`, headers: H });
+    expect(stop.json()).toEqual({ stopped: true });
+    const final = (await srv.app.inject({ url: `/api/v1/projects/${p.id}/sessions/${s.id}`, headers: H })).json();
+    expect(final.session.status).toBe('stopped');
   });
 
-  afterEach(async () => {
-    await rm(webhooksDir, { recursive: true, force: true });
+  it('returns a readable context for the agent', async () => {
+    const p = (await srv.app.inject({ method: 'POST', url: '/api/v1/projects', headers: H, payload: android })).json();
+    const c = (await srv.app.inject({ url: `/api/v1/mcp/context?projectId=${p.id}`, headers: H })).json();
+    expect(c).toMatchObject({ project: { appPackage: 'com.shop' }, documents: [], testCases: [], devices: [] });
   });
+});
 
-  it('POST /api/v1/webhooks registers, GET lists, DELETE removes', async () => {
-    const app = await createServer(testEngine(), { webhooksFile: webhooksPath });
-    const create = await app.inject({
-      method: 'POST', url: '/api/v1/webhooks',
-      payload: { url: 'https://example.test/hook' },
-    });
-    expect(create.statusCode).toBe(200);
-    const id = create.json().id as string;
-    expect(id).toMatch(/[0-9a-f-]+/);
+describe('build audit', () => {
+  it('audits an APK file in the background, keeps decisions and exports a report', async () => {
+    const p = (await srv.app.inject({ method: 'POST', url: '/api/v1/projects', headers: H, payload: android })).json();
+    const base = `/api/v1/projects/${p.id}/audits`;
+    expect((await srv.app.inject({ url: `${base}/latest`, headers: H })).statusCode).toBe(204);
+    expect((await srv.app.inject({ method: 'POST', url: base, headers: H, payload: { apkPath: '/etc/passwd' } })).statusCode).toBe(202);
+    const waitJob = async () => { for (let i = 0; i < 100; i++) { const j = (await srv.app.inject({ url: `${base}/job`, headers: H })).json(); if (!j.running) return j; await new Promise((r) => setTimeout(r, 30)); } throw new Error('audit did not finish'); };
+    expect((await waitJob()).error).toMatch(/\.apk/);
 
-    const list = await app.inject({ method: 'GET', url: '/api/v1/webhooks' });
-    expect(list.json()).toHaveLength(1);
+    const apk = join(dir, 'shop.apk');
+    await writeFile(apk, riskyApk());
+    await srv.app.inject({ method: 'POST', url: base, headers: H, payload: { apkPath: apk } });
+    const job = await waitJob();
+    expect(job.error).toBeUndefined();
+    const audit = (await srv.app.inject({ url: `${base}/${job.auditId}`, headers: H })).json();
+    expect(audit.app.packageName).toBe('com.acme.shop');
+    expect(audit.counts.blocker).toBeGreaterThan(0);
 
-    const remove = await app.inject({ method: 'DELETE', url: `/api/v1/webhooks/${id}` });
-    expect(remove.statusCode).toBe(200);
+    const fid = 'perm.restricted.android.permission.READ_SMS';
+    const upd = (await srv.app.inject({ method: 'PUT', url: `${base}/${audit.id}/findings/${encodeURIComponent(fid)}`, headers: H, payload: { status: 'accepted', note: 'OTP only' } })).json();
+    expect(upd.findings.find((f: { id: string }) => f.id === fid)).toMatchObject({ status: 'accepted', note: 'OTP only' });
 
-    const empty = await app.inject({ method: 'GET', url: '/api/v1/webhooks' });
-    expect(empty.json()).toEqual([]);
+    // A re-audit of the same app carries the decision over.
+    await srv.app.inject({ method: 'POST', url: base, headers: H, payload: { apkPath: apk } });
+    const again = await waitJob();
+    const second = (await srv.app.inject({ url: `${base}/${again.auditId}`, headers: H })).json();
+    expect(second.findings.find((f: { id: string }) => f.id === fid).status).toBe('accepted');
+    expect((await srv.app.inject({ url: base, headers: H })).json()).toHaveLength(2);
 
-    await app.close();
+    const md = await srv.app.inject({ url: `${base}/${second.id}/report.md`, headers: H });
+    expect(md.headers['content-type']).toMatch(/markdown/);
+    expect(md.body).toContain('# Build audit — com.acme.shop');
+    const brief = (await srv.app.inject({ url: `/api/v1/mcp/audit?projectId=${p.id}`, headers: H })).json();
+    expect(brief.text).toMatch(/DECIDED: accepted \(OTP only\)/);
+    const ctx = (await srv.app.inject({ url: `/api/v1/mcp/context?projectId=${p.id}`, headers: H })).json();
+    expect(ctx.buildAudit.auditId).toBe(second.id);
   });
+});
 
-  it('POST /api/v1/webhooks returns 400 for a missing url', async () => {
-    const app = await createServer(testEngine(), { webhooksFile: webhooksPath });
-    const res = await app.inject({
-      method: 'POST', url: '/api/v1/webhooks', payload: {},
-    });
-    expect(res.statusCode).toBe(400);
-    await app.close();
+describe('settings', () => {
+  it('stores secrets without returning them', async () => {
+    await srv.app.inject({ method: 'PUT', url: '/api/v1/settings', headers: H, payload: { clickup: { listId: '42' } } });
+    const s = (await srv.app.inject({ method: 'PUT', url: '/api/v1/settings/secrets/clickupToken', headers: H, payload: { value: 'pk_secret' } })).json();
+    expect(s.clickup).toEqual({ listId: '42', hasToken: true });
+    expect(JSON.stringify(s)).not.toContain('pk_secret');
+    const bad = await srv.app.inject({ method: 'PUT', url: '/api/v1/settings', headers: H, payload: { evil: true } });
+    expect(bad.statusCode).toBe(400);
   });
 });

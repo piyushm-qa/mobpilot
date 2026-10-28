@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type { DeviceEvent } from '@mobpilot/shared';
+import type { MobPilotEvent } from '@mobpilot/shared';
 import { EventBus } from './event-bus';
 import { WebhookDispatcher } from './dispatcher';
 import type { WebhookRegistration, WebhookStore } from './store';
@@ -43,7 +43,7 @@ function fakeStore(initial: WebhookRegistration[] = []): WebhookStore {
   } as unknown as WebhookStore;
 }
 
-const event: DeviceEvent = {
+const event: MobPilotEvent = {
   type: 'device.connected', deviceId: 'EMU1', timestamp: '2026-05-22T10:00:00.000Z',
 };
 

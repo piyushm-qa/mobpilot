@@ -1,101 +1,201 @@
 import type { FastifyInstance } from 'fastify';
-import { startAgent, type AgentConfig, type AgentSession } from '@mobpilot/ai-orchestrator';
+import { auditBrief } from '@mobpilot/build-audit';
+import { z } from 'zod';
+import { BUG_ACTIONS, BUG_CATEGORIES, LIMITS, type BugCategory, type StoredEvent } from '@mobpilot/shared';
+import type { ServerContext } from '../context';
+import { answerText } from '../services/questions';
+import { Highlight, prepareBugDraft, resolveBugReview } from '../services/bugs';
 import { sendSse } from '../sse';
+import { HttpError, parse } from '../util';
 
-/**
- * Registers the agent routes. When `agentConfig` is undefined every route still
- * exists but responds 503.
- *
- * Sessions are tracked in-memory keyed by their session id (assigned by us).
- * /agent/reply takes a sessionId and a text, and injects the text into that
- * session's stdin so Claude continues with the new user message.
- */
-export function registerAgentRoutes(
-  app: FastifyInstance,
-  agentConfig: AgentConfig | undefined,
-): void {
-  // Map of sessionId -> live session. A new sessionId is minted per run; the
-  // renderer learns it from the very first SSE event it receives.
-  const sessions = new Map<string, AgentSession>();
+export function registerAgentRoutes(app: FastifyInstance, ctx: ServerContext): void {
+  const { store, agents } = ctx;
 
-  app.get('/api/v1/agent/status', async () => {
-    return { configured: agentConfig !== undefined, activeSessions: sessions.size };
+  app.get<{ Params: { pid: string } }>('/api/v1/projects/:pid/sessions', async (req) => {
+    const list = await store.sessions.list(req.params.pid);
+    return list.map((s) => ({ ...s, live: agents.isLive(s.id) }));
   });
 
-  app.post<{ Body: { goal?: unknown } }>('/api/v1/agent/run', async (req, reply) => {
-    if (!agentConfig) {
-      void reply.status(503).send({ error: 'agent is not configured on this server' });
-      return;
-    }
-    const goal = req.body?.goal;
-    if (typeof goal !== 'string' || goal.trim().length === 0) {
-      void reply.status(400).send({ error: 'request body must include a non-empty "goal"' });
-      return;
-    }
+  app.post<{ Params: { pid: string } }>('/api/v1/projects/:pid/sessions', async (req) => {
+    const b = parse(z.object({
+      mode: z.enum(['kickoff', 'explore', 'generate', 'heal', 'chat']),
+      goal: z.string().max(LIMITS.sessionGoal).default(''),
+      deviceId: z.string().optional(),
+      title: z.string().max(120).optional(),
+      scriptId: z.string().optional(),
+      runId: z.string().optional(),
+    }), req.body);
+    return agents.start({ projectId: req.params.pid, ...b });
+  });
 
-    const sessionId = `s_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-    const session = await startAgent(goal.trim(), agentConfig);
-    sessions.set(sessionId, session);
-
-    reply.hijack();
-
-    // If the client disconnects (app close, navigation away, browser refresh),
-    // make sure the underlying Claude subprocess is killed. Without this the
-    // agent keeps running silently in the background, producing "ghost" runs.
-    const onClose = (): void => {
-      const live = sessions.get(sessionId);
-      if (live) {
-        live.stop();
-        sessions.delete(sessionId);
-      }
+  app.get<{ Params: { pid: string; sid: string } }>('/api/v1/projects/:pid/sessions/:sid', async (req) => {
+    const session = await store.sessions.get(req.params.pid, req.params.sid);
+    return {
+      session: { ...session, live: agents.isLive(session.id) },
+      events: await store.readEvents(req.params.pid, req.params.sid),
+      pending: agents.questions.pendingFor(session.id),
     };
-    reply.raw.on('close', onClose);
-
-    // Wrap session events to emit our sessionId as the first frame so the
-    // client can route /agent/reply calls to it.
-    async function* prefixed(): AsyncGenerator<unknown> {
-      yield { kind: 'session', sessionId };
-      try {
-        for await (const ev of session.events) yield ev;
-      } finally {
-        sessions.delete(sessionId);
-        reply.raw.off('close', onClose);
-      }
-    }
-
-    void sendSse(reply, prefixed());
   });
 
-  app.post<{ Body: { sessionId?: unknown; text?: unknown } }>(
-    '/api/v1/agent/reply',
+  /** Replays events after `since` then streams live ones (text deltas included). */
+  app.get<{ Params: { pid: string; sid: string }; Querystring: { since?: string } }>(
+    '/api/v1/projects/:pid/sessions/:sid/stream',
     async (req, reply) => {
-      const { sessionId, text } = req.body ?? {};
-      if (typeof sessionId !== 'string' || typeof text !== 'string' || text.trim().length === 0) {
-        return reply.status(400).send({
-          error: 'body must be { sessionId: string, text: non-empty string }',
-        });
+      await store.sessions.get(req.params.pid, req.params.sid);
+      const since = Number(req.query.since ?? -1);
+      reply.hijack();
+      const ac = new AbortController();
+      reply.raw.on('close', () => ac.abort());
+      const keepAlive = setInterval(() => { if (!reply.raw.writableEnded) reply.raw.write(': ping\n\n'); }, 20_000);
+      async function* gen(): AsyncGenerator<StoredEvent> {
+        // Subscribe before replaying so nothing slips between the two.
+        const live = ctx.agents.hub.iterate(req.params.sid, ac.signal);
+        const first = live.next();
+        let maxSeq = since;
+        for (const e of await store.readEvents(req.params.pid, req.params.sid)) {
+          if (e.seq > since) { maxSeq = Math.max(maxSeq, e.seq); yield e; }
+        }
+        let next = first;
+        while (!ac.signal.aborted) {
+          const r = await next;
+          if (r.done) return;
+          if (r.value.kind === 'text_delta' || r.value.seq > maxSeq) yield r.value;
+          next = live.next();
+        }
       }
-      const session = sessions.get(sessionId);
-      if (!session) {
-        return reply.status(404).send({ error: 'no live session for that sessionId' });
-      }
-      session.reply(text.trim());
-      return { delivered: true };
+      try { await sendSse(reply, gen()); } finally { clearInterval(keepAlive); }
     },
   );
 
-  app.delete<{ Params: { sessionId: string } }>(
-    '/api/v1/agent/sessions/:sessionId',
-    async (req) => {
-      const s = sessions.get(req.params.sessionId);
-      if (s) { s.stop(); sessions.delete(req.params.sessionId); }
-      return { stopped: true };
-    },
-  );
+  app.post<{ Params: { pid: string; sid: string } }>('/api/v1/projects/:pid/sessions/:sid/messages', async (req) => {
+    const { text } = parse(z.object({ text: z.string().trim().min(1).max(LIMITS.message) }), req.body);
+    await agents.reply(req.params.pid, req.params.sid, text);
+    return { delivered: true };
+  });
 
-  // When Fastify is shutting down (Electron quit), murder every live agent.
-  app.addHook('onClose', async () => {
-    for (const [, s] of sessions) s.stop();
-    sessions.clear();
+  app.post<{ Params: { pid: string; sid: string } }>('/api/v1/projects/:pid/sessions/:sid/stop', async (req) => {
+    await agents.stop(req.params.pid, req.params.sid);
+    return { stopped: true };
+  });
+
+  app.put<{ Params: { pid: string; sid: string } }>('/api/v1/projects/:pid/sessions/:sid', async (req) => {
+    const { title } = parse(z.object({ title: z.string().trim().min(1).max(120) }), req.body);
+    return store.sessions.update(req.params.pid, req.params.sid, (s) => ({ ...s, title }));
+  });
+
+  app.delete<{ Params: { pid: string; sid: string } }>('/api/v1/projects/:pid/sessions/:sid', async (req) => {
+    await agents.delete(req.params.pid, req.params.sid);
+    return { deleted: true };
+  });
+
+  app.post<{ Params: { qid: string } }>('/api/v1/questions/:qid/answer', async (req) => {
+    const a = parse(z.object({
+      selected: z.array(z.string().max(500)).max(20).default([]),
+      text: z.string().max(LIMITS.message).optional(),
+      approved: z.boolean().optional(),
+    }), req.body);
+    const q = agents.questions.get(req.params.qid);
+    if (q?.kind === 'bug' && !q.answer) {
+      const choice = a.selected[0] ?? BUG_ACTIONS.save;
+      const projectId = agents.projectOf(q.sessionId);
+      const bugId = projectId ? await resolveBugReview(ctx, projectId, q, choice, a.text) : undefined;
+      const answered = agents.questions.answer(req.params.qid, { ...a, selected: [choice], ...(bugId ? { bugId } : {}) });
+      // "Save & stop": give the agent a moment to wrap up, then end the session.
+      if (choice === BUG_ACTIONS.stop && projectId) setTimeout(() => { void agents.stop(projectId, q.sessionId).catch(() => undefined); }, 15_000);
+      return answered;
+    }
+    return agents.questions.answer(req.params.qid, a);
+  });
+
+  // ─── MCP-facing endpoints (called by the mobpilot MCP server) ─────────────
+
+  /** Everything the agent needs to orient itself in one call. */
+  app.get<{ Querystring: { projectId?: string; sessionId?: string; deviceId?: string } }>('/api/v1/mcp/context', async (req) => {
+    const pid = req.query.projectId;
+    if (!pid) throw new HttpError(400, 'projectId required');
+    const [project, docs, cases, scripts, runs, bugs, audits] = await Promise.all([
+      store.getProject(pid), store.docs.list(pid), store.testCases.list(pid), store.scripts.list(pid), store.runs.list(pid), store.bugs.list(pid), store.audits.list(pid),
+    ]);
+    const audit = audits[0];
+    const devices = project.platform === 'android' ? await ctx.engine.listDevices().catch(() => []) : [];
+    return {
+      project,
+      selectedDevice: req.query.deviceId ?? null,
+      devices,
+      documents: docs.map((d) => ({ name: d.name, kind: d.kind, path: d.path, textPath: d.textPath, sizeKb: Math.round(d.size / 1024) })),
+      testCases: cases.map((c) => ({ code: c.code, title: c.title, priority: c.priority, status: c.status })),
+      scripts: scripts.map((s) => ({ scriptId: s.id, name: s.name, version: s.version, entry: s.entry, files: Object.keys(s.files), covers: s.covers })),
+      recentRuns: runs.slice(0, 5).map((r) => ({ runId: r.id, script: r.scriptName, status: r.status, passed: r.tests.filter((t) => t.status === 'passed').length, total: r.tests.length })),
+      openBugs: bugs.filter((b) => b.status !== 'closed').map((b) => ({ title: b.title, severity: b.severity })),
+      buildAudit: project.platform === 'web' ? 'not applicable (web project)'
+        : audit ? { auditId: audit.id, createdAt: audit.createdAt, app: `${audit.app.packageName} ${audit.app.versionName ?? ''}`, counts: audit.counts, hint: 'Call get_build_audit for the findings.' }
+        : 'none yet — call get_build_audit before testing',
+    };
+  });
+
+  /** Agent-facing build audit: latest one, or run a fresh one (pulls the APK from the device). */
+  app.get<{ Querystring: { projectId?: string; deviceId?: string; refresh?: string } }>('/api/v1/mcp/audit', async (req) => {
+    const pid = req.query.projectId;
+    if (!pid) throw new HttpError(400, 'projectId required');
+    const [latest] = await store.audits.list(pid);
+    const audit = latest && req.query.refresh !== '1' ? latest : await ctx.audits.runNow(pid, { deviceId: req.query.deviceId });
+    return { text: auditBrief(audit) };
+  });
+
+  app.post('/api/v1/mcp/ask', async (req) => {
+    const b = parse(z.object({
+      projectId: z.string(),
+      sessionId: z.string(),
+      kind: z.enum(['question', 'approval']),
+      question: z.string().min(1).max(2000),
+      header: z.string().max(40).optional(),
+      body: z.string().max(40_000).optional(),
+      options: z.array(z.object({ label: z.string().min(1).max(200), description: z.string().max(500).optional() })).max(8).optional(),
+      multiSelect: z.boolean().optional(),
+      allowFreeText: z.boolean().optional(),
+    }), req.body);
+    agents.bind(b.sessionId, b.projectId);
+    const q = agents.questions.ask(b);
+    return { questionId: q.id };
+  });
+
+  /** Agent found a bug: capture + highlight it, then pause for the user's review (polled like /mcp/ask). */
+  app.post('/api/v1/mcp/bug', async (req) => {
+    const PRI = z.enum(['Critical', 'High', 'Medium', 'Low']);
+    const b = parse(z.object({
+      projectId: z.string(),
+      sessionId: z.string(),
+      deviceId: z.string().optional(),
+      title: z.string().trim().min(1).max(LIMITS.title),
+      description: z.string().max(LIMITS.longText).default(''),
+      category: z.enum(BUG_CATEGORIES as [BugCategory, ...BugCategory[]]).default('Functional'),
+      severity: PRI.default('Medium'),
+      priority: PRI.optional(),
+      reproducibility: z.enum(['Always', 'Intermittent', 'Once']).optional(),
+      preconditions: z.string().max(LIMITS.longText).optional(),
+      testData: z.string().max(LIMITS.longText).optional(),
+      steps: z.array(z.string().max(LIMITS.step)).max(LIMITS.steps).default([]),
+      expected: z.string().max(LIMITS.longText).default(''),
+      actual: z.string().max(LIMITS.longText).default(''),
+      testCaseCode: z.string().max(40).optional(),
+      highlight: Highlight.optional(),
+      screenshot: z.string().optional(),
+      video: z.string().optional(),
+      attachments: z.array(z.string()).max(20).default([]),
+    }), req.body);
+    agents.bind(b.sessionId, b.projectId);
+    const { sessionId, ...input } = b;
+    const draft = await prepareBugDraft(ctx, input);
+    const q = agents.questions.ask({ sessionId, kind: 'bug', header: `${draft.category} bug found`, question: draft.title, bug: { ...draft, deviceId: b.deviceId }, allowFreeText: true });
+    return { questionId: q.id };
+  });
+
+  /** Long-poll slice: waits ≤ 25 s; `pending: true` means call again. */
+  app.get<{ Params: { qid: string } }>('/api/v1/mcp/ask/:qid', async (req) => {
+    const q = agents.questions.get(req.params.qid);
+    if (!q) throw new HttpError(404, 'unknown question');
+    const a = await agents.questions.wait(req.params.qid, 25_000);
+    if (a === undefined) return { pending: true };
+    return { pending: false, cancelled: a === null, answer: a, text: answerText(q, a) };
   });
 }

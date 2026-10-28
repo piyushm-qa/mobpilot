@@ -1,4 +1,4 @@
-import type { DeviceEvent } from '@mobpilot/shared';
+import type { MobPilotEvent } from '@mobpilot/shared';
 import type { EventBus } from './event-bus';
 import type { WebhookRegistration, WebhookStore } from './store';
 
@@ -30,12 +30,12 @@ export class WebhookDispatcher {
     });
   }
 
-  private async fanOut(event: DeviceEvent): Promise<void> {
+  private async fanOut(event: MobPilotEvent): Promise<void> {
     const registrations = await this.store.list();
     await Promise.all(registrations.map((reg) => this.deliver(reg, event)));
   }
 
-  private async deliver(reg: WebhookRegistration, event: DeviceEvent): Promise<void> {
+  private async deliver(reg: WebhookRegistration, event: MobPilotEvent): Promise<void> {
     for (let attempt = 0; attempt < this.maxAttempts; attempt++) {
       try {
         const res = await fetch(reg.url, {

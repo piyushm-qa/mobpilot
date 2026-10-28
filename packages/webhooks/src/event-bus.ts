@@ -1,12 +1,12 @@
-import type { DeviceEvent } from '@mobpilot/shared';
+import type { MobPilotEvent } from '@mobpilot/shared';
 
-export type EventListener = (event: DeviceEvent) => void;
+export type EventListener = (event: MobPilotEvent) => void;
 
-/** Synchronous pub/sub of DeviceEvents, with an async-iterable adapter. */
+/** Synchronous pub/sub of events, with an async-iterable adapter. */
 export class EventBus {
   private readonly listeners = new Set<EventListener>();
 
-  publish(event: DeviceEvent): void {
+  publish(event: MobPilotEvent): void {
     for (const listener of this.listeners) listener(event);
   }
 
@@ -21,8 +21,8 @@ export class EventBus {
    * Yields every event published while the consumer is iterating. The
    * subscription is released when the consumer breaks / returns.
    */
-  async *watch(): AsyncGenerator<DeviceEvent> {
-    const queue: DeviceEvent[] = [];
+  async *watch(): AsyncGenerator<MobPilotEvent> {
+    const queue: MobPilotEvent[] = [];
     let notify: (() => void) | null = null;
     const unsubscribe = this.subscribe((event) => {
       queue.push(event);

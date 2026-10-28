@@ -111,8 +111,9 @@ describe('DeviceEngine gestures', () => {
 });
 
 describe('DeviceEngine.listApps', () => {
-  it('parses `pm list packages` output, stripping the prefix', async () => {
+  it('parses `pm list packages` output, user apps first', async () => {
     const e = engine([
+      { match: argsInclude('pm', 'list', 'packages', '-3'), out: 'package:com.example.app\n' },
       {
         match: argsInclude('-s', 'EMU1', 'shell', 'pm', 'list', 'packages'),
         out: 'package:com.android.settings\npackage:com.example.app\n',
@@ -120,8 +121,8 @@ describe('DeviceEngine.listApps', () => {
     ]);
     const apps = await e.listApps('EMU1');
     expect(apps).toEqual([
-      { packageName: 'com.android.settings' },
-      { packageName: 'com.example.app' },
+      { packageName: 'com.example.app', system: false },
+      { packageName: 'com.android.settings', system: true },
     ]);
   });
 });
@@ -170,32 +171,6 @@ describe('DeviceEngine app lifecycle', () => {
       '-s', 'EMU1', 'shell', 'monkey', '-p', 'com.example.app',
       '-c', 'android.intent.category.LAUNCHER', '1',
     ]);
-  });
-});
-
-describe('DeviceEngine bridge', () => {
-  it('startBridge marks a device ready after uiautomator responds', async () => {
-    const e = engine([
-      {
-        match: argsInclude('-s', 'EMU1', 'shell', 'uiautomator', 'dump', '/dev/tty'),
-        out: '<hierarchy rotation="0"></hierarchy>',
-      },
-    ]);
-    const status = await e.startBridge('EMU1');
-    expect(status).toEqual({ deviceId: 'EMU1', ready: true });
-    expect(e.bridgeStatus('EMU1').ready).toBe(true);
-  });
-
-  it('stopBridge clears the recorded status', async () => {
-    const e = engine([
-      {
-        match: argsInclude('-s', 'EMU1', 'shell', 'uiautomator', 'dump', '/dev/tty'),
-        out: '<hierarchy rotation="0"></hierarchy>',
-      },
-    ]);
-    await e.startBridge('EMU1');
-    e.stopBridge('EMU1');
-    expect(e.bridgeStatus('EMU1').ready).toBe(false);
   });
 });
 

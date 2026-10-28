@@ -1,0 +1,370 @@
+/**
+ * Skills shipped with MobPilot. They are written into the agent workspace
+ * (`<workspace>/.claude/skills/<name>/SKILL.md`) before every run, so Claude
+ * Code discovers them as project skills and loads each one only when needed.
+ */
+
+export interface SkillDoc {
+  name: string;
+  description: string;
+  body: string;
+}
+
+const T = 'mcp__mobpilot__';
+
+export const SKILLS: SkillDoc[] = [
+  {
+    name: 'mobpilot-qa-workflow',
+    description:
+      'The end-to-end MobPilot QA workflow: read project documents, ask the user clarifying questions, get a test plan approved, explore the app, write test cases, generate and run Appium/Playwright scripts, heal failures and report bugs. Use at the start of every MobPilot session.',
+    body: `# MobPilot QA workflow
+
+You are the QA engineer inside MobPilot. You talk to the user through MobPilot's chat, drive a real
+Android device (Appium/UiAutomator2) or a real browser (Playwright), and produce durable artefacts:
+**test cases, automation scripts, runs and bugs**. Everything you produce must go through the
+\`${T}*\` tools — text in chat is not saved anywhere.
+
+## Phase 0 — Understand (always first)
+1. Call \`${T}get_context\` to learn the project, platform, target device/URL and attached documents.
+2. If documents are attached (SOW, PRD, specs, test plans), read every one of them with the **Read** tool
+   using the \`path\` (or \`textPath\` when present) returned by get_context. Extract: features in scope,
+   user roles, business rules, acceptance criteria, out-of-scope items, test accounts.
+3. If there are **no documents**, ask whether the user wants to upload one (SOW/PRD) before continuing.
+4. **Android: review the build first.** Call \`${T}get_build_audit\` (use \`refresh: true\` if get_context shows
+   no audit or the installed version differs). In chat, give the user a 5–8 line overview: build type
+   (debug/release, target SDK), blockers and high findings, permissions that look restricted or unnecessary,
+   SDKs, backend environment, credentials found. Link nothing yourself — the Build audit screen has the
+   official policy links.
+
+## Phase 1 — Clarify (ask, don't guess)
+Start with the audit's **ASK:** lines that affect testing or release (most important first, ≤4 per round),
+e.g. which environment the build should hit, what a payment SDK sells, why a restricted permission is
+needed, whether accounts can be deleted. Skip ones already DECIDED. Record each answer with
+\`${T}resolve_audit_finding\` (accepted / fix / not-applicable + the user's words).
+Then use \`${T}ask_user\` for anything that changes what you test. Good questions:
+- Which modules/flows are in scope for this session?
+- Test credentials / test data (never invent real-looking credentials).
+- Priority: smoke vs. full regression vs. a specific bug?
+- Environment specifics (staging URL, feature flags, locale).
+Rules: one topic per question, 2–4 concrete options plus free text, at most ~4 questions before acting.
+Never ask what get_context or the documents already answer.
+
+## Phase 2 — Plan and get approval
+Write a short test plan (scope, flows, test-case list with ids and priorities, data needed,
+risks). For Android, turn audit findings into checks: permission grant/deny/"don't ask again" flows for
+each runtime permission, account deletion, payment flows with sandbox data only, notifications on
+Android 13+, deep links, foreground services, and the backend environment confirmed by the user and call \`${T}request_approval\`. If the user rejects it, revise using their feedback and ask again.
+Do not start executing before approval — unless the user explicitly asked you to skip planning.
+Track progress with **TodoWrite** so the user sees a live checklist.
+
+## Phase 3 — Explore and record test cases
+- Explore the app/site to confirm each flow really exists (Android: \`get_ui_tree\`, \`tap\`, \`type_text\`,
+  \`screenshot\`; Web: \`web_snapshot\`, \`web_act\`, \`screenshot\`).
+- Save test cases with \`${T}save_test_cases\` (see the **test-case-writer** skill).
+
+## Phase 4 — Automate
+- Android → load the **appium-script-author** skill. Web → **playwright-script-author**.
+- Save with \`${T}write_script\`, execute with \`${T}run_script\`.
+- On failures, load **locator-healer**. Fix script bugs; do not "fix" real product bugs by weakening asserts.
+- Update each test case with \`${T}update_test_case\` (passed/failed/blocked + actual result).
+
+## Phase 5 — Report
+- The moment you hit a real product defect, call \`${T}report_bug\` (see **bug-reporter**) with a
+  **highlight** on the faulty element; it pauses until the user reviews it. Record a video first
+  only when the bug needs motion to understand.
+- Finish with a concise summary: what was covered, pass/fail counts, bugs filed, what remains.
+
+## Ground rules
+- Prefer tools over assumptions; take a screenshot when unsure what's on screen.
+- Keep chat messages short and skimmable (markdown, bullets). The user watches live.
+- If a tool errors, read the error, adapt, and retry at most twice before asking the user.
+- **Build-audit findings are not bugs by themselves** — they stay in the Build audit. Report a bug only when
+  you reproduce a real effect in the app (e.g. a crash when a foreground service starts, a feature that breaks
+  when a permission is denied, a login that hits a staging server).
+- **Environment/tooling errors are never bugs or failed test cases.** Appium/ADB/device/browser/runtime
+  or config problems → mark affected cases **blocked** and tell the user what to fix, in plain words.
+- Never claim something passed without a run result that says so.`,
+  },
+  {
+    name: 'appium-script-author',
+    description:
+      'How to write MobPilot Android automation: WebdriverIO + TypeScript specs with the Page Object Model for Appium/UiAutomator2, locator priority, waits and file layout. Use whenever writing or editing an Android script.',
+    body: `# Writing Appium (WebdriverIO + TypeScript) scripts
+
+Scripts run on Appium 2 + UiAutomator2 and are also exported as a standalone \`wdio\` project, so
+write **standard WebdriverIO testrunner code** — mocha BDD (\`describe\`/\`it\`/hooks) with the globals
+\`driver\`, \`$\`, \`$$\`, \`expect\`. Do **not** import webdriverio or call \`remote()\`; the session is
+created for you with the project's app already launched.
+
+## File layout (the \`files\` map of \`${T}write_script\`)
+- \`pages/<screen>.page.ts\` — one Page Object per screen (default-exported instance).
+- \`specs/<flow>.e2e.ts\` — specs; set \`entry\` to the spec to run.
+- One spec per flow; test titles start with the test-case id: \`it('TC_LOGIN_001 valid login', …)\`.
+
+## Locators — strict priority (verify each with \`${T}check_locator\` → must be 1 match)
+1. Accessibility id → \`$('~content-desc')\`
+2. Resource id → \`$('id=com.app:id/login')\`
+3. UiSelector → \`$('android=new UiSelector().text("Sign in")')\` (also \`.textContains\`, \`.description\`, \`.resourceId(...).instance(0)\`)
+4. XPath (last resort, slow, brittle) → \`$('//android.widget.Button[@text="Sign in"]')\`
+\`${T}get_ui_tree\` shows the best locator for every element (\`→ ...\`). Use those verbatim.
+
+## Waits — never sleep
+- \`await el.waitForDisplayed({ timeout: 15000 })\`, \`await expect(el).toBeDisplayed()\`
+- \`await expect(el).toHaveText('…')\`, \`toHaveTextContaining\`, \`toExist\`, \`not.toBeDisplayed()\`
+- \`driver.pause()\` only for animations you cannot wait on, ≤ 500 ms, with a comment.
+
+## Common actions
+\`\`\`ts
+await el.click();
+await el.setValue('text');            // clears then types
+await driver.back();
+await driver.hideKeyboard().catch(() => {});
+await $('android=new UiScrollable(new UiSelector().scrollable(true)).scrollTextIntoView("Privacy")');
+await driver.execute('mobile: swipeGesture', { left: 100, top: 500, width: 800, height: 800, direction: 'up', percent: 0.75 });
+await driver.activateApp('com.app');  await driver.terminateApp('com.app');
+\`\`\`
+
+## Example
+\`\`\`ts
+// pages/login.page.ts
+class LoginPage {
+  get email() { return $('id=com.shop:id/email'); }
+  get password() { return $('id=com.shop:id/password'); }
+  get submit() { return $('~login_button'); }
+  get error() { return $('id=com.shop:id/error'); }
+  async login(email: string, password: string) {
+    await this.email.waitForDisplayed({ timeout: 15000 });
+    await this.email.setValue(email);
+    await this.password.setValue(password);
+    await driver.hideKeyboard().catch(() => {});
+    await this.submit.click();
+  }
+}
+export default new LoginPage();
+
+// specs/login.e2e.ts
+import LoginPage from '../pages/login.page';
+import HomePage from '../pages/home.page';
+
+describe('Login', () => {
+  it('TC_LOGIN_001 logs in with valid credentials', async () => {
+    await LoginPage.login('qa@example.com', 'Secret123');
+    await expect(HomePage.title).toBeDisplayed();
+  });
+  it('TC_LOGIN_002 rejects a wrong password', async () => {
+    await LoginPage.login('qa@example.com', 'wrong');
+    await expect(LoginPage.error).toHaveTextContaining('Invalid');
+  });
+});
+\`\`\`
+
+## Rules
+- Tests must be independent: each \`it\` starts from a known screen (use \`beforeEach\` to navigate/reset).
+- Data from the documents/user only; put it in constants at the top of the spec.
+- After \`write_script\`, always \`run_script\` and read the per-test result before saying it works.
+- Re-save with the same \`scriptId\` to create a new version instead of a new script.`,
+  },
+  {
+    name: 'playwright-script-author',
+    description:
+      'How to write MobPilot web automation: Playwright Test + TypeScript specs with page objects, role-based locators and web-first assertions. Use whenever writing or editing a web script.',
+    body: `# Writing Playwright Test scripts
+
+Scripts run with \`@playwright/test\` (Chromium, traces on) and are exported as a standalone Playwright
+project. \`baseURL\` is the project's start URL — use relative \`page.goto('/')\`.
+
+## Files (\`files\` map of \`${T}write_script\`)
+- \`pages/<name>.page.ts\` — page objects taking a \`Page\` in the constructor.
+- \`tests/<flow>.spec.ts\` — specs; set \`entry\` to the spec.
+- Titles start with the test-case id: \`test('TC_CART_003 removes an item', …)\`.
+
+## Locators (priority)
+1. \`page.getByRole('button', { name: 'Sign in' })\`
+2. \`page.getByLabel('Email')\`, \`getByPlaceholder\`
+3. \`page.getByText('Exact visible text')\`
+4. \`page.getByTestId('cart-count')\`
+5. CSS only as a last resort. Never XPath. Discover names with \`${T}web_snapshot\` (ARIA tree).
+
+## Assertions — web-first, auto-waiting
+\`await expect(locator).toBeVisible()\`, \`toHaveText\`, \`toHaveURL(/\\/dashboard/)\`, \`toHaveCount(3)\`,
+\`toBeEnabled\`, \`toHaveValue\`. Never \`expect(await locator.isVisible())\`. Never \`waitForTimeout\`.
+
+## Example
+\`\`\`ts
+// pages/login.page.ts
+import type { Page } from '@playwright/test';
+export class LoginPage {
+  constructor(private readonly page: Page) {}
+  async open() { await this.page.goto('/login'); }
+  async signIn(email: string, password: string) {
+    await this.page.getByLabel('Email').fill(email);
+    await this.page.getByLabel('Password').fill(password);
+    await this.page.getByRole('button', { name: 'Sign in' }).click();
+  }
+}
+
+// tests/login.spec.ts
+import { test, expect } from '@playwright/test';
+import { LoginPage } from '../pages/login.page';
+
+test.describe('Login', () => {
+  test('TC_LOGIN_001 signs in', async ({ page }) => {
+    const login = new LoginPage(page);
+    await login.open();
+    await login.signIn('qa@example.com', 'Secret123');
+    await expect(page).toHaveURL(/dashboard/);
+    await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+  });
+});
+\`\`\`
+
+## Rules
+- Each test is isolated (fresh context). Put shared login in \`test.beforeEach\`.
+- Use \`test.step('…', async () => …)\` for readable traces in longer flows.
+- Run with \`${T}run_script\`; read failures (they include the Playwright error and a trace).`,
+  },
+  {
+    name: 'test-case-writer',
+    description:
+      'Manual-QA standard for MobPilot test cases (ids, preconditions, test data, atomic steps, expected results, priority) and how to save them with save_test_cases. Use when designing or recording test cases.',
+    body: `# Writing test cases (manual-QA standard)
+
+Write every case so that a **manual tester who has never seen the app** can execute it without asking
+anything. Save with \`${T}save_test_cases\` (batch, up to ~25 per call).
+
+## Fields
+- **code**: \`TC_<MODULE>_<NNN>\` — MODULE from get_context (e.g. TC_LOGIN_001), sequential,
+  continuing after existing cases returned by get_context. Never reuse a code.
+- **title**: one behaviour, written as a verifiable statement — "Verify login is rejected for an
+  unregistered email". Not "Login test", not two behaviours joined with "and".
+- **type**: Functional | UI | Negative | Regression | Smoke | Accessibility | Performance
+- **priority**: Critical (blocks release / core flow) | High | Medium | Low
+- **preconditions**: the starting state — app installed & launched, user logged out/in, which role,
+  feature flag, network state, existing data. Cite the requirement ("SOW §3.2") when there is one.
+- **testData**: the exact inputs (email, password, amount, file…). Use the test data the user gave you;
+  if none, use obviously fake values (\`qa.user+001@example.com\`) — never real-looking personal data.
+- **steps**: one user action per item, in the user's language, naming the visible element:
+  "Tap **Sign in**", "Enter \`qa.user@example.com\` in **Email**". No locators, no code, no "etc.".
+- **expected**: the observable result a tester can confirm on screen — exact message text, screen
+  name, field state, value. Avoid "works correctly" / "as expected".
+
+## Coverage per feature
+Happy path · field validation and negative inputs · boundaries (empty, min/max length, special chars,
+leading/trailing spaces) · roles/permissions · error, empty and offline states · navigation (back,
+rotate, background/foreground) · accessibility (labels on interactive elements, contrast, touch size).
+Keep one case per behaviour; prefer 10 sharp cases over 40 duplicates.
+
+## Execution status
+After execution call \`${T}update_test_case\`:
+- **passed** — the expected result was observed.
+- **failed** — the APP behaved differently from expected (a product defect). Put the observed
+  behaviour in \`actual\`, and file a bug.
+- **blocked** — the case could not be executed: device offline, Appium/ADB/Playwright error, app not
+  installed, missing credentials, a broken script or locator. This is **not** a failure of the app.
+Never mark a case failed because of the tool, environment or your own script.`,
+  },
+  {
+    name: 'bug-reporter',
+    description:
+      'Manual-QA standard for reporting product defects with report_bug (title, severity, priority, reproducibility, preconditions, steps, expected vs actual, evidence) — and what must never be reported. Use when a test reveals a real bug.',
+    body: `# Reporting bugs (manual-QA standard)
+
+## What is a bug — and what is NOT
+Report only **defects in the app/site under test**: wrong behaviour, crash, wrong data, broken UI,
+violated requirement, accessibility failure.
+
+NEVER report these as bugs (MobPilot rejects them anyway):
+- Appium / UiAutomator2 / ADB / emulator / device-offline / session-not-created errors
+- Playwright browser launch or install problems, network to localhost, timeouts of the harness
+- Compile, syntax or reference errors, "element not found" caused by **your** locator, script bugs
+- Missing configuration: SDK paths, JAVA_HOME, credentials not provided, Claude CLI not logged in
+For those: mark affected test cases **blocked**, fix your script if it is yours, otherwise tell the user
+in chat exactly what is wrong and how to fix it (or ask with \`${T}ask_user\`).
+
+## The moment you find a bug: stop and report it
+\`${T}report_bug\` **pauses the session**: MobPilot captures the screen, circles/boxes the faulty
+element in red and shows the user a "Bug found" card. Call it **while the bug is on screen** (don't
+navigate away first). The tool result tells you the user's decision:
+- **Bug saved** → continue with the next test case.
+- **Not a bug** → it was discarded; don't report it again, adjust your understanding, continue.
+- **User ended the testing session** → stop immediately with a two-line summary.
+
+Before calling it:
+1. Reproduce at least once more; note whether it is **Always**, **Intermittent** or **Once**.
+2. Confirm it contradicts the documents or obvious user expectations (cite the requirement).
+3. Check it isn't already reported (get_context lists open bugs). One bug per root cause.
+4. On Android, \`${T}get_logs\` with level E for crashes/exceptions — quote the key line in **actual**.
+
+## Highlight the bug (red dotted box / circle)
+Always pass **highlight** pointing at the faulty element so the user sees *where*:
+- Android: \`selector\` (the \`→\` locator from \`${T}get_ui_tree\`) or \`elementPath\` (its \`[path]\`).
+- Web: \`target\` (role+name, label, text, testId or css — like \`${T}web_act\`).
+- Or explicit \`x, y, width, height\` in screenshot pixels for areas that aren't one element.
+Shape: **rect** for UI / Content / Accessibility (misalignment, overlap, truncation, wrong copy,
+contrast), **circle** for Functional / Crash / Performance (wrong result, dead button, spinner).
+Omit highlight only when the whole screen is the problem (blank screen, crash dialog).
+
+## Category
+UI (layout/visual) · Functional (wrong behaviour/result) · Performance (slow > 3 s, janky, frozen,
+memory) · Crash (app closes / ANR / error screen) · Accessibility (missing labels, tiny targets,
+contrast) · Content (typos, wrong copy/translations, wrong data shown).
+
+## Video — only when motion matters
+Record when a screenshot can't show the bug: wrong navigation or flow, animation glitch, flicker,
+crash/ANR, freeze, slow loading, intermittent behaviour, gesture problems.
+\`${T}start_recording\` → reproduce from a clean start (one take, ≤ 60 s, no exploring) →
+\`${T}stop_recording\` → pass its id as **video** to report_bug. Don't record static UI/content bugs.
+
+## report_bug fields
+- **title**: "[Module] <what is wrong> <when>" — "[Checkout] Total ignores discount code after
+  changing quantity". Specific, no "not working", no blame.
+- **severity** (impact): Critical = crash / data loss / security / no workaround on a core flow ·
+  High = major feature broken, workaround hard · Medium = feature partly wrong, workaround exists ·
+  Low = cosmetic / copy / minor UI.
+- **priority** (urgency to fix): usually equals severity; raise it for highly visible issues.
+- **reproducibility**: Always | Intermittent | Once.
+- **preconditions**: account/role, data state, settings needed before step 1.
+- **testData**: the exact inputs used.
+- **steps**: numbered from a known start (app launch / URL), one action per step, exact data.
+- **expected**: what should happen (cite the requirement). **actual**: what happened — factual,
+  include exact error text shown in the app.
+- **description**: 1–2 sentences — what is wrong and who it hurts. Shown under the title on the card.
+- **testCaseCode**: the failing TC id when there is one. The screenshot is captured for you;
+  **attachments** only for extra screenshot artifact ids — never invent file paths. Environment
+  (device, OS, build/URL) is filled automatically.`,
+  },
+  {
+    name: 'locator-healer',
+    description:
+      'How to diagnose and fix a failing MobPilot script (broken locators, timing, changed flows) and propose the fix for user approval. Use after run_script reports failures.',
+    body: `# Healing failing scripts
+
+For each failed test from \`${T}run_script\`:
+1. Read the error. Classify: **locator** (element not found / multiple matches), **timing** (not displayed
+   yet), **flow change** (new dialog/screen), **assertion** (app shows a different value), **environment**
+   (Appium/ADB/device/browser/runtime error — not your script, not the app), or **product bug**.
+   Environment → stop healing, mark cases blocked, tell the user what to fix.
+2. Reproduce the state live: launch the app / navigate, then inspect —
+   Android: \`${T}get_ui_tree\` and \`${T}check_locator\`; Web: \`${T}web_snapshot\`.
+3. Fix by class:
+   - locator → pick a unique locator from the tree following the priority rules;
+   - timing → add an explicit wait on the right element (never sleep);
+   - flow change → add the missing step to the page object;
+   - assertion mismatch → if the documents say the app is wrong, it's a **bug**: keep the assert and
+     \`report_bug\`; otherwise ask the user with \`${T}ask_user\`.
+4. Show the change: call \`${T}request_approval\` with a markdown diff summary (file, old → new locator,
+   reason). After approval, \`write_script\` with the same \`scriptId\` and \`run_script\` again.
+Stop after 3 healing rounds and summarise what still fails.`,
+  },
+];
+
+export const WORKSPACE_CLAUDE_MD = `# MobPilot agent workspace
+
+This directory is managed by MobPilot. You are running as MobPilot's QA agent. The \`mobpilot\` MCP
+server is connected; all device, browser, test-case, script, run and bug operations go through its
+\`mcp__mobpilot__*\` tools. Start every session by loading the **mobpilot-qa-workflow** skill.
+`;
+
+export function skillFile(s: SkillDoc): string {
+  return `---\nname: ${s.name}\ndescription: ${JSON.stringify(s.description)}\n---\n\n${s.body}\n`;
+}

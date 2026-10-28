@@ -1,22 +1,21 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { ApiClient } from './api-client.js';
-import { buildTools } from './tools.js';
+import { buildTools, type ToolScope } from './tools.js';
 
-/** Builds an MCP server whose tools proxy the MobPilot API at `apiBaseUrl`. */
-export function createMcpServer(apiBaseUrl: string): McpServer {
-  const server = new McpServer({ name: 'mobpilot', version: '0.1.0' });
-  const api = new ApiClient(apiBaseUrl);
-  for (const tool of buildTools(api)) {
-    server.tool(
-      tool.name,
-      tool.description,
-      tool.inputShape,
-      // McpResult.content is structurally compatible with CallToolResult.content at
-      // runtime; the SDK's discriminated-union type is stricter than our local interface,
-      // so we cast through unknown here (SDK-glue adaptation).
-      (args) => tool.handler(args as Record<string, unknown>) as Promise<CallToolResult>,
-    );
+/** MCP server whose tools proxy the MobPilot API for one agent session. */
+export function createMcpServer(apiBaseUrl: string, token: string, scope: ToolScope): McpServer {
+  const server = new McpServer({ name: 'mobpilot', version: '2.0.0' });
+  const api = new ApiClient(apiBaseUrl, token);
+  for (const tool of buildTools(api, scope)) {
+    server.tool(tool.name, tool.description, tool.inputShape, async (args) => {
+      try {
+        return (await tool.handler(args as Record<string, unknown>)) as CallToolResult;
+      } catch (e) {
+        // Return errors as tool results so the agent can adapt instead of the call failing opaquely.
+        return { isError: true, content: [{ type: 'text', text: `Error: ${(e as Error).message}` }] } as CallToolResult;
+      }
+    });
   }
   return server;
 }

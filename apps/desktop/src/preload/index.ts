@@ -1,21 +1,25 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { Avd, BridgeStatus, DeviceDetail, Device } from '@mobpilot/shared';
+
+interface Config {
+  apiBase: string;
+  token: string;
+  serverError: string | null;
+  version: string;
+  platform: string;
+}
+
+const config = ipcRenderer.sendSync('mobpilot:config') as Config;
 
 const api = {
-  listDevices: (): Promise<Device[]> => ipcRenderer.invoke('devices:list'),
-  getDevice: (id: string): Promise<DeviceDetail> =>
-    ipcRenderer.invoke('devices:get', id),
-  screenshot: (id: string): Promise<string> =>
-    ipcRenderer.invoke('devices:screenshot', id),
-  startBridge: (id: string): Promise<BridgeStatus> =>
-    ipcRenderer.invoke('devices:startBridge', id),
-  stopBridge: (id: string): Promise<BridgeStatus> =>
-    ipcRenderer.invoke('devices:stopBridge', id),
-  listEmulators: (): Promise<Avd[]> => ipcRenderer.invoke('emulators:list'),
-  startEmulator: (name: string): Promise<void> =>
-    ipcRenderer.invoke('emulators:start', name),
+  ...config,
+  chooseDirectory: (title: string): Promise<string | null> => ipcRenderer.invoke('mobpilot:choose-dir', title),
+  chooseFile: (title: string, extensions: string[] = []): Promise<string | null> => ipcRenderer.invoke('mobpilot:choose-file', title, extensions),
+  showItemInFolder: (path: string): Promise<void> => ipcRenderer.invoke('mobpilot:show-item', path),
+  openPath: (path: string): Promise<string> => ipcRenderer.invoke('mobpilot:open-path', path),
+  openExternal: (url: string): Promise<void> => ipcRenderer.invoke('mobpilot:open-external', url),
+  openTrace: (path: string): Promise<void> => ipcRenderer.invoke('mobpilot:open-trace', path),
 };
 
-export type MobpilotApi = typeof api;
+export type MobpilotBridge = typeof api;
 
 contextBridge.exposeInMainWorld('mobpilot', api);

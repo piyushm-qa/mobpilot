@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import type { DeviceEvent } from '@mobpilot/shared';
+import type { MobPilotEvent } from '@mobpilot/shared';
 import { EventBus } from './event-bus';
 
-const event: DeviceEvent = {
+const event: MobPilotEvent = {
   type: 'device.connected',
   deviceId: 'EMU1',
   timestamp: '2026-05-22T10:00:00.000Z',
@@ -11,7 +11,7 @@ const event: DeviceEvent = {
 describe('EventBus', () => {
   it('delivers a published event to every active subscriber', () => {
     const bus = new EventBus();
-    const received: DeviceEvent[] = [];
+    const received: MobPilotEvent[] = [];
     bus.subscribe((e) => received.push(e));
     bus.subscribe((e) => received.push(e));
     bus.publish(event);
@@ -20,7 +20,7 @@ describe('EventBus', () => {
 
   it('subscribe() returns an unsubscribe function that stops delivery', () => {
     const bus = new EventBus();
-    const received: DeviceEvent[] = [];
+    const received: MobPilotEvent[] = [];
     const unsubscribe = bus.subscribe((e) => received.push(e));
     bus.publish(event);
     unsubscribe();
@@ -30,7 +30,7 @@ describe('EventBus', () => {
 
   it('watch() yields each published event then stops when the consumer breaks', async () => {
     const bus = new EventBus();
-    const yielded: DeviceEvent[] = [];
+    const yielded: MobPilotEvent[] = [];
     // Run watch in the background; publish two events; break.
     const consumer = (async () => {
       for await (const e of bus.watch()) {

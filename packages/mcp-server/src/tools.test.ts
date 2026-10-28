@@ -1,50 +1,70 @@
-import { describe, it, expect } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { buildTools } from './tools.js';
 import type { ApiClient } from './api-client.js';
 
-// A fake ApiClient that records calls and returns canned values.
-function fakeApi(): { api: ApiClient; calls: string[] } {
+function fakeApi(responses: Record<string, unknown>): { api: ApiClient; calls: string[] } {
   const calls: string[] = [];
   const api = {
-    listDevices: async () => { calls.push('listDevices'); return [{ id: 'EMU1' }]; },
-    executeDsl: async (d: string) => { calls.push(`executeDsl:${d}`); return { status: 'passed' }; },
-    screenshot: async () => { calls.push('screenshot'); return Buffer.from([1, 2, 3]); },
+    call: async (method: string, path: string, body?: unknown) => {
+      calls.push(`${method} ${path}${body ? ` ${JSON.stringify(body)}` : ''}`);
+      for (const [k, v] of Object.entries(responses)) {
+        if (`${method} ${path}`.startsWith(k)) return typeof v === 'function' ? (v as () => unknown)() : v;
+      }
+      return {};
+    },
   } as unknown as ApiClient;
   return { api, calls };
 }
 
-describe('buildTools', () => {
-  it('exposes the expected tool names', () => {
-    const names = buildTools(fakeApi().api).map((t) => t.name);
-    expect(names).toContain('list_devices');
-    expect(names).toContain('execute_dsl');
-    expect(names).toContain('get_screenshot');
-    expect(names).toContain('test_run');
-    expect(names.length).toBe(13);
+const scope = { projectId: 'prj_1', sessionId: 'ses_1', platform: 'android' as const, deviceId: 'emu' };
+
+describe('MCP tools', () => {
+  it('exposes platform-specific tool sets', () => {
+    const android = buildTools(fakeApi({}).api, scope).map((t) => t.name);
+    const web = buildTools(fakeApi({}).api, { ...scope, platform: 'web' }).map((t) => t.name);
+    expect(android).toEqual(expect.arrayContaining(['get_context', 'ask_user', 'request_approval', 'get_ui_tree', 'check_locator', 'tap', 'write_script', 'run_script', 'report_bug']));
+    expect(android).not.toContain('web_snapshot');
+    expect(web).toEqual(expect.arrayContaining(['web_snapshot', 'web_act', 'screenshot', 'run_script']));
+    expect(web).not.toContain('get_ui_tree');
   });
 
-  it('list_devices handler returns the API result as JSON text', async () => {
-    const { api, calls } = fakeApi();
-    const tool = buildTools(api).find((t) => t.name === 'list_devices')!;
-    const result = await tool.handler({});
-    expect(calls).toContain('listDevices');
-    expect(result.content[0]).toEqual({ type: 'text', text: JSON.stringify([{ id: 'EMU1' }]) });
-  });
-
-  it('get_screenshot handler returns an image content block', async () => {
-    const { api } = fakeApi();
-    const tool = buildTools(api).find((t) => t.name === 'get_screenshot')!;
-    const result = await tool.handler({ deviceId: 'EMU1' });
-    expect(result.content[0]).toEqual({
-      type: 'image', data: Buffer.from([1, 2, 3]).toString('base64'), mimeType: 'image/png',
+  it('ask_user polls until the user answers', async () => {
+    let polls = 0;
+    const { api, calls } = fakeApi({
+      'POST /mcp/ask': { questionId: 'q_1' },
+      'GET /mcp/ask/q_1': () => (++polls < 3 ? { pending: true } : { pending: false, text: 'Selected: Smoke' }),
     });
+    const tool = buildTools(api, scope).find((t) => t.name === 'ask_user')!;
+    const r = await tool.handler({ question: 'Scope?', options: [{ label: 'Smoke' }] });
+    expect(r.content[0]!.text).toBe('Selected: Smoke');
+    expect(polls).toBe(3);
+    expect(calls[0]).toContain('"sessionId":"ses_1"');
   });
 
-  it('execute_dsl handler forwards deviceId and script', async () => {
-    const { api, calls } = fakeApi();
-    const tool = buildTools(api).find((t) => t.name === 'execute_dsl')!;
-    const result = await tool.handler({ deviceId: 'EMU1', script: { version: 1 } });
-    expect(calls).toContain('executeDsl:EMU1');
-    expect(result.content[0]!.type).toBe('text');
+  it('write_script picks the framework from the platform', async () => {
+    const { api, calls } = fakeApi({ 'POST /projects/prj_1/scripts': { id: 'scr_1', version: 2 } });
+    const tool = buildTools(api, { ...scope, platform: 'web' }).find((t) => t.name === 'write_script')!;
+    const r = await tool.handler({ name: 'x', files: { 'tests/a.spec.ts': '' }, entry: 'tests/a.spec.ts' });
+    expect(calls[0]).toContain('"framework":"playwright"');
+    expect(r.content[0]!.text).toContain('scr_1 v2');
+  });
+
+  it('run_script summarises per-test results', async () => {
+    const { api } = fakeApi({
+      'POST /projects/prj_1/scripts/scr_1/run': { id: 'run_1', status: 'failed', durationMs: 4200, output: '', tests: [
+        { title: 'TC_A_001 ok', status: 'passed' }, { title: 'TC_A_002 bad', status: 'failed', error: 'element not found', screenshot: 'art_9' },
+      ] },
+    });
+    const tool = buildTools(api, scope).find((t) => t.name === 'run_script')!;
+    const out = (await tool.handler({ scriptId: 'scr_1' })).content[0]!.text!;
+    expect(out).toContain('FAILED in 4 s');
+    expect(out).toContain('✖ TC_A_002 bad\n    element not found');
+    expect(out).toContain('screenshot artifact: art_9');
+  });
+
+  it('asks for a device when several are connected', async () => {
+    const { api } = fakeApi({ 'GET /devices': [{ id: 'a', state: 'device' }, { id: 'b', state: 'device' }] });
+    const tool = buildTools(api, { ...scope, deviceId: undefined }).find((t) => t.name === 'get_ui_tree')!;
+    await expect(tool.handler({})).rejects.toThrow(/Several devices/);
   });
 });

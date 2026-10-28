@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { sdkTool } from '../sdk';
 
 const MAX_BUFFER = 64 * 1024 * 1024;
 
@@ -19,9 +20,9 @@ export type AdbRunner = (args: string[]) => Promise<Buffer>;
 export const execAdbRunner: AdbRunner = (args) =>
   new Promise<Buffer>((resolve, reject) => {
     execFile(
-      'adb',
+      sdkTool('adb'),
       args,
-      { encoding: 'buffer', maxBuffer: MAX_BUFFER },
+      { encoding: 'buffer', maxBuffer: MAX_BUFFER, timeout: 60_000 },
       (err, stdout, stderr) => {
         if (err) {
           const code = err.code ?? null;

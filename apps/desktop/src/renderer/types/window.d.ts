@@ -1,8 +1,8 @@
-import type { MobpilotApi } from '../../preload';
+import type { MobpilotBridge } from '../../preload';
 
 declare global {
   interface Window {
-    mobpilot: MobpilotApi;
+    mobpilot: MobpilotBridge;
   }
 }
 

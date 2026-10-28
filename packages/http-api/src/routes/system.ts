@@ -1,0 +1,76 @@
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { runChecks, runFix } from '@mobpilot/doctor';
+import { setAndroidSdkRoot } from '@mobpilot/core-engine';
+import { testClickUp, testJira } from '@mobpilot/integrations';
+import type { ServerContext } from '../context';
+import { parse } from '../util';
+
+const SettingsPatch = z.object({
+  claudeBin: z.string().max(500).optional(),
+  androidHome: z.string().max(500).optional(),
+  agentModel: z.string().max(100).optional(),
+  appiumPort: z.number().int().min(1024).max(65535).optional(),
+  onboardingDone: z.boolean().optional(),
+  clickup: z.object({ listId: z.string().max(100) }).optional(),
+  jira: z.object({
+    baseUrl: z.string().url().or(z.literal('')), email: z.string().max(200),
+    projectKey: z.string().max(50), issueType: z.string().max(50),
+  }).optional(),
+}).strict();
+
+export function registerSystemRoutes(app: FastifyInstance, ctx: ServerContext, version: string): void {
+  app.get('/api/v1/health', async () => ({ status: 'ok', version }));
+
+  app.get('/api/v1/system/doctor', async () => runChecks(await ctx.doctor()));
+
+  app.post<{ Params: { id: string } }>('/api/v1/system/fix/:id', async (req) => {
+    const r = await runFix(req.params.id, await ctx.doctor()).done;
+    return r;
+  });
+
+  app.get('/api/v1/settings', async () => ctx.settings.get());
+
+  app.put('/api/v1/settings', async (req) => {
+    const patch = parse(SettingsPatch, req.body);
+    const cur = await ctx.settings.get();
+    const { clickup, jira, ...rest } = patch;
+    const next = await ctx.settings.update({
+      ...rest,
+      ...(clickup ? { clickup: { ...clickup, hasToken: cur.clickup?.hasToken ?? false } } : {}),
+      ...(jira ? { jira: { ...jira, hasToken: cur.jira?.hasToken ?? false } } : {}),
+    });
+    if (patch.androidHome !== undefined) setAndroidSdkRoot(patch.androidHome);
+    return next;
+  });
+
+  app.put('/api/v1/settings/secrets/:name', async (req) => {
+    const { name } = parse(z.object({ name: z.enum(['clickupToken', 'jiraToken']) }), req.params);
+    const { value } = parse(z.object({ value: z.string().max(500).nullable() }), req.body);
+    await ctx.settings.setSecret(name, value);
+    return ctx.settings.get();
+  });
+
+  app.post('/api/v1/integrations/:system/test', async (req) => {
+    const { system } = parse(z.object({ system: z.enum(['clickup', 'jira']) }), req.params);
+    const s = await ctx.settings.get();
+    if (system === 'clickup') {
+      const token = await ctx.settings.secret('clickupToken');
+      if (!token || !s.clickup?.listId) return { ok: false, message: 'Add a ClickUp API token and list id first.' };
+      try { return { ok: true, message: await testClickUp(token, s.clickup.listId) }; }
+      catch (e) { return { ok: false, message: (e as Error).message }; }
+    }
+    const token = await ctx.settings.secret('jiraToken');
+    if (!token || !s.jira?.baseUrl) return { ok: false, message: 'Add Jira site, email, API token and project key first.' };
+    try { return { ok: true, message: await testJira({ ...s.jira, token }) }; }
+    catch (e) { return { ok: false, message: (e as Error).message }; }
+  });
+
+  // Webhooks: generic JSON POST on run.finished / bug.created / device events.
+  app.get('/api/v1/webhooks', async () => ctx.webhooks.list());
+  app.post('/api/v1/webhooks', async (req) => {
+    const { url } = parse(z.object({ url: z.string().url().max(2000) }), req.body);
+    return ctx.webhooks.register(url);
+  });
+  app.delete<{ Params: { id: string } }>('/api/v1/webhooks/:id', async (req) => ({ removed: await ctx.webhooks.remove(req.params.id) }));
+}

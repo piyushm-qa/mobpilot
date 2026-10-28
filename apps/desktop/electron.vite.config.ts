@@ -7,12 +7,14 @@ import tailwindcss from '@tailwindcss/vite';
 // bundled into the main/preload output rather than externalized as require()s.
 const WORKSPACE = [
   '@mobpilot/ai-orchestrator',
+  '@mobpilot/appium-runner',
+  '@mobpilot/build-audit',
   '@mobpilot/core-engine',
-  '@mobpilot/figma-diff',
+  '@mobpilot/doctor',
   '@mobpilot/http-api',
-  '@mobpilot/maestro-runner',
-  '@mobpilot/report-store',
+  '@mobpilot/integrations',
   '@mobpilot/shared',
+  '@mobpilot/store',
   '@mobpilot/web-runner',
   '@mobpilot/webhooks',
 ];
@@ -20,21 +22,16 @@ const WORKSPACE = [
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin({ exclude: WORKSPACE })],
-    build: {
-      rollupOptions: { input: resolve(__dirname, 'src/main/index.ts') },
-    },
+    build: { rollupOptions: { input: resolve(__dirname, 'src/main/index.ts') } },
   },
   preload: {
     plugins: [externalizeDepsPlugin({ exclude: WORKSPACE })],
-    build: {
-      rollupOptions: { input: resolve(__dirname, 'src/preload/index.ts') },
-    },
+    build: { rollupOptions: { input: resolve(__dirname, 'src/preload/index.ts') } },
   },
   renderer: {
     root: resolve(__dirname, 'src/renderer'),
-    build: {
-      rollupOptions: { input: resolve(__dirname, 'src/renderer/index.html') },
-    },
+    build: { rollupOptions: { input: resolve(__dirname, 'src/renderer/index.html') } },
     plugins: [react(), tailwindcss()],
+    worker: { format: 'es' },
   },
 });

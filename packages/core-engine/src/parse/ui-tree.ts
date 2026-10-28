@@ -13,6 +13,11 @@ interface RawNode {
   '@_clickable'?: string;
   '@_enabled'?: string;
   '@_focused'?: string;
+  '@_package'?: string;
+  '@_scrollable'?: string;
+  '@_checkable'?: string;
+  '@_checked'?: string;
+  '@_password'?: string;
   node?: RawNode | RawNode[];
 }
 
@@ -31,12 +36,21 @@ function normalize(n: RawNode): UiNode {
     clickable: n['@_clickable'] === 'true',
     enabled: n['@_enabled'] === 'true',
     focused: n['@_focused'] === 'true',
+    packageName: n['@_package'] ?? '',
+    scrollable: n['@_scrollable'] === 'true',
+    checkable: n['@_checkable'] === 'true',
+    checked: n['@_checked'] === 'true',
+    password: n['@_password'] === 'true',
     children: toArray(n.node).map(normalize),
   };
 }
 
 export function parseUiTree(xml: string): UiNode {
-  const doc = parser.parse(xml) as { hierarchy?: { node?: RawNode | RawNode[] } };
+  // `uiautomator dump /dev/tty` appends "UI hierchary dumped to: /dev/tty".
+  const start = xml.indexOf('<');
+  const end = xml.lastIndexOf('>');
+  const clean = start >= 0 && end > start ? xml.slice(start, end + 1) : xml;
+  const doc = parser.parse(clean) as { hierarchy?: { node?: RawNode | RawNode[] } };
   return {
     text: '',
     resourceId: '',

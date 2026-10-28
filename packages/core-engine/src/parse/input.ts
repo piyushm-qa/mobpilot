@@ -9,6 +9,8 @@ export const KEYCODES: Record<KeyCode, number> = {
   VOLUME_DOWN: 25,
   ENTER: 66,
   APP_SWITCH: 187,
+  DEL: 67,
+  TAB: 61,
 };
 
 const SPECIAL = /[()<>|;&*\\~"'`$]/g;

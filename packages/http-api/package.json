@@ -7,15 +7,17 @@
   "dependencies": {
     "@fastify/cors": "^10.0.0",
     "@mobpilot/ai-orchestrator": "0.1.0",
+    "@mobpilot/appium-runner": "0.1.0",
+    "@mobpilot/build-audit": "0.1.0",
     "@mobpilot/core-engine": "0.1.0",
-    "@mobpilot/figma-diff": "0.1.0",
-    "@mobpilot/report-store": "0.1.0",
+    "@mobpilot/doctor": "0.1.0",
+    "@mobpilot/integrations": "0.1.0",
     "@mobpilot/shared": "0.1.0",
+    "@mobpilot/store": "0.1.0",
+    "@mobpilot/web-runner": "0.1.0",
     "@mobpilot/webhooks": "0.1.0",
-    "fastify": "^5.0.0"
-  },
-  "devDependencies": {
-    "pngjs": "^7.0.0",
-    "@types/pngjs": "^6.0.5"
+    "fastify": "^5.0.0",
+    "mammoth": "^1.13.0",
+    "zod": "^3.23.0"
   }
 }

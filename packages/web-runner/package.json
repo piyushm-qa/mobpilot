@@ -5,6 +5,8 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "dependencies": {
-    "playwright": "^1.60.0"
+    "@mobpilot/appium-runner": "0.1.0",
+    "@mobpilot/shared": "0.1.0",
+    "playwright": "1.60.0"
   }
 }

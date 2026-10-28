@@ -32,6 +32,7 @@ function spawnScrcpy(deviceId: string, title: string): ChildProcess {
       // sends the signal to the whole group when we tear it down.
       detached: true,
       stdio: 'ignore',
+      windowsHide: true,
     },
   );
   child.unref();

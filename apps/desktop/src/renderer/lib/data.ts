@@ -1,0 +1,66 @@
+// Typed data hooks over the query cache, plus the live server-event bridge.
+import { useEffect } from 'react';
+import type {
+  Artifact,
+  AppSettings, Avd, Bug, Device, DeviceDetail, DoctorCheck, Project, ProjectDoc, Run, Script, Session, TestCase, WebhookSubscription,
+} from '@mobpilot/shared';
+import { get, subscribe } from './api';
+import { invalidate, useQuery } from './query';
+
+export type SessionRow = Session & { live: boolean };
+export interface ProjectSummary {
+  testCases: number; passed: number; failed: number; openBugs: number; scripts: number; runs: number; docs: number; sessions: number;
+  lastRun: { id: string; status: Run['status']; startedAt: string } | null;
+}
+
+export const keys = {
+  projects: 'projects',
+  project: (id: string) => `p/${id}`,
+  summary: (id: string) => `p/${id}/summary`,
+  docs: (id: string) => `p/${id}/docs`,
+  testCases: (id: string) => `p/${id}/testcases`,
+  bugs: (id: string) => `p/${id}/bugs`,
+  scripts: (id: string) => `p/${id}/scripts`,
+  runs: (id: string) => `p/${id}/runs`,
+  sessions: (id: string) => `p/${id}/sessions`,
+  artifacts: (id: string) => `p/${id}/artifacts`,
+  devices: 'devices',
+  emulators: 'emulators',
+  settings: 'settings',
+  doctor: 'doctor',
+  webhooks: 'webhooks',
+};
+
+const opt = (id: string | null | undefined, key: (id: string) => string) => (id ? key(id) : null);
+
+export const useProjects = () => useQuery(keys.projects, () => get<Project[]>('/projects'));
+export const useProject = (id: string | null) => useQuery(opt(id, keys.project), () => get<Project>(`/projects/${id}`));
+export const useSummary = (id: string | null) => useQuery(opt(id, keys.summary), () => get<ProjectSummary>(`/projects/${id}/summary`));
+export const useDocs = (id: string | null) => useQuery(opt(id, keys.docs), () => get<ProjectDoc[]>(`/projects/${id}/docs`));
+export const useTestCases = (id: string | null) => useQuery(opt(id, keys.testCases), () => get<TestCase[]>(`/projects/${id}/testcases`));
+export const useBugs = (id: string | null) => useQuery(opt(id, keys.bugs), () => get<Bug[]>(`/projects/${id}/bugs`));
+export const useArtifacts = (id: string | null) => useQuery(opt(id, keys.artifacts), () => get<Artifact[]>(`/projects/${id}/artifacts`));
+export const useScripts = (id: string | null) => useQuery(opt(id, keys.scripts), () => get<Script[]>(`/projects/${id}/scripts`));
+export const useRuns = (id: string | null) => useQuery(opt(id, keys.runs), () => get<Run[]>(`/projects/${id}/runs`));
+export const useSessions = (id: string | null) => useQuery(opt(id, keys.sessions), () => get<SessionRow[]>(`/projects/${id}/sessions`));
+/** Screens about devices pass a short poll so plugging a phone in shows up within seconds. */
+export const useDevices = (pollMs = 15_000) => useQuery(keys.devices, () => get<Device[]>('/devices'), { pollMs });
+export const useDeviceDetail = (id: string | null) => useQuery(id ? `devices/${id}` : null, () => get<DeviceDetail>(`/devices/${id}`));
+export const useEmulators = () => useQuery(keys.emulators, () => get<Avd[]>('/emulators'));
+export const useSettings = () => useQuery(keys.settings, () => get<AppSettings>('/settings'));
+export const useDoctor = () => useQuery(keys.doctor, () => get<DoctorCheck[]>('/system/doctor'));
+export const useWebhooks = () => useQuery(keys.webhooks, () => get<WebhookSubscription[]>('/webhooks'));
+
+/** Keeps cached data fresh from the server-wide event stream. */
+export function useServerEvents(): void {
+  useEffect(() => subscribe<{ type: string; projectId?: string }>('/events', (e) => {
+    const pid = e.projectId;
+    if (e.type.startsWith('device.')) { invalidate(keys.devices); invalidate(keys.doctor); return; }
+    if (!pid) return;
+    invalidate(keys.summary(pid));
+    if (e.type === 'testcases.changed') invalidate(keys.testCases(pid));
+    else if (e.type === 'bug.created') { invalidate(keys.bugs(pid)); invalidate(keys.artifacts(pid)); }
+    else if (e.type === 'script.saved') invalidate(keys.scripts(pid));
+    else if (e.type.startsWith('run.')) { invalidate(keys.runs(pid)); invalidate(keys.testCases(pid)); }
+  }), []);
+}

@@ -1,125 +1,204 @@
 import type { FastifyInstance } from 'fastify';
-import type { DeviceEngine } from '@mobpilot/core-engine';
-import type { InputCommand } from '@mobpilot/shared';
-import type { EventBus } from '@mobpilot/webhooks';
+import { z } from 'zod';
+import type { ActionEvent, InputCommand, KeyCode, LogFilter, LogLevel, UiNode } from '@mobpilot/shared';
+import type { FastifyRequest } from 'fastify';
+import { compactTree, findMatches, fromWdioSelector, inspectNode, nodeAtPath, nodeAtPoint } from '@mobpilot/core-engine';
+import type { ServerContext } from '../context';
+import { sendSse } from '../sse';
+import { HttpError, parse } from '../util';
 
-async function dispatchInput(
-  engine: DeviceEngine,
-  id: string,
-  cmd: InputCommand,
-): Promise<void> {
-  switch (cmd.action) {
-    case 'tap':
-      return engine.tap(id, cmd.x, cmd.y);
-    case 'swipe':
-      return engine.swipe(id, cmd.from, cmd.to, cmd.durationMs);
-    case 'text':
-      return engine.inputText(id, cmd.text);
-    case 'key':
-      return engine.pressKey(id, cmd.key);
-    default: {
-      const exhaustive: never = cmd;
-      throw new Error(`unknown input action: ${JSON.stringify(exhaustive)}`);
-    }
-  }
+const KEYS = ['HOME', 'BACK', 'MENU', 'POWER', 'VOLUME_UP', 'VOLUME_DOWN', 'ENTER', 'APP_SWITCH', 'DEL', 'TAB'] as const;
+
+const Input = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('tap'), x: z.number(), y: z.number() }),
+  z.object({
+    action: z.literal('swipe'),
+    from: z.object({ x: z.number(), y: z.number() }),
+    to: z.object({ x: z.number(), y: z.number() }),
+    durationMs: z.number().int().min(50).max(5000).optional(),
+  }),
+  z.object({ action: z.literal('text'), text: z.string().max(2000) }),
+  z.object({ action: z.literal('key'), key: z.enum(KEYS) }),
+]);
+
+const LOG_LEVELS = ['V', 'D', 'I', 'W', 'E', 'F'] as const;
+
+function logFilter(q: Record<string, string | undefined>): LogFilter {
+  const f: LogFilter = {};
+  if (q['level'] && (LOG_LEVELS as readonly string[]).includes(q['level'])) f.level = q['level'] as LogLevel;
+  if (q['tag']) f.tag = q['tag'];
+  if (q['message']) f.message = q['message'];
+  if (q['process'] && !Number.isNaN(Number(q['process']))) f.process = Number(q['process']);
+  return f;
 }
 
-export function registerDeviceRoutes(
-  app: FastifyInstance,
-  engine: DeviceEngine,
-  bus: EventBus | undefined,
-): void {
+/** Who issued a request: the MCP server marks agent calls with a header. */
+export function actionSource(req: FastifyRequest): ActionEvent['source'] {
+  return req.headers['x-mobpilot-source'] === 'agent' ? 'agent' : 'user';
+}
+
+const quote = (s: string, n = 40): string => `“${s.length > n ? `${s.slice(0, n)}…` : s}”`;
+const nodeLabel = (n: UiNode): string => n.text || n.contentDesc || n.resourceId?.split('/').pop() || n.className.split('.').pop() || 'element';
+
+/** Last UI dump per device so node clicks in the inspector don't re-dump. */
+const treeCache = new Map<string, { tree: UiNode; at: number }>();
+
+export function registerDeviceRoutes(app: FastifyInstance, ctx: ServerContext): void {
+  const { engine } = ctx;
+
+  async function freshTree(id: string): Promise<UiNode> {
+    const tree = await engine.uiTree(id);
+    treeCache.set(id, { tree, at: Date.now() });
+    return tree;
+  }
+  async function cachedTree(id: string): Promise<UiNode> {
+    const c = treeCache.get(id);
+    return c && Date.now() - c.at < 60_000 ? c.tree : freshTree(id);
+  }
+
+  const announce = (e: Omit<ActionEvent, 'type' | 'timestamp'>): void => {
+    ctx.live.publish({ type: 'device.action', timestamp: new Date().toISOString(), ...e });
+  };
+
+  async function dispatch(id: string, cmd: InputCommand): Promise<void> {
+    switch (cmd.action) {
+      case 'tap': return engine.tap(id, Math.round(cmd.x), Math.round(cmd.y));
+      case 'swipe': return engine.swipe(id, cmd.from, cmd.to, cmd.durationMs);
+      case 'text': return engine.inputText(id, cmd.text);
+      case 'key': return engine.pressKey(id, cmd.key as KeyCode);
+    }
+  }
+
   app.get('/api/v1/devices', () => engine.listDevices());
+  app.get<{ Params: { id: string } }>('/api/v1/devices/:id', (req) => engine.getDevice(req.params.id));
 
-  app.get<{ Params: { id: string } }>(
-    '/api/v1/devices/:id',
-    (req) => engine.getDevice(req.params.id),
-  );
+  app.get<{ Params: { id: string } }>('/api/v1/devices/:id/screenshot', async (req, reply) => {
+    const png = await engine.screenshot(req.params.id);
+    return reply.header('cache-control', 'no-store').type('image/png').send(png);
+  });
 
-  app.post<{ Params: { id: string } }>(
-    '/api/v1/devices/:id/bridge',
-    async (req) => {
-      const status = await engine.startBridge(req.params.id);
-      bus?.publish({
-        type: 'bridge.up', deviceId: req.params.id,
-        timestamp: new Date().toISOString(),
-      });
-      return status;
-    },
-  );
+  /** Captures a screenshot into the project's artifact store (MCP `screenshot`). */
+  app.post<{ Params: { id: string } }>('/api/v1/devices/:id/screenshot', async (req) => {
+    const { projectId, label } = parse(z.object({ projectId: z.string(), label: z.string().max(200).optional() }), req.body);
+    const png = await engine.screenshot(req.params.id);
+    const artifact = await ctx.store.saveArtifact(projectId, 'screenshot', png, { ext: 'png', mime: 'image/png', label });
+    return { artifact, base64: png.toString('base64') };
+  });
 
-  app.delete<{ Params: { id: string } }>(
-    '/api/v1/devices/:id/bridge',
-    (req) => {
-      // stopBridge is synchronous; bridgeStatus reflects the post-stop state.
-      engine.stopBridge(req.params.id);
-      bus?.publish({
-        type: 'bridge.down', deviceId: req.params.id,
-        timestamp: new Date().toISOString(),
-      });
-      return engine.bridgeStatus(req.params.id);
-    },
-  );
+  // ─── Inspector ────────────────────────────────────────────────────────────
+  app.get<{ Params: { id: string }; Querystring: { format?: string } }>('/api/v1/devices/:id/ui-tree', async (req) => {
+    const tree = await freshTree(req.params.id);
+    if (req.query.format === 'compact') {
+      const activity = await engine.currentActivity(req.params.id).catch(() => null);
+      const head = activity ? `Foreground: ${activity.packageName}/${activity.activity}\n` : '';
+      return { text: head + compactTree(tree) };
+    }
+    return tree;
+  });
 
-  app.get<{ Params: { id: string } }>(
-    '/api/v1/devices/:id/screenshot',
-    async (req, reply) => {
-      const png = await engine.screenshot(req.params.id);
-      return reply.type('image/png').send(png);
-    },
-  );
+  app.post<{ Params: { id: string } }>('/api/v1/devices/:id/inspect', async (req) => {
+    const b = parse(z.object({ path: z.string().optional(), x: z.number().optional(), y: z.number().optional(), refresh: z.boolean().optional() }), req.body);
+    const tree = b.refresh ? await freshTree(req.params.id) : await cachedTree(req.params.id);
+    let hit: { node: UiNode; path: string } | undefined;
+    if (b.path) { const n = nodeAtPath(tree, b.path); if (n) hit = { node: n, path: b.path }; }
+    else if (b.x !== undefined && b.y !== undefined) hit = nodeAtPoint(tree, b.x, b.y);
+    if (!hit) throw new HttpError(404, 'No element at that position');
+    return inspectNode(tree, hit.node, hit.path);
+  });
 
-  app.get<{ Params: { id: string } }>(
-    '/api/v1/devices/:id/ui-tree',
-    (req) => engine.uiTree(req.params.id),
-  );
+  app.post<{ Params: { id: string } }>('/api/v1/devices/:id/check-locator', async (req) => {
+    const { selector } = parse(z.object({ selector: z.string().min(1).max(2000) }), req.body);
+    const parsed = fromWdioSelector(selector);
+    if (!parsed) throw new HttpError(400, 'Use a WebdriverIO selector: ~accessibilityId, id=…, android=new UiSelector()…, or //xpath');
+    const tree = await freshTree(req.params.id);
+    const found = findMatches(tree, parsed.strategy, parsed.value);
+    const matches = found?.length ?? null;
+    const sample = (found ?? []).slice(0, 5).map(({ node: n, path }) => ({ path, text: n.text || n.contentDesc || n.resourceId, bounds: n.bounds }));
+    return {
+      ...parsed,
+      matches,
+      supported: matches !== null,
+      verdict: matches === null ? 'unsupported syntax for offline check — verify with run_script'
+        : matches === 1 ? 'unique ✓' : matches === 0 ? 'no match on the current screen' : `ambiguous (${matches} matches)`,
+      sample,
+    };
+  });
 
-  app.post<{ Params: { id: string }; Body: InputCommand }>(
-    '/api/v1/devices/:id/input',
-    async (req) => {
-      await dispatchInput(engine, req.params.id, req.body);
-      return { ok: true };
-    },
-  );
+  app.post<{ Params: { id: string } }>('/api/v1/devices/:id/tap-element', async (req) => {
+    const { selector, index } = parse(z.object({ selector: z.string().min(1), index: z.number().int().min(0).optional() }), req.body);
+    const parsed = fromWdioSelector(selector);
+    if (!parsed) throw new HttpError(400, 'Unsupported selector');
+    const tree = await freshTree(req.params.id);
+    const hits = (findMatches(tree, parsed.strategy, parsed.value) ?? []).map((h) => h.node);
+    const n = hits[index ?? 0];
+    if (!n) throw new HttpError(404, `No element matches ${selector} on the current screen`);
+    const x = n.bounds.x + n.bounds.width / 2;
+    const y = n.bounds.y + n.bounds.height / 2;
+    await engine.tap(req.params.id, Math.round(x), Math.round(y));
+    announce({ target: req.params.id, action: 'tap', x: Math.round(x), y: Math.round(y), bounds: n.bounds, label: `Tap ${quote(nodeLabel(n))}`, source: actionSource(req) });
+    return { tapped: { x: Math.round(x), y: Math.round(y) }, matches: hits.length };
+  });
 
-  app.get<{ Params: { id: string } }>(
-    '/api/v1/devices/:id/apps',
-    (req) => engine.listApps(req.params.id),
-  );
+  app.post<{ Params: { id: string } }>('/api/v1/devices/:id/input', async (req) => {
+    const cmd = parse(Input, req.body) as InputCommand;
+    await dispatch(req.params.id, cmd);
+    const source = actionSource(req);
+    const target = req.params.id;
+    if (cmd.action === 'tap') announce({ target, action: 'tap', x: cmd.x, y: cmd.y, label: `Tap ${Math.round(cmd.x)}, ${Math.round(cmd.y)}`, source });
+    else if (cmd.action === 'swipe') announce({ target, action: 'swipe', x: cmd.from.x, y: cmd.from.y, to: cmd.to, label: 'Swipe', source });
+    else if (cmd.action === 'text') announce({ target, action: 'type', label: `Type ${quote(cmd.text)}`, source });
+    else announce({ target, action: 'key', label: `Press ${cmd.key}`, source });
+    return { ok: true };
+  });
 
-  app.post<{ Params: { id: string }; Body: { apkPath: string } }>(
-    '/api/v1/devices/:id/apps',
-    async (req) => {
-      await engine.installApp(req.params.id, req.body.apkPath);
-      return { ok: true };
-    },
-  );
+  // ─── Screen recording (bug evidence) ──────────────────────────────────────
+  app.get<{ Params: { id: string } }>('/api/v1/devices/:id/recording', (req) => ctx.recordings.state({ kind: 'device', id: req.params.id }));
+  app.post<{ Params: { id: string } }>('/api/v1/devices/:id/recording', async (req) => {
+    const { projectId, label } = parse(z.object({ projectId: z.string(), label: z.string().max(200).optional() }), req.body);
+    return ctx.recordings.start({ kind: 'device', id: req.params.id }, projectId, label);
+  });
+  app.delete<{ Params: { id: string } }>('/api/v1/devices/:id/recording', async (req) => ({ artifact: await ctx.recordings.stop({ kind: 'device', id: req.params.id }) }));
 
-  app.delete<{ Params: { id: string; pkg: string } }>(
-    '/api/v1/devices/:id/apps/:pkg',
-    async (req) => {
-      await engine.uninstallApp(req.params.id, req.params.pkg);
-      return { ok: true };
-    },
-  );
+  // ─── Apps ─────────────────────────────────────────────────────────────────
+  app.get<{ Params: { id: string } }>('/api/v1/devices/:id/apps', (req) => engine.listApps(req.params.id));
+  app.post<{ Params: { id: string } }>('/api/v1/devices/:id/apps', async (req) => {
+    const { apkPath } = parse(z.object({ apkPath: z.string().min(1) }), req.body);
+    await engine.installApp(req.params.id, apkPath);
+    return { ok: true };
+  });
+  app.post<{ Params: { id: string; pkg: string } }>('/api/v1/devices/:id/apps/:pkg/launch', async (req) => {
+    await engine.launchApp(req.params.id, req.params.pkg);
+    return { ok: true };
+  });
+  app.post<{ Params: { id: string; pkg: string } }>('/api/v1/devices/:id/apps/:pkg/stop', async (req) => {
+    await engine.killApp(req.params.id, req.params.pkg);
+    return { ok: true };
+  });
+  app.get<{ Params: { id: string } }>('/api/v1/devices/:id/activity', async (req) => engine.currentActivity(req.params.id));
 
-  app.post<{ Params: { id: string; pkg: string } }>(
-    '/api/v1/devices/:id/apps/:pkg/launch',
-    async (req) => {
-      await engine.launchApp(req.params.id, req.params.pkg);
-      return { ok: true };
-    },
-  );
+  // ─── Logs & metrics ───────────────────────────────────────────────────────
+  app.get<{ Params: { id: string }; Querystring: Record<string, string | undefined> }>('/api/v1/devices/:id/logs/recent', async (req) =>
+    engine.recentLogs(req.params.id, Math.min(Number(req.query['lines'] ?? 300) || 300, 2000), logFilter(req.query)));
 
-  app.post<{ Params: { id: string }; Body: { localPort?: unknown; remotePort?: unknown } }>(
-    '/api/v1/devices/:id/forward',
-    async (req, reply) => {
-      const { localPort, remotePort } = req.body;
-      if (typeof localPort !== 'number' || typeof remotePort !== 'number') {
-        return reply.status(400).send({ error: 'body must include numeric localPort and remotePort' });
-      }
-      await engine.forwardPort(req.params.id, localPort, remotePort);
-      return { ok: true };
-    },
-  );
+  app.get<{ Params: { id: string }; Querystring: Record<string, string | undefined> }>('/api/v1/devices/:id/logs', (req, reply) => {
+    reply.hijack();
+    void sendSse(reply, engine.streamLogcat(req.params.id, logFilter(req.query)));
+  });
+
+  app.get<{ Params: { id: string }; Querystring: { package?: string } }>('/api/v1/devices/:id/metrics', (req, reply) => {
+    reply.hijack();
+    void sendSse(reply, engine.streamMetrics(req.params.id, req.query.package, 2000));
+  });
+
+  // ─── Emulators ────────────────────────────────────────────────────────────
+  app.get('/api/v1/emulators', () => engine.listAvds());
+  app.post('/api/v1/emulators', async (req) => {
+    const { name } = parse(z.object({ name: z.string().regex(/^[\w.-]+$/) }), req.body);
+    engine.startEmulator(name);
+    return { starting: name };
+  });
+  app.delete<{ Params: { id: string } }>('/api/v1/emulators/:id', async (req) => {
+    await engine.stopEmulator(req.params.id);
+    return { stopped: true };
+  });
 }

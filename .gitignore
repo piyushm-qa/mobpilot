@@ -26,3 +26,7 @@ mobpilot.json
 
 # Local Netlify folder
 .netlify
+
+# Bundled test runtime (installed by apps/desktop/scripts/runtime.mjs)
+apps/desktop/runtime/node_modules/
+apps/desktop/runtime/package-lock.json

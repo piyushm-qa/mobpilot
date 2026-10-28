@@ -1,93 +1,93 @@
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { AgentEvent } from '@mobpilot/shared';
 import { buildClaudeArgs, buildMcpConfig } from './config';
-import { type ProcessRunner, type SpawnHandle, spawnClaude } from './process';
-import { type AgentEvent, parseAgentEvent } from './stream-json';
+import { type ProcessRunner, spawnClaude } from './process';
+import { parseAgentEvent } from './stream-json';
+import { ensureAgentWorkspace } from './workspace';
 
 export interface AgentConfig {
-  claudeBin: string;     // the `claude` executable (name or absolute path)
-  mcpServerPath: string; // path to the built mobpilot-mcp entry (dist/index.js)
-  apiBaseUrl: string;    // the MobPilot HTTP API base URL
-  /** Node-compatible binary to run the MCP server. Default: 'node'. Packaged
-   *  Electron passes `process.execPath` so the same binary doubles as Node. */
+  claudeBin: string;
+  /** Path of the bundled MCP server (bundle.mjs). */
+  mcpServerPath: string;
+  /** Node-compatible binary for the MCP server (Electron with ELECTRON_RUN_AS_NODE=1). */
   mcpRuntimeCommand?: string;
-  /** Extra env vars for the MCP server process (e.g. ELECTRON_RUN_AS_NODE=1). */
-  mcpRuntimeEnv?: Record<string, string>;
+  /** Base env for the MCP server (API url + token + ELECTRON_RUN_AS_NODE). */
+  mcpEnv: Record<string, string>;
+  /** Agent cwd; bundled skills are provisioned here. */
+  workspaceDir: string;
+  model?: string;
 }
 
-/** Live handle on a running agent — events stream + a way to inject user replies. */
+export interface StartOptions {
+  prompt: string;
+  /** Per-session MCP env: project/session/device ids. */
+  sessionEnv: Record<string, string>;
+  addDirs?: string[];
+  resume?: string;
+  allowBash?: boolean;
+  model?: string;
+}
+
 export interface AgentSession {
   events: AsyncGenerator<AgentEvent>;
-  /** Inject a follow-up user message into the running Claude process. */
   reply: (text: string) => void;
   stop: () => void;
 }
 
-function encodeUserMessage(content: string): string {
-  return JSON.stringify({
-    type: 'user',
-    message: { role: 'user', content },
-  }) + '\n';
+export function encodeUserMessage(content: string): string {
+  return JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n';
 }
 
-/**
- * Starts a Claude headless agent run with the mobpilot MCP server attached.
- * The returned session exposes:
- *   - events: async iterator of AgentEvents
- *   - reply(text): inject a new user message mid-stream
- *   - stop(): kill the underlying process
- */
+/** Starts an interactive Claude session with the MobPilot MCP server and skills. */
 export async function startAgent(
-  goal: string,
   config: AgentConfig,
+  opts: StartOptions,
   runner: ProcessRunner = spawnClaude,
-): Promise<AgentSession & { cleanup: () => Promise<void> }> {
+): Promise<AgentSession> {
+  await ensureAgentWorkspace(config.workspaceDir);
   const dir = await mkdtemp(join(tmpdir(), 'mobpilot-agent-'));
   const mcpConfigPath = join(dir, 'mcp.json');
-  await writeFile(
+  await writeFile(mcpConfigPath, JSON.stringify(buildMcpConfig(
+    config.mcpServerPath,
+    { ...config.mcpEnv, ...opts.sessionEnv },
+    config.mcpRuntimeCommand,
+  )));
+  const args = buildClaudeArgs({
     mcpConfigPath,
-    JSON.stringify(buildMcpConfig(config.mcpServerPath, config.apiBaseUrl, {
-      command: config.mcpRuntimeCommand,
-      extraEnv: config.mcpRuntimeEnv,
-    })),
-  );
-  const args = buildClaudeArgs(mcpConfigPath);
-  const handle: SpawnHandle = runner(config.claudeBin, args, encodeUserMessage(goal));
+    model: opts.model ?? config.model,
+    addDirs: opts.addDirs,
+    resume: opts.resume,
+    allowBash: opts.allowBash,
+  });
+  const handle = runner(config.claudeBin, args, encodeUserMessage(opts.prompt), {
+    cwd: config.workspaceDir,
+    // ask_user blocks until the user answers; keep Claude from timing the tool out.
+    env: { ...process.env, MCP_TOOL_TIMEOUT: '86400000', MCP_TIMEOUT: '30000' },
+  });
+  let stopped = false;
 
   async function* events(): AsyncGenerator<AgentEvent> {
+    let sawResult = false;
     try {
       for await (const line of handle.lines) {
-        for (const event of parseAgentEvent(line)) yield event;
+        for (const event of parseAgentEvent(line)) {
+          if (event.kind === 'result') sawResult = true;
+          yield event;
+        }
       }
+      const exit = await handle.exited;
+      if (!stopped && exit.error && !sawResult) yield { kind: 'error', message: exit.error };
     } finally {
+      handle.kill();
       await rm(dir, { recursive: true, force: true });
     }
   }
 
   return {
     events: events(),
-    reply: (text: string): void => handle.send(encodeUserMessage(text)),
-    stop: (): void => handle.kill(),
-    cleanup: async (): Promise<void> => {
-      await rm(dir, { recursive: true, force: true });
-    },
+    reply: (text) => handle.send(encodeUserMessage(text)),
+    stop: () => { stopped = true; handle.endInput(); handle.kill(); },
   };
-}
-
-/**
- * Back-compat wrapper used by tests and the existing /agent/run route — yields
- * events from a fire-and-forget run, no reply support.
- */
-export async function* runAgent(
-  goal: string,
-  config: AgentConfig,
-  runner: ProcessRunner = spawnClaude,
-): AsyncGenerator<AgentEvent> {
-  const session = await startAgent(goal, config, runner);
-  try {
-    for await (const ev of session.events) yield ev;
-  } finally {
-    session.stop();
-  }
 }

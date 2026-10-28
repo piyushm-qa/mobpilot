@@ -1,17 +1,8 @@
 import { z, type ZodRawShape } from 'zod';
 import type { ApiClient } from './api-client.js';
 
-export interface McpContent {
-  type: 'text' | 'image';
-  text?: string;
-  data?: string;
-  mimeType?: string;
-}
-
-export interface McpResult {
-  content: McpContent[];
-}
-
+export interface McpContent { type: 'text' | 'image'; text?: string; data?: string; mimeType?: string }
+export interface McpResult { content: McpContent[]; isError?: boolean }
 export interface McpToolDef {
   name: string;
   description: string;
@@ -19,173 +10,408 @@ export interface McpToolDef {
   handler: (args: Record<string, unknown>) => Promise<McpResult>;
 }
 
+/** Session scope injected by MobPilot when it spawns the agent. */
+export interface ToolScope {
+  projectId: string;
+  sessionId: string;
+  platform: 'android' | 'web';
+  deviceId?: string;
+}
+
 const text = (value: unknown): McpResult => ({
-  content: [{ type: 'text', text: JSON.stringify(value) }],
+  content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 1) }],
 });
 
-const image = (png: Buffer): McpResult => ({
-  content: [{ type: 'image', data: png.toString('base64'), mimeType: 'image/png' }],
-});
+const enc = encodeURIComponent;
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-const deviceId = { deviceId: z.string().describe('adb device serial') };
+const PRIORITY = z.enum(['Critical', 'High', 'Medium', 'Low']);
+const KEYS = z.enum(['HOME', 'BACK', 'MENU', 'ENTER', 'APP_SWITCH', 'DEL', 'TAB', 'POWER', 'VOLUME_UP', 'VOLUME_DOWN']);
 
-/** Builds the MobPilot MCP tool set, bound to an ApiClient. */
-export function buildTools(api: ApiClient): McpToolDef[] {
-  return [
+interface Screen { width: number; height: number }
+
+/** Builds the MobPilot MCP tool set for one agent session. */
+export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
+  const p = `/projects/${enc(scope.projectId)}`;
+  let device = scope.deviceId;
+  let screen: Screen | undefined;
+
+  const requireDevice = async (): Promise<string> => {
+    if (device) return device;
+    const list = await api.call<{ id: string; state: string }[]>('GET', '/devices');
+    const ready = list.filter((d) => d.state === 'device');
+    if (ready.length === 1) { device = ready[0]!.id; return device; }
+    throw new Error(ready.length === 0
+      ? 'No Android device is connected. Ask the user to connect one or start an emulator (start_emulator).'
+      : `Several devices are connected (${ready.map((d) => d.id).join(', ')}). Ask the user which one, then call select_device.`);
+  };
+  const d = async (): Promise<string> => `/devices/${enc(await requireDevice())}`;
+  const w = `/web/${enc(scope.projectId)}`;
+  const isWeb = scope.platform === 'web';
+
+  const ask = async (body: Record<string, unknown>, endpoint = '/mcp/ask'): Promise<McpResult> => {
+    const { questionId } = await api.call<{ questionId: string }>('POST', endpoint, { projectId: scope.projectId, sessionId: scope.sessionId, ...body });
+    // Poll in 25 s slices so no HTTP request outlives client timeouts.
+    for (;;) {
+      type Poll = { pending: boolean; text?: string };
+      const r: Poll = await api.call<Poll>('GET', `/mcp/ask/${enc(questionId)}`).catch(async (e: Error): Promise<Poll> => {
+        if (/^404/.test(e.message)) throw e;
+        await sleep(2000);
+        return { pending: true };
+      });
+      if (!r.pending) return text(r.text ?? '');
+    }
+  };
+
+  const tools: McpToolDef[] = [
+    // ─── Orientation & conversation ─────────────────────────────────────────
     {
-      name: 'list_devices',
-      description: 'List connected Android devices and emulators.',
+      name: 'get_context',
+      description: 'Project details, target device/URL, attached documents (with file paths to Read), existing test cases, scripts, recent runs and open bugs. Call this first.',
       inputShape: {},
-      handler: async () => text(await api.listDevices()),
+      handler: async () => text(await api.call('GET', `/mcp/context?projectId=${enc(scope.projectId)}&sessionId=${enc(scope.sessionId)}${device ? `&deviceId=${enc(device)}` : ''}`)),
     },
     {
-      name: 'get_device',
-      description: 'Get details for one device by serial.',
-      inputShape: deviceId,
-      handler: async (a) => text(await api.getDevice(a.deviceId as string)),
-    },
-    {
-      name: 'start_bridge',
-      description: 'Start the automation bridge on a device (required before automation).',
-      inputShape: deviceId,
-      handler: async (a) => text(await api.startBridge(a.deviceId as string)),
-    },
-    {
-      name: 'stop_bridge',
-      description: 'Stop the automation bridge on a device.',
-      inputShape: deviceId,
-      handler: async (a) => text(await api.stopBridge(a.deviceId as string)),
-    },
-    {
-      name: 'get_screenshot',
-      description: 'Capture a PNG screenshot of a device.',
-      inputShape: deviceId,
-      handler: async (a) => image(await api.screenshot(a.deviceId as string)),
-    },
-    {
-      name: 'list_apps',
-      description: 'List installed application package names on a device.',
-      inputShape: deviceId,
-      handler: async (a) => text(await api.listApps(a.deviceId as string)),
-    },
-    {
-      name: 'install_app',
-      description: 'Install an APK file onto a device.',
-      inputShape: { ...deviceId, apkPath: z.string().describe('absolute path to the .apk') },
-      handler: async (a) => text(await api.installApp(a.deviceId as string, a.apkPath as string)),
-    },
-    {
-      name: 'uninstall_app',
-      description: 'Uninstall an app from a device by package id.',
-      inputShape: {
-        ...deviceId,
-        packageName: z.string().describe('the app package id to uninstall'),
+      name: 'get_build_audit',
+      description: 'Android only. Static audit of the installed app build: SDK levels, debuggable/signing, permissions (restricted / unnecessary), SDKs & packages, backend endpoints and API routes, hard-coded credentials, security checks and Google Play / Apple guideline findings with "ASK:" questions. Returns the latest audit; refresh=true re-audits (copies the APK from the device, can take a minute). Call it before planning tests.',
+      inputShape: { refresh: z.boolean().optional().describe('Re-run the audit (e.g. a new build was installed)') },
+      handler: async (a) => {
+        if (isWeb) return text('Build audits are for Android apps; this is a web project.');
+        const r = await api.call<{ text: string }>('GET', `/mcp/audit?projectId=${enc(scope.projectId)}${a.refresh ? '&refresh=1' : ''}${device ? `&deviceId=${enc(device)}` : ''}`);
+        return text(r.text);
       },
-      handler: async (a) =>
-        text(await api.uninstallApp(a.deviceId as string, a.packageName as string)),
     },
     {
-      name: 'execute_dsl',
-      description:
-        'DEPRECATED — use write_script + run_script instead. ' +
-        'Legacy .mob DSL execution kept for backward compatibility with old test projects. ' +
-        'Returns a RunResult. Pass `script` as an object, not a JSON string.',
+      name: 'resolve_audit_finding',
+      description: 'Record the user\'s answer on a build-audit finding so it shows in the Build audit screen and carries over to later audits. status: fix (team will change it), accepted (intended, e.g. a core feature), not-applicable.',
       inputShape: {
-        ...deviceId,
-        script: z
-          .unknown()
-          .describe('a .mob script OBJECT (version, name, steps) — NOT a JSON string'),
+        auditId: z.string(),
+        findingId: z.string().describe('The [id] shown in get_build_audit'),
+        status: z.enum(['fix', 'accepted', 'not-applicable', 'open']),
+        note: z.string().max(4000).optional().describe("The user's answer, in their words"),
       },
       handler: async (a) => {
-        // Be forgiving: if the agent passes the script as a JSON string, parse it.
-        let script = a.script;
-        if (typeof script === 'string') {
-          try { script = JSON.parse(script); }
-          catch {
-            return text({ error: 'script must be a JSON object, not a JSON string. Re-call with script as an object literal.' });
-          }
-        }
-        return text(await api.executeDsl(a.deviceId as string, script));
+        await api.call('PUT', `${p}/audits/${enc(String(a.auditId))}/findings/${enc(String(a.findingId))}`, { status: a.status, note: a.note });
+        return text(`Recorded ${a.findingId} as ${a.status}.`);
       },
     },
     {
-      name: 'visual_diff',
-      description:
-        'Compare the current device screen against a Figma reference. Returns ' +
-        '{ width, height, mismatchPixels, mismatchRatio, diffImageBase64 }. ' +
-        'A mismatchRatio > 0.05 is a visual bug.',
+      name: 'ask_user',
+      description: 'Ask the user a question in the MobPilot UI and WAIT for the answer. Use for scope, credentials/test data, priorities or any ambiguity. Offer 2–4 concrete options; the user can always type a custom answer.',
       inputShape: {
-        ...deviceId,
-        fileKey: z.string().describe('Figma file key'),
-        nodeId: z.string().describe('Figma node id of the reference frame'),
+        question: z.string().describe('The question, ending with a question mark'),
+        header: z.string().max(30).optional().describe('Very short topic chip, e.g. "Scope"'),
+        options: z.array(z.object({ label: z.string(), description: z.string().optional() })).max(6).optional(),
+        multiSelect: z.boolean().optional().describe('Allow selecting several options'),
       },
-      handler: async (a) =>
-        text(
-          await api.visualDiff(a.deviceId as string, {
-            kind: 'figma',
-            fileKey: a.fileKey as string,
-            nodeId: a.nodeId as string,
-          }),
-        ),
+      handler: async (a) => ask({ kind: 'question', question: a.question, header: a.header, options: a.options, multiSelect: a.multiSelect, allowFreeText: true }),
     },
-    // ─── New script-tab driven flow (Maestro + Playwright) ──────────────
+    {
+      name: 'request_approval',
+      description: 'Show a plan (markdown) to the user and WAIT for Approve / Request changes. Use before executing a test plan and before applying script fixes.',
+      inputShape: {
+        title: z.string().describe('e.g. "Test plan for Login & Checkout"'),
+        plan: z.string().describe('Markdown body: scope, test cases, data, risks — or a fix summary'),
+      },
+      handler: async (a) => ask({ kind: 'approval', question: a.title, body: a.plan, allowFreeText: true }),
+    },
+
+    // ─── Test cases & bugs ──────────────────────────────────────────────────
+    {
+      name: 'save_test_cases',
+      description: 'Save test cases (batch). Omit `code` to auto-number TC_<MODULE>_<NNN>; reuse an existing code to update it.',
+      inputShape: {
+        cases: z.array(z.object({
+          code: z.string().optional(),
+          title: z.string(),
+          module: z.string().optional(),
+          type: z.enum(['Functional', 'UI', 'Negative', 'Regression', 'Smoke', 'Accessibility', 'Performance']).optional(),
+          priority: PRIORITY.optional(),
+          preconditions: z.string().optional(),
+          testData: z.string().optional().describe('Exact input data used'),
+          steps: z.array(z.string()),
+          expected: z.string(),
+        })).min(1).max(50),
+      },
+      handler: async (a) => {
+        const saved = await api.call<{ code: string; title: string }[]>('POST', `${p}/testcases`, { cases: a.cases, sessionId: scope.sessionId });
+        return text(`Saved ${saved.length} test case(s): ${saved.map((c) => c.code).join(', ')}`);
+      },
+    },
+    {
+      name: 'update_test_case',
+      description: 'Record the execution result of a test case. Use "blocked" (not "failed") when the test could not run because of the environment/tooling.',
+      inputShape: {
+        code: z.string().describe('e.g. TC_LOGIN_001'),
+        status: z.enum(['passed', 'failed', 'blocked', 'pending']),
+        actual: z.string().optional().describe('What actually happened'),
+      },
+      handler: async (a) => {
+        await api.call('PATCH', `${p}/testcases/by-code/${enc(String(a.code))}`, { status: a.status, actual: a.actual });
+        return text(`${a.code} → ${a.status}`);
+      },
+    },
+    {
+      name: 'report_bug',
+      description: [
+        'You found a PRODUCT defect: call this IMMEDIATELY, while the bug is on screen. MobPilot captures the screen, draws a red dotted',
+        'highlight around `highlight`, and PAUSES — the user reviews it and chooses "Save bug", "Not a bug" or "Save & stop testing".',
+        'The result tells you which; follow it. Never use this for environment/tooling problems (Appium, ADB, device, runtime,',
+        'script or locator mistakes) — those are rejected; tell the user instead.',
+        'For bugs that need motion to understand (wrong navigation/flow, animation glitch, flicker, crash, freeze, slowness),',
+        'call start_recording, reproduce the bug, call stop_recording and pass its artifact id as `video`.',
+      ].join(' '),
+      inputShape: {
+        title: z.string().describe('"[Module] what is wrong" — e.g. "[Login] Error message overlaps the password field"'),
+        description: z.string().describe('1–2 sentences: what is wrong and the user impact'),
+        category: z.enum(['UI', 'Functional', 'Performance', 'Crash', 'Accessibility', 'Content']),
+        severity: PRIORITY.describe('Impact: Critical = crash/data loss/blocker'),
+        priority: PRIORITY.optional().describe('Fix urgency; defaults to severity'),
+        reproducibility: z.enum(['Always', 'Intermittent', 'Once']).optional(),
+        preconditions: z.string().optional(),
+        testData: z.string().optional(),
+        steps: z.array(z.string()),
+        expected: z.string(),
+        actual: z.string(),
+        testCaseCode: z.string().optional(),
+        highlight: z.object({
+          selector: z.string().optional().describe('Android: WebdriverIO selector of the faulty element (~desc, id=…, android=…)'),
+          elementPath: z.string().optional().describe('Android: the [path] from get_ui_tree, e.g. "0.2.1"'),
+          target: z.object({
+            role: z.string().optional(), name: z.string().optional(), label: z.string().optional(), placeholder: z.string().optional(),
+            text: z.string().optional(), testId: z.string().optional(), css: z.string().optional(), exact: z.boolean().optional(), nth: z.number().int().optional(),
+          }).optional().describe('Web: Playwright-style target of the faulty element'),
+          x: z.number().optional(), y: z.number().optional(), width: z.number().optional(), height: z.number().optional(),
+          shape: z.enum(['rect', 'circle']).optional().describe('Default: rect for UI/Content/Accessibility, circle otherwise'),
+        }).optional().describe('The element or area the bug is about. Omit only when the whole screen is the problem.'),
+        video: z.string().optional().describe('artifact id from stop_recording'),
+        attachments: z.array(z.string()).optional().describe('extra artifact ids (more screenshots)'),
+      },
+      handler: async (a) => ask({ ...a, deviceId: isWeb ? undefined : device }, '/mcp/bug'),
+    },
+    {
+      name: 'start_recording',
+      description: 'Start a screen recording (Android MP4 / browser WebM, max 3 min) to capture a bug that needs motion. Taps are shown on screen while recording. Then reproduce the bug and call stop_recording. Do not record static UI bugs — a screenshot is enough.',
+      inputShape: { label: z.string().optional().describe('e.g. "Checkout spinner never ends"') },
+      handler: async (a) => {
+        if (isWeb) await api.call('POST', `${w}/recording`, { label: a.label });
+        else await api.call('POST', `${await d()}/recording`, { projectId: scope.projectId, label: a.label });
+        return text('Recording started. Reproduce the bug now, then call stop_recording.');
+      },
+    },
+    {
+      name: 'stop_recording',
+      description: 'Stop the screen recording and save it. Returns the video artifact id to pass to report_bug as `video`.',
+      inputShape: {},
+      handler: async () => {
+        const r = await api.call<{ artifact: { id: string } }>('DELETE', isWeb ? `${w}/recording` : `${await d()}/recording`);
+        return text(`Recording saved. video artifactId: ${r.artifact.id}`);
+      },
+    },
+
+    // ─── Scripts & runs ─────────────────────────────────────────────────────
     {
       name: 'write_script',
-      description:
-        'Write or replace the active flow script for the current QA session. ' +
-        'The Script tab in MobPilot live-updates as you call this. ' +
-        'For Mob projects pass language="yaml" (Maestro YAML). ' +
-        'For Web projects pass language="javascript" (a Playwright JS snippet that uses `page` and optionally `log`). ' +
-        'After writing, call run_script to execute.',
+      description: isWeb
+        ? 'Save a Playwright Test script (TypeScript). files: {"tests/x.spec.ts": "...", "pages/x.page.ts": "..."}; entry = the spec path. Pass scriptId to create a new version of an existing script.'
+        : 'Save an Appium script (WebdriverIO + TypeScript, mocha BDD, Page Objects). files: {"specs/x.e2e.ts": "...", "pages/x.page.ts": "..."}; entry = the spec path. Pass scriptId to create a new version of an existing script.',
       inputShape: {
-        projectId: z.string().describe('the QA project id'),
-        sessionId: z.string().describe('the active session id'),
-        content: z.string().describe('the full script body (replaces the previous one)'),
-        language: z.enum(['yaml', 'javascript']).describe('"yaml" for Maestro, "javascript" for Playwright'),
+        name: z.string().describe('Short name, e.g. "Login flow"'),
+        files: z.record(z.string()).describe('Relative path → file content'),
+        entry: z.string().describe('Spec file to execute (a key of files)'),
+        covers: z.array(z.string()).optional().describe('Test-case codes covered'),
+        scriptId: z.string().optional(),
       },
-      handler: async (a) =>
-        text(await api.writeScript(
-          a.projectId as string,
-          a.sessionId as string,
-          a.content as string,
-          a.language as 'yaml' | 'javascript',
-        )),
+      handler: async (a) => {
+        const s = await api.call<{ id: string; version: number }>('POST', `${p}/scripts`, {
+          id: a.scriptId, name: a.name, files: a.files, entry: a.entry, covers: a.covers ?? [],
+          framework: isWeb ? 'playwright' : 'appium-wdio', sessionId: scope.sessionId,
+        });
+        return text(`Saved script ${s.id} v${s.version}. Run it with run_script({ scriptId: "${s.id}" }).`);
+      },
     },
     {
       name: 'run_script',
-      description:
-        'Run the active flow script via the right runner. ' +
-        'For Mob projects this spawns `maestro test`; for Web projects it executes the Playwright JS against the live browser. ' +
-        'Returns { passed, output, durationMs }.',
-      inputShape: {
-        projectId: z.string().describe('the QA project id'),
-        sessionId: z.string().describe('the active session id'),
-        platform: z.enum(['Mob', 'Web']).describe('"Mob" routes to Maestro, "Web" to Playwright'),
-        deviceId: z.string().optional().describe('Android device serial (Mob only)'),
-        startUrl: z.string().optional().describe('URL to load before running (Web only)'),
+      description: isWeb
+        ? 'Run a saved Playwright script headless (traces + screenshots captured) and WAIT for per-test results.'
+        : 'Run a saved Appium script on the device (starts Appium automatically) and WAIT for per-test results with errors.',
+      inputShape: { scriptId: z.string() },
+      handler: async (a) => {
+        const body = isWeb ? { wait: true } : { wait: true, deviceId: await requireDevice() };
+        const run = await api.call<{ id: string; status: string; error?: string; durationMs?: number; tests: { title: string; status: string; error?: string; screenshot?: string }[]; output: string }>(
+          'POST', `${p}/scripts/${enc(String(a.scriptId))}/run`, body);
+        const lines = [
+          `Run ${run.id}: ${run.status.toUpperCase()} in ${Math.round((run.durationMs ?? 0) / 1000)} s`,
+          ...run.tests.map((t) => `- ${t.status === 'passed' ? '✔' : t.status === 'skipped' ? '○' : '✖'} ${t.title}${t.error ? `\n    ${t.error.split('\n').slice(0, 6).join('\n    ')}` : ''}${t.screenshot ? `\n    screenshot artifact: ${t.screenshot}` : ''}`),
+        ];
+        if (run.error) lines.push(`Error: ${run.error.slice(0, 3000)}`);
+        if (run.status === 'error') lines.push(`Output tail:\n${run.output.slice(-2500)}`);
+        return text(lines.join('\n'));
       },
-      handler: async (a) =>
-        text(await api.runScript(
-          a.projectId as string,
-          a.sessionId as string,
-          {
-            platform: a.platform as 'Mob' | 'Web',
-            ...(a.deviceId ? { deviceId: a.deviceId as string } : {}),
-            ...(a.startUrl ? { startUrl: a.startUrl as string } : {}),
-          },
-        )),
+    },
+
+    // ─── Observe ────────────────────────────────────────────────────────────
+    {
+      name: 'screenshot',
+      description: 'Capture the current screen (device or browser). Returns the image and an artifact id usable as a bug attachment.',
+      inputShape: { label: z.string().optional() },
+      handler: async (a) => {
+        const r = await api.call<{ artifact: { id: string }; base64: string }>('POST', isWeb ? `${w}/screenshot` : `${await d()}/screenshot`, { projectId: scope.projectId, label: a.label });
+        return { content: [{ type: 'image', data: r.base64, mimeType: 'image/png' }, { type: 'text', text: `artifactId: ${r.artifact.id}` }] };
+      },
     },
     {
-      name: 'list_emulators',
-      description: 'List installed Android Virtual Devices (AVDs).',
-      inputShape: {},
-      handler: async () => text(await api.listEmulators()),
-    },
-    {
-      name: 'start_emulator',
-      description: 'Launch an Android emulator by AVD name.',
-      inputShape: { name: z.string().describe('the AVD name') },
-      handler: async (a) => text(await api.startEmulator(a.name as string)),
+      name: 'get_logs',
+      description: isWeb ? 'Recent browser console messages, page errors and failed requests.' : 'Recent device logcat lines. Use level "E" to find crashes and exceptions.',
+      inputShape: {
+        level: z.enum(['V', 'D', 'I', 'W', 'E', 'F']).optional(),
+        lines: z.number().int().min(10).max(1000).optional(),
+        contains: z.string().optional(),
+      },
+      handler: async (a) => {
+        if (isWeb) return text(await api.call('GET', `${w}/console`));
+        const q = new URLSearchParams({ lines: String(a.lines ?? 300), ...(a.level ? { level: String(a.level) } : {}), ...(a.contains ? { message: String(a.contains) } : {}) });
+        const logs = await api.call<{ timestamp: string; level: string; tag: string; message: string }[]>('GET', `${await d()}/logs/recent?${q}`);
+        return text(logs.map((l) => `${l.timestamp} ${l.level} ${l.tag}: ${l.message}`).join('\n') || '(no matching log lines)');
+      },
     },
   ];
+
+  if (isWeb) {
+    tools.push(
+      {
+        name: 'web_snapshot',
+        description: 'ARIA accessibility snapshot of the current page (roles + accessible names) — use it to choose getByRole/getByLabel locators.',
+        inputShape: {},
+        handler: async () => {
+          const r = await api.call<{ url: string; title: string; snapshot: string }>('GET', `${w}/snapshot`);
+          return text(`URL: ${r.url}\nTitle: ${r.title}\n\n${r.snapshot}`);
+        },
+      },
+      {
+        name: 'web_goto',
+        description: 'Navigate the live browser. Relative paths resolve against the project URL.',
+        inputShape: { url: z.string() },
+        handler: async (a) => text(await api.call('POST', `${w}/goto`, { url: a.url })),
+      },
+      {
+        name: 'web_act',
+        description: 'Act on an element of the live page, located like Playwright: role+name, label, placeholder, text, testId or css.',
+        inputShape: {
+          action: z.enum(['click', 'fill', 'press', 'check', 'uncheck', 'select', 'hover', 'text']),
+          value: z.string().optional().describe('Text for fill, key for press, option for select'),
+          role: z.string().optional(), name: z.string().optional(), label: z.string().optional(),
+          placeholder: z.string().optional(), text: z.string().optional(), testId: z.string().optional(),
+          css: z.string().optional(), exact: z.boolean().optional(), nth: z.number().int().optional(),
+        },
+        handler: async (a) => {
+          const { action, value, ...target } = a;
+          return text(await api.call('POST', `${w}/act`, { action, value, target }));
+        },
+      },
+      {
+        name: 'web_nav',
+        description: 'Browser back / forward / reload.',
+        inputShape: { action: z.enum(['back', 'forward', 'reload']) },
+        handler: async (a) => text(await api.call('POST', `${w}/nav/${a.action}`, {})),
+      },
+    );
+  } else {
+    tools.push(
+      {
+        name: 'list_devices',
+        description: 'Connected Android devices/emulators.',
+        inputShape: {},
+        handler: async () => text(await api.call('GET', '/devices')),
+      },
+      {
+        name: 'select_device',
+        description: 'Choose the device to use for this session.',
+        inputShape: { deviceId: z.string() },
+        handler: async (a) => { device = String(a.deviceId); screen = undefined; return text(`Using ${device}`); },
+      },
+      {
+        name: 'list_emulators',
+        description: 'Installed Android Virtual Devices.',
+        inputShape: {},
+        handler: async () => text(await api.call('GET', '/emulators')),
+      },
+      {
+        name: 'start_emulator',
+        description: 'Boot an emulator by AVD name (takes ~30–90 s; poll list_devices).',
+        inputShape: { name: z.string() },
+        handler: async (a) => text(await api.call('POST', '/emulators', { name: a.name })),
+      },
+      {
+        name: 'launch_app',
+        description: 'Launch (or bring to front) an app. Defaults to the project package.',
+        inputShape: { packageName: z.string().optional(), restart: z.boolean().optional().describe('force-stop first') },
+        handler: async (a) => {
+          const ctx = await api.call<{ project: { appPackage?: string } }>('GET', `/mcp/context?projectId=${enc(scope.projectId)}`);
+          const pkg = String(a.packageName ?? ctx.project.appPackage ?? '');
+          if (!pkg) throw new Error('No package given and the project has none.');
+          if (a.restart) await api.call('POST', `${await d()}/apps/${enc(pkg)}/stop`, {});
+          await api.call('POST', `${await d()}/apps/${enc(pkg)}/launch`, {});
+          return text(`Launched ${pkg}`);
+        },
+      },
+      {
+        name: 'install_app',
+        description: 'Install an APK from an absolute path.',
+        inputShape: { apkPath: z.string() },
+        handler: async (a) => text(await api.call('POST', `${await d()}/apps`, { apkPath: a.apkPath })),
+      },
+      {
+        name: 'get_ui_tree',
+        description: 'Compact outline of the current screen: every meaningful element with text/desc/id, tap coordinates (@x,y) and its best Appium locator (→ ~a11y / id= / android=). Use it before tapping and when writing locators.',
+        inputShape: {},
+        handler: async () => text((await api.call<{ text: string }>('GET', `${await d()}/ui-tree?format=compact`)).text),
+      },
+      {
+        name: 'check_locator',
+        description: 'Check how many elements on the current screen a WebdriverIO selector matches (~id, id=…, android=new UiSelector()…, //xpath). A good locator matches exactly 1.',
+        inputShape: { selector: z.string() },
+        handler: async (a) => text(await api.call('POST', `${await d()}/check-locator`, { selector: a.selector })),
+      },
+      {
+        name: 'tap',
+        description: 'Tap an element by selector (preferred) or at x,y screen pixels (from get_ui_tree).',
+        inputShape: { selector: z.string().optional(), x: z.number().optional(), y: z.number().optional(), index: z.number().int().optional() },
+        handler: async (a) => {
+          if (a.selector) return text(await api.call('POST', `${await d()}/tap-element`, { selector: a.selector, index: a.index }));
+          if (typeof a.x !== 'number' || typeof a.y !== 'number') throw new Error('Pass selector or x and y');
+          await api.call('POST', `${await d()}/input`, { action: 'tap', x: a.x, y: a.y });
+          return text(`Tapped ${a.x},${a.y}`);
+        },
+      },
+      {
+        name: 'type_text',
+        description: 'Type text into the focused field (tap the field first).',
+        inputShape: { text: z.string() },
+        handler: async (a) => { await api.call('POST', `${await d()}/input`, { action: 'text', text: a.text }); return text('Typed'); },
+      },
+      {
+        name: 'press_key',
+        description: 'Press a hardware/system key.',
+        inputShape: { key: KEYS },
+        handler: async (a) => { await api.call('POST', `${await d()}/input`, { action: 'key', key: a.key }); return text(`Pressed ${a.key}`); },
+      },
+      {
+        name: 'swipe',
+        description: 'Swipe/scroll the screen. direction "up" scrolls content down (reveals items below).',
+        inputShape: { direction: z.enum(['up', 'down', 'left', 'right']), distance: z.number().min(0.1).max(0.9).optional() },
+        handler: async (a) => {
+          screen ??= (await api.call<{ screen: Screen }>('GET', await d())).screen;
+          const { width: W, height: H } = screen;
+          const f = Number(a.distance ?? 0.5);
+          const cx = Math.round(W / 2); const cy = Math.round(H / 2);
+          const dx = Math.round((W * f) / 2); const dy = Math.round((H * f) / 2);
+          const v = { up: [cx, cy + dy, cx, cy - dy], down: [cx, cy - dy, cx, cy + dy], left: [cx + dx, cy, cx - dx, cy], right: [cx - dx, cy, cx + dx, cy] }[a.direction as 'up']!;
+          await api.call('POST', `${await d()}/input`, { action: 'swipe', from: { x: v[0], y: v[1] }, to: { x: v[2], y: v[3] }, durationMs: 350 });
+          return text(`Swiped ${a.direction}`);
+        },
+      },
+    );
+  }
+  return tools;
 }

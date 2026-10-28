@@ -2,10 +2,16 @@
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { createMcpServer } from './server.js';
 
-const apiBaseUrl = process.env['MOBPILOT_API'] ?? 'http://127.0.0.1:8686';
+const env = process.env;
+const apiBaseUrl = env['MOBPILOT_API'] ?? 'http://127.0.0.1:8686';
 
 async function main(): Promise<void> {
-  const server = createMcpServer(apiBaseUrl);
+  const server = createMcpServer(apiBaseUrl, env['MOBPILOT_TOKEN'] ?? '', {
+    projectId: env['MOBPILOT_PROJECT_ID'] ?? '',
+    sessionId: env['MOBPILOT_SESSION_ID'] ?? '',
+    platform: env['MOBPILOT_PLATFORM'] === 'web' ? 'web' : 'android',
+    deviceId: env['MOBPILOT_DEVICE_ID'] || undefined,
+  });
   await server.connect(new StdioServerTransport());
 }
 

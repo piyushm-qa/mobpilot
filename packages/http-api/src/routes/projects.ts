@@ -1,0 +1,127 @@
+import type { FastifyInstance } from 'fastify';
+import { createReadStream } from 'node:fs';
+import { z } from 'zod';
+import { DOC_EXTENSIONS, LIMITS, type DocKind } from '@mobpilot/shared';
+import { closeLiveBrowser } from '@mobpilot/web-runner';
+import type { ServerContext } from '../context';
+import { HttpError, parse } from '../util';
+
+const ProjectBody = z.object({
+  name: z.string().trim().min(1).max(LIMITS.projectName),
+  platform: z.enum(['android', 'web']),
+  appPackage: z.string().trim().regex(/^[A-Za-z][\w]*(\.[A-Za-z_][\w]*)+$/, 'must look like com.example.app').optional().or(z.literal('').transform(() => undefined)),
+  appActivity: z.string().trim().max(200).optional().or(z.literal('').transform(() => undefined)),
+  startUrl: z.string().trim().url().optional().or(z.literal('').transform(() => undefined)),
+  env: z.enum(['Dev', 'UAT', 'Prod']).default('Dev'),
+  module: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{1,12}$/, 'use 1–12 capital letters or digits').default('GEN'),
+  description: z.string().max(LIMITS.projectDescription).default(''),
+  agentInstructions: z.string().max(LIMITS.agentInstructions).default(''),
+});
+
+const DOC_KINDS = ['sow', 'prd', 'spec', 'test-plan', 'credentials', 'other'] as const;
+const MAX_DOC_BYTES = LIMITS.docBytes;
+
+/** Text extraction for formats Claude's Read tool can't open directly. */
+async function extractText(name: string, mime: string, data: Buffer): Promise<string | undefined> {
+  const lower = name.toLowerCase();
+  if (lower.endsWith('.docx') || mime.includes('wordprocessingml')) {
+    const mammoth = await import('mammoth');
+    const r = await mammoth.extractRawText({ buffer: data });
+    return r.value;
+  }
+  if (lower.endsWith('.html') || lower.endsWith('.htm') || mime === 'text/html') {
+    return data.toString('utf8').replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, '').replace(/<[^>]+>/g, ' ').replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n\n');
+  }
+  if (lower.endsWith('.doc')) throw new HttpError(400, 'Legacy .doc files are not supported — save as .docx or PDF.');
+  return undefined;
+}
+
+function guessKind(name: string): DocKind {
+  const n = name.toLowerCase();
+  if (/\bsow\b|statement.of.work/.test(n)) return 'sow';
+  if (/prd|requirement|brd|frd/.test(n)) return 'prd';
+  if (/test.?plan|test.?case/.test(n)) return 'test-plan';
+  if (/spec|design|api/.test(n)) return 'spec';
+  return 'other';
+}
+
+export function registerProjectRoutes(app: FastifyInstance, ctx: ServerContext): void {
+  const { store } = ctx;
+
+  app.get('/api/v1/projects', () => store.listProjects());
+  app.get<{ Params: { id: string } }>('/api/v1/projects/:id', (req) => store.getProject(req.params.id));
+
+  app.post('/api/v1/projects', async (req) => {
+    const body = parse(ProjectBody, req.body);
+    if (body.platform === 'android' && !body.appPackage) throw new HttpError(400, 'appPackage: required for Android projects');
+    if (body.platform === 'web' && !body.startUrl) throw new HttpError(400, 'startUrl: required for web projects');
+    return store.createProject(body);
+  });
+
+  app.put<{ Params: { id: string } }>('/api/v1/projects/:id', async (req) => {
+    const patch = parse(ProjectBody.partial(), req.body);
+    return store.updateProject(req.params.id, patch);
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/v1/projects/:id', async (req) => {
+    await closeLiveBrowser(req.params.id);
+    await store.deleteProject(req.params.id);
+    return { deleted: true };
+  });
+
+  /** Dashboard counters for the project list. */
+  app.get<{ Params: { id: string } }>('/api/v1/projects/:id/summary', async (req) => {
+    const id = req.params.id;
+    const [cases, bugs, scripts, runs, docs, sessions] = await Promise.all([
+      store.testCases.list(id), store.bugs.list(id), store.scripts.list(id), store.runs.list(id), store.docs.list(id), store.sessions.list(id),
+    ]);
+    const last = runs[0];
+    return {
+      testCases: cases.length,
+      passed: cases.filter((c) => c.status === 'passed').length,
+      failed: cases.filter((c) => c.status === 'failed').length,
+      openBugs: bugs.filter((b) => b.status !== 'closed').length,
+      scripts: scripts.length,
+      runs: runs.length,
+      docs: docs.length,
+      sessions: sessions.length,
+      lastRun: last ? { id: last.id, status: last.status, startedAt: last.startedAt } : null,
+    };
+  });
+
+  // ─── Documents ────────────────────────────────────────────────────────────
+  app.get<{ Params: { id: string } }>('/api/v1/projects/:id/docs', (req) => store.docs.list(req.params.id));
+
+  app.post<{ Params: { id: string } }>('/api/v1/projects/:id/docs', async (req) => {
+    const b = parse(z.object({
+      name: z.string().min(1).max(200),
+      mime: z.string().max(200).default('application/octet-stream'),
+      kind: z.enum(DOC_KINDS).optional(),
+      base64: z.string().min(1),
+    }), req.body);
+    await store.getProject(req.params.id);
+    const ext = (/\.[^.]+$/.exec(b.name.toLowerCase())?.[0] ?? '');
+    if (ext === '.doc') throw new HttpError(400, `"${b.name}" is a legacy Word file — save it as .docx or PDF and upload again.`);
+    if (!(DOC_EXTENSIONS as readonly string[]).includes(ext)) throw new HttpError(400, `"${b.name}": unsupported file type. Use ${DOC_EXTENSIONS.join(', ')}.`);
+    const data = Buffer.from(b.base64, 'base64');
+    if (data.length === 0) throw new HttpError(400, `"${b.name}" is empty.`);
+    if (data.length > MAX_DOC_BYTES) throw new HttpError(413, `"${b.name}" is ${(data.length / 1048576).toFixed(1)} MB — documents are limited to 40 MB. Split it or export a smaller PDF.`);
+    const text = await extractText(b.name, b.mime, data);
+    return store.addDoc(req.params.id, b.name, data, { mime: b.mime, kind: b.kind ?? guessKind(b.name), text });
+  });
+
+  app.put<{ Params: { id: string; docId: string } }>('/api/v1/projects/:id/docs/:docId', async (req) => {
+    const { kind } = parse(z.object({ kind: z.enum(DOC_KINDS) }), req.body);
+    return store.docs.update(req.params.id, req.params.docId, (d) => ({ ...d, kind }));
+  });
+
+  app.delete<{ Params: { id: string; docId: string } }>('/api/v1/projects/:id/docs/:docId', async (req) => {
+    await store.removeDoc(req.params.id, req.params.docId);
+    return { deleted: true };
+  });
+
+  app.get<{ Params: { id: string; docId: string } }>('/api/v1/projects/:id/docs/:docId/file', async (req, reply) => {
+    const doc = await store.docs.get(req.params.id, req.params.docId);
+    return reply.type(doc.mime).header('content-disposition', `inline; filename="${encodeURIComponent(doc.name)}"`).send(createReadStream(doc.path));
+  });
+}

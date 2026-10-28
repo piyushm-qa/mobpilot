@@ -1,0 +1,213 @@
+# MobPilot 2.0: install and first-run guide
+
+MobPilot is an AI QA studio for **Android apps** and **websites**. A Claude agent explores your app, asks you questions, and writes manual-QA test cases, bug reports and runnable **Appium (WebdriverIO + TypeScript)** or **Playwright** scripts.
+
+This guide covers everything you need to do after downloading the installer.
+
+---
+
+## 1. Pick your download
+
+| File | For | Notes |
+|---|---|---|
+| `MobPilot-2.0.0-Setup-x64.exe` | Windows 10/11 (64-bit) | Recommended. Installs with Start-menu and desktop shortcuts. |
+| `MobPilot-2.0.0-Portable-x64.exe` | Windows, no install | Runs from any folder or USB stick. |
+| `MobPilot-2.0.0.AppImage` | Any Linux (64-bit) | Single file, no install. |
+| `mobpilot-desktop_2.0.0_amd64.deb` | Ubuntu / Debian | Installs into the app menu. |
+
+---
+
+## 2. Install MobPilot
+
+### Windows
+
+1. Double-click `MobPilot-2.0.0-Setup-x64.exe`.
+2. If **"Windows protected your PC"** appears (the build is not code-signed yet), click **More info**, then **Run anyway**.
+3. Choose the install folder, then click **Install**.
+4. Start **MobPilot** from the Start menu or the desktop shortcut.
+
+The portable `.exe` needs no installation: double-click it. Expect the same SmartScreen prompt.
+
+### Linux: AppImage
+
+```bash
+chmod +x MobPilot-2.0.0.AppImage
+./MobPilot-2.0.0.AppImage
+```
+
+If you see `dlopen(): error loading libfuse.so.2`, either install FUSE 2 or run the AppImage without it:
+
+```bash
+sudo apt install -y libfuse2        # Ubuntu 22.04+ (on 24.04 the package is libfuse2t64)
+# or
+APPIMAGE_EXTRACT_AND_RUN=1 ./MobPilot-2.0.0.AppImage
+```
+
+### Linux: .deb
+
+```bash
+sudo apt install ./mobpilot-desktop_2.0.0_amd64.deb
+```
+
+Then open **MobPilot** from the app menu.
+
+---
+
+## 3. What is set up automatically
+
+You do **not** need to configure any of the following. They ship inside MobPilot:
+
+- **MCP server.** It gives the agent its device, browser, test-case, bug and script tools. A fresh config is generated for every agent session.
+- **Agent skills.** The QA workflow, test-case writer, bug reporter, Appium script author, Playwright script author, locator healer and others are written into MobPilot's own agent folder on each session and update with new versions.
+- **Appium 2 + UiAutomator2 driver, WebdriverIO, Playwright Test, esbuild.** These run on MobPilot's built-in Node.js, so **you don't need to install Node.js**.
+- **Isolation.** The agent uses only MobPilot's MCP server and skills. Your personal Claude Code settings and other MCP servers are not touched and can't interfere.
+
+---
+
+## 4. One-time prerequisites
+
+On first launch, the **setup guide** opens and checks your machine. Anything missing is listed under **Downloads & install guide** with download buttons and a copyable command for your OS. You can reopen it any time from **Settings → Environment → Open setup guide**.
+
+| Tool | Needed for | Required |
+|---|---|---|
+| Claude Code CLI (signed in) | The AI agent | Yes |
+| Android platform-tools (`adb`) | Talking to the phone or emulator | Yes, for Android |
+| Java JDK 17 | The Appium UiAutomator2 driver | Yes, for Android |
+| Playwright Chromium | Web projects | Yes, for web (one click in the app) |
+| Android Studio (emulator) | Virtual devices | Optional |
+| scrcpy | External high-FPS mirror | Optional |
+
+### 4.1 Claude Code CLI
+
+**Windows (PowerShell):**
+
+```powershell
+irm https://claude.ai/install.ps1 | iex
+```
+
+**Linux / macOS:**
+
+```bash
+curl -fsSL https://claude.ai/install.sh | bash
+```
+
+Then **sign in once**. Open a terminal, run `claude`, and follow the login prompt. Restart MobPilot afterwards.
+
+MobPilot finds Claude automatically in the usual locations:
+- Windows: `%USERPROFILE%\.local\bin\claude.exe` or `%APPDATA%\npm\claude.cmd`.
+- Linux: `~/.local/bin/claude`, npm global, `/usr/local/bin`.
+
+If yours is elsewhere, set the path in **Settings → Agent**.
+
+### 4.2 Android platform-tools (adb)
+
+**Windows:**
+
+```powershell
+winget install Google.PlatformTools
+```
+
+Or download the [platform-tools zip for Windows](https://dl.google.com/android/repository/platform-tools-latest-windows.zip). Unzip it to `C:\Android\platform-tools`, then set **Android SDK location** in the setup guide to `C:\Android`.
+
+If your phone isn't listed, install the [Google USB driver](https://developer.android.com/studio/run/win-usb) or your phone maker's USB driver.
+
+**Ubuntu / Debian:**
+
+```bash
+sudo apt install -y android-sdk-platform-tools
+```
+
+If you already have Android Studio, MobPilot detects its SDK automatically:
+- Windows: `%LOCALAPPDATA%\Android\Sdk`.
+- Linux: `~/Android/Sdk`, or `ANDROID_HOME` in your shell profile.
+
+### 4.3 Java JDK 17
+
+**Windows:**
+
+```powershell
+winget install EclipseAdoptium.Temurin.17.JDK
+```
+
+If you use the graphical installer instead, tick **"Set JAVA_HOME"**.
+
+**Ubuntu / Debian:**
+
+```bash
+sudo apt install -y openjdk-17-jdk
+```
+
+Restart MobPilot after installing so it picks up `JAVA_HOME`.
+
+### 4.4 Playwright Chromium (web projects)
+
+In the setup guide, click **Install Chromium**. The download is about 150 MB and lands in the shared Playwright cache:
+- Windows: `%LOCALAPPDATA%\ms-playwright`.
+- Linux: `~/.cache/ms-playwright`.
+
+### 4.5 Optional tools
+
+- **Emulator:** install [Android Studio](https://developer.android.com/studio). Open **Device Manager → Create device**, pick a Pixel image (API 30+) and finish. You can start it from MobPilot's **Devices** page.
+- **scrcpy:** `winget install Genymobile.scrcpy` (Windows) or `sudo apt install -y scrcpy` (Linux).
+
+When everything is installed, click **Re-check** in the setup guide. All items should turn green.
+
+---
+
+## 5. Connect your Android phone
+
+1. On the phone, open **Settings → About phone** and tap **Build number** 7 times to unlock Developer options.
+2. Open **Settings → System → Developer options** and turn on **USB debugging**.
+3. Connect the phone with a USB **data** cable.
+4. On the phone, accept **"Allow USB debugging?"**. Tick **Always allow from this computer**.
+5. In MobPilot, click **Refresh** on the device step or the **Devices** page. The phone should show as **ready**.
+
+If it shows **unauthorized**, unlock the phone and accept the prompt. If it doesn't appear at all, try another cable or USB port, and on Windows install the USB driver from 4.2.
+
+---
+
+## 6. Your first project
+
+1. Create a project:
+   - **Android app:** choose the app from the **installed apps** dropdown on your phone. You can also type a package name such as `com.example.shop`.
+   - **Website:** enter the start URL, for example `https://staging.example.com`.
+2. **Add your documents** (SOW, PRD, specs, test accounts) under **Documents**.
+   - Supported formats: PDF, DOCX, MD, TXT, HTML, CSV, JSON, PNG, JPG and WEBP, up to 40 MB each.
+   - Old `.doc` files must be saved as `.docx` or PDF first.
+   - The agent reads these in full. This works better than pasting a long description.
+3. Open **Studio** and start an agent session. The agent reads your documents, **asks you clarifying questions** inline, then proposes a test plan. It starts testing only after you approve.
+4. Review the results:
+   - **Test cases** and **Bugs** are written in manual-QA format. Environment or setup errors are never filed as bugs; such cases are marked *blocked* instead.
+   - **Scripts:** generated Appium / Playwright code. Run it, heal it, or export it as a standalone project with a CI workflow.
+   - **Runs:** history, step screenshots, logs and HTML reports.
+
+---
+
+## 7. Where your data lives
+
+| | Windows | Linux |
+|---|---|---|
+| Projects, runs, scripts, settings | `%APPDATA%\MobPilot\` | `~/.config/MobPilot/` |
+| Integration tokens (Jira, ClickUp) | Encrypted with the OS keychain | Encrypted with the OS keychain |
+
+Uninstalling MobPilot keeps this folder. Delete it manually for a clean reset.
+
+---
+
+## 8. Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| **"Reconnecting to the MobPilot service…"** banner | Usually clears by itself within a few seconds. If it stays, restart MobPilot. MobPilot uses port **8686** and picks another free port if that one is taken. |
+| Agent says **"Not logged in"** | Run `claude` in a terminal, sign in, then restart MobPilot. |
+| **"Claude CLI not found"** | Install it (4.1), or set its path in **Settings → Agent**. |
+| **"adb not found"** | Install platform-tools (4.2) and set **Android SDK location** in Settings → Environment. |
+| Appium script fails with a **Java / JAVA_HOME** error | Install JDK 17 (4.3) and restart MobPilot. |
+| Phone listed as **unauthorized** | Unlock the phone and accept the USB-debugging prompt. |
+| No phone in the list | Check that USB debugging is on, try a data cable or another port, then click **Refresh**. On Windows, install the USB driver. |
+| Web project: **"Chromium is not downloaded"** | Click **Install Chromium** in Settings → Environment. |
+| AppImage won't start (libfuse) | `sudo apt install libfuse2`, or run with `APPIMAGE_EXTRACT_AND_RUN=1`. |
+| Windows SmartScreen blocks the installer | Click **More info → Run anyway**. The build is not code-signed yet. |
+| **"Description is too long"** | The limit is 100,000 characters. Upload long SOW / PRD files under **Documents** instead. |
+
+Still stuck? Open **Settings → Environment**. Every failing check has a **How to fix** section with exact steps for your OS.

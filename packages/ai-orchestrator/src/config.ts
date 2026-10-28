@@ -2,70 +2,63 @@ export interface McpConfig {
   mcpServers: Record<string, { command: string; args: string[]; env: Record<string, string> }>;
 }
 
-export interface McpRuntime {
-  /** Node-compatible binary to run the MCP server. Default: 'node'. Packaged
-   *  Electron passes `process.execPath` + sets ELECTRON_RUN_AS_NODE=1 so the
-   *  same binary doubles as Node.js — no system Node dependency. */
-  command?: string;
-  /** Extra env vars forwarded to the MCP server subprocess. */
-  extraEnv?: Record<string, string>;
-}
-
 /** Builds the `--mcp-config` object that registers the mobpilot MCP server. */
 export function buildMcpConfig(
   mcpServerPath: string,
-  apiBaseUrl: string,
-  runtime: McpRuntime = {},
+  env: Record<string, string>,
+  command = 'node',
 ): McpConfig {
-  return {
-    mcpServers: {
-      mobpilot: {
-        command: runtime.command ?? 'node',
-        args: [mcpServerPath],
-        env: {
-          MOBPILOT_API: apiBaseUrl,
-          ...(runtime.extraEnv ?? {}),
-        },
-      },
-    },
-  };
+  return { mcpServers: { mobpilot: { command, args: [mcpServerPath], env } } };
 }
 
-/** Builds the `claude` CLI arguments for a headless stream-json agent run.
+export interface ClaudeArgsOptions {
+  mcpConfigPath: string;
+  model?: string;
+  /** Extra directories the agent may Read (project documents). */
+  addDirs?: string[];
+  /** Resume an earlier Claude session (continues the same conversation). */
+  resume?: string;
+  /** Allow Bash (only when the project opts in to custom scripts). */
+  allowBash?: boolean;
+}
+
+const SYSTEM_PROMPT = [
+  'You are the QA agent inside MobPilot, a desktop QA studio for Android apps and websites.',
+  'The "mobpilot" MCP server is connected: its tools (mcp__mobpilot__*) are already loaded — never call ToolSearch for them and never claim they are missing.',
+  'Talk to the user through your messages; when you need a decision, credentials, scope or approval, call mcp__mobpilot__ask_user or mcp__mobpilot__request_approval — they block until the user answers in the MobPilot UI.',
+  'Persist all work via the mobpilot tools (test cases, scripts, runs, bugs); chat text alone is not saved.',
+  'Use TodoWrite to keep a visible plan. Load the mobpilot-qa-workflow skill at the start of a session.',
+].join(' ');
+
+/**
+ * `claude` CLI arguments for an interactive, headless stream-json session.
  *
- * Flag choices:
- *   --strict-mcp-config   : only load the MCP server defined in --mcp-config (mobpilot).
- *                           This is the main fix for the "MCP not connected" hallucination —
- *                           without it the agent sees the user's localnest/supabase/figma
- *                           MCPs in the tool list and gets confused.
- *   --append-system-prompt: hard-asserts to the agent that mcp__mobpilot__* is connected
- *                           and that it MUST execute, not look for "deferred tools".
- *   --permission-mode     : acceptEdits — agent never blocks on a permission prompt.
- *   --allowedTools        : limit usage even further to our MCP + file primitives.
- *
- * NOTE: we deliberately do NOT pass --bare here. --bare disables OAuth/keychain auth,
- * so the user (who is logged in interactively with `claude login`) would get
- * "Not logged in" failures on every run.
+ * - `--strict-mcp-config` loads only MobPilot's MCP server, not the user's others.
+ * - `--setting-sources project` keeps the user's global hooks/permissions out while
+ *   still discovering the bundled skills in the workspace's `.claude/skills`.
+ *   Auth is unaffected, so an interactive `claude` login keeps working.
+ * - AskUserQuestion is disabled: it cannot be answered in --print mode; the MCP
+ *   `ask_user` tool replaces it.
  */
-export function buildClaudeArgs(mcpConfigPath: string): string[] {
-  return [
+export function buildClaudeArgs(o: ClaudeArgsOptions): string[] {
+  const allowed = ['mcp__mobpilot__*', 'Read', 'Glob', 'Grep', 'Write', 'Edit', 'TodoWrite', 'Skill'];
+  if (o.allowBash) allowed.push('Bash');
+  const args = [
     '--print',
     '--output-format', 'stream-json',
     '--input-format', 'stream-json',
+    '--include-partial-messages',
     '--verbose',
-    '--mcp-config', mcpConfigPath,
+    '--mcp-config', o.mcpConfigPath,
     '--strict-mcp-config',
-    '--append-system-prompt',
-    [
-      'You are running inside MobPilot as a headless QA agent.',
-      'The "mobpilot" MCP server IS connected and its tools ARE available in this session.',
-      'They appear in your tool list as mcp__mobpilot__list_devices, mcp__mobpilot__start_bridge,',
-      'mcp__mobpilot__execute_dsl, mcp__mobpilot__get_screenshot, mcp__mobpilot__visual_diff, etc.',
-      'Do NOT claim these tools are missing or that the server is not connected — they are.',
-      'Do NOT search a "deferred tool list" or call ToolSearch — the mobpilot tools are already loaded.',
-      'Do NOT ask the user clarifying questions. Just execute the QA task using the mobpilot tools.',
-    ].join(' '),
+    '--setting-sources', 'project',
+    '--append-system-prompt', SYSTEM_PROMPT,
     '--permission-mode', 'acceptEdits',
-    '--allowedTools', 'mcp__mobpilot__*,Read,Write,Glob,Grep',
+    '--allowedTools', allowed.join(','),
+    '--disallowedTools', ['AskUserQuestion', 'WebSearch', 'WebFetch', ...(o.allowBash ? [] : ['Bash'])].join(','),
   ];
+  if (o.model) args.push('--model', o.model);
+  for (const d of o.addDirs ?? []) args.push('--add-dir', d);
+  if (o.resume) args.push('--resume', o.resume);
+  return args;
 }

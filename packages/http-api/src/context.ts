@@ -1,0 +1,28 @@
+import type { DeviceEngine } from '@mobpilot/core-engine';
+import type { AppiumServer, RuntimeEnv } from '@mobpilot/appium-runner';
+import type { DoctorContext } from '@mobpilot/doctor';
+import type { Store } from '@mobpilot/store';
+import type { EventBus } from '@mobpilot/webhooks';
+import type { WebhookStore } from '@mobpilot/webhooks';
+import type { AgentManager } from './services/agents';
+import type { RunManager } from './services/runs';
+import type { SettingsService } from './services/settings';
+import type { RecordingService } from './services/recordings';
+import type { AuditService } from './services/audits';
+
+export interface ServerContext {
+  engine: DeviceEngine;
+  store: Store;
+  bus: EventBus;
+  /** UI-only live events (mirror action overlays, recording state) — never sent to webhooks. */
+  live: EventBus;
+  recordings: RecordingService;
+  audits: AuditService;
+  settings: SettingsService;
+  runtime: RuntimeEnv;
+  appium: AppiumServer;
+  runs: RunManager;
+  agents: AgentManager;
+  webhooks: WebhookStore;
+  doctor: () => Promise<DoctorContext>;
+}

@@ -1,129 +1,191 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
-import { readFile } from 'node:fs/promises';
-import { extname } from 'node:path';
-import type { DeviceEngine } from '@mobpilot/core-engine';
-import { DslEngine, ProjectStore } from '@mobpilot/core-engine';
-import { registerDeviceRoutes } from './routes/devices';
-import { registerEmulatorRoutes } from './routes/emulators';
-import { registerStreamRoutes } from './routes/streams';
-import { registerDslRoutes } from './routes/dsl';
-import type { AgentConfig } from '@mobpilot/ai-orchestrator';
+import { join } from 'node:path';
+import { DeviceEngine, DeviceWatcher, androidSdkRoot, sdkTool, setAndroidSdkRoot } from '@mobpilot/core-engine';
+import { AppiumServer, type RuntimeEnv } from '@mobpilot/appium-runner';
+import { detectJavaHome, guessAndroidHome } from '@mobpilot/doctor';
+import type { ProcessRunner } from '@mobpilot/ai-orchestrator';
+import { Store } from '@mobpilot/store';
+import { closeAllLiveBrowsers } from '@mobpilot/web-runner';
+import { EventBus, WebhookDispatcher, WebhookStore } from '@mobpilot/webhooks';
+import type { ServerContext } from './context';
 import { registerAgentRoutes } from './routes/agent';
-import { ReportStore } from '@mobpilot/report-store';
-import { registerReportRoutes } from './routes/reports';
-import { FigmaClient } from '@mobpilot/figma-diff';
-import { registerFigmaRoutes } from './routes/figma';
+import { registerAuditRoutes } from './routes/audits';
+import { registerDeviceRoutes } from './routes/devices';
 import { registerMirrorRoutes } from './routes/mirror';
-import { registerScriptRoutes } from './routes/scripts';
-import { EventBus, WebhookStore, WebhookDispatcher } from '@mobpilot/webhooks';
-import { startDeviceFeeder } from './event-source';
-import { registerWebhookRoutes } from './routes/webhooks';
+import { registerProjectRoutes } from './routes/projects';
+import { registerQaRoutes } from './routes/qa';
+import { registerSystemRoutes } from './routes/system';
+import { registerWebRoutes } from './routes/web';
+import { AgentManager } from './services/agents';
+import { RecordingService } from './services/recordings';
+import { AuditService } from './services/audits';
+import { RunManager } from './services/runs';
+import { plainCodec, SettingsService, type SecretCodec } from './services/settings';
+import { sendSse } from './sse';
+import { statusFor } from './util';
 
 export interface ServerOptions {
+  /** Root of MobPilot's data (projects, settings, agent workspace). */
+  workspaceRoot: string;
+  /** Required on every /api request (header `x-mobpilot-token` or `?token=`). */
+  token: string;
+  version?: string;
+  runtime: RuntimeEnv;
+  engine?: DeviceEngine;
+  secretCodec?: SecretCodec;
+  agent?: {
+    mcpServerPath: string;
+    /** Node-compatible binary for the MCP server (Electron in RUN_AS_NODE mode). */
+    mcpRuntimeCommand: string;
+    mcpRuntimeEnv?: Record<string, string>;
+    defaultClaudeBin: string;
+  };
+  /** The API's own base URL (passed to the MCP server). */
+  apiBaseUrl: string;
   watchIntervalMs?: number;
-  metricsIntervalMs?: number;
-  projectsRoot?: string;
-  reportsRoot?: string;
-  webhooksFile?: string;
-  /** Where Maestro YAML / Playwright scripts are stored, one per session. */
-  scriptsRoot?: string;
-  agent?: AgentConfig;
-  figma?: { token: string };
+  agentRunner?: ProcessRunner;
 }
 
-/** Builds the MobPilot HTTP API around a DeviceEngine (does not listen). */
-export async function createServer(engine: DeviceEngine, opts: ServerOptions = {}): Promise<FastifyInstance> {
-  const app = Fastify({ logger: false });
+const LOCAL_ORIGIN = /^(https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?|file:\/\/|null)$/;
 
-  await app.register(cors, { origin: true });
+export interface MobPilotServer {
+  app: FastifyInstance;
+  ctx: ServerContext;
+}
+
+/** Builds the MobPilot HTTP API (does not listen). */
+export async function createServer(opts: ServerOptions): Promise<MobPilotServer> {
+  const app = Fastify({ logger: false, bodyLimit: 60 * 1024 * 1024 });
+  const store = new Store(opts.workspaceRoot);
+  const engine = opts.engine ?? new DeviceEngine();
+  const bus = new EventBus();
+  const live = new EventBus();
+  const recordings = new RecordingService(store, engine, live);
+  const audits = new AuditService({ store, engine, live });
+  const settings = new SettingsService(store, opts.secretCodec ?? plainCodec);
+
+  // Android SDK: settings override → env → common install locations.
+  const s0 = await settings.get();
+  setAndroidSdkRoot(s0.androidHome || androidSdkRoot() || guessAndroidHome());
+  const runtime: RuntimeEnv = { ...opts.runtime, androidHome: androidSdkRoot() };
+  runtime.javaHome ??= await detectJavaHome().catch(() => undefined);
+  settings.onChange((s) => {
+    setAndroidSdkRoot(s.androidHome || process.env['ANDROID_HOME'] || guessAndroidHome());
+    runtime.androidHome = androidSdkRoot();
+  });
+
+  const appium = new AppiumServer(runtime, s0.appiumPort);
+  const runs = new RunManager(store, runtime, appium, bus, (id, on) => engine.setShowTouches(id, on));
+  const agentOpts = opts.agent;
+  const agents = new AgentManager(store, async () => {
+    if (!agentOpts) return undefined;
+    const s = await settings.get();
+    return {
+      claudeBin: s.claudeBin?.trim() || agentOpts.defaultClaudeBin,
+      mcpServerPath: agentOpts.mcpServerPath,
+      mcpRuntimeCommand: agentOpts.mcpRuntimeCommand,
+      mcpEnv: { ...agentOpts.mcpRuntimeEnv, MOBPILOT_API: opts.apiBaseUrl, MOBPILOT_TOKEN: opts.token },
+      workspaceDir: join(opts.workspaceRoot, 'agent'),
+      model: s.agentModel?.trim() || undefined,
+    };
+  }, opts.agentRunner);
+  const webhooks = new WebhookStore(join(opts.workspaceRoot, 'webhooks.json'));
+
+  const ctx: ServerContext = {
+    engine, store, bus, live, recordings, audits, settings, runtime, appium, runs, agents, webhooks,
+    doctor: async () => {
+      const s = await settings.get();
+      return {
+        claudeBin: s.claudeBin?.trim() || agentOpts?.defaultClaudeBin || 'claude',
+        adbBin: sdkTool('adb'),
+        emulatorBin: sdkTool('emulator'),
+        androidHome: androidSdkRoot(),
+        nodeBin: runtime.nodeBin,
+        nodeEnv: runtime.nodeEnv ?? {},
+        runtimeDir: runtime.runtimeDir,
+      };
+    },
+  };
+
+  await app.register(cors, {
+    origin: (origin, cb) => cb(null, !origin || LOCAL_ORIGIN.test(origin)),
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+    allowedHeaders: ['content-type', 'x-mobpilot-token'],
+  });
+
+  // Every API call must carry the per-launch token: the server is reachable by
+  // any local process / web page, so the token is what keeps it private.
+  app.addHook('onRequest', async (req, reply) => {
+    if (req.method === 'OPTIONS' || req.url === '/api/v1/health') return;
+    const header = req.headers['x-mobpilot-token'];
+    const query = (req.query as Record<string, unknown> | undefined)?.['token'];
+    if (header !== opts.token && query !== opts.token) {
+      return reply.status(401).send({ error: 'missing or invalid MobPilot token' });
+    }
+  });
 
   app.setErrorHandler((err, _req, reply) => {
-    // Fastify 5 types the error param as `unknown`; narrow before reading fields.
+    const status = statusFor(err);
     const message = err instanceof Error ? err.message : String(err);
-    const name = err instanceof Error ? err.name : '';
-    // 400: invalid .mob script or bad path segment. 404: project/test not found.
-    let status = 500;
-    if (name === 'DslValidationError'
-        || name === 'InvalidSegmentError'
-        || name === 'ImageSizeMismatchError') {
-      status = 400;
-    } else if (name === 'TestNotFoundError') {
-      status = 404;
-    }
+    if (status >= 500) console.error('[mobpilot-api]', err);
     void reply.status(status).send({ error: message });
   });
 
-  const bus = new EventBus();
-  const stopFeeder = startDeviceFeeder(engine, bus, { watchIntervalMs: opts.watchIntervalMs });
-  app.addHook('onClose', async () => {
-    stopFeeder();
-  });
-
-  app.get('/api/v1/health', () => ({ status: 'ok' }));
-
-  // Serve a local file (e.g. a screenshot attachment referenced in a bug report).
-  // This intentionally allows any absolute path the server can read — MobPilot
-  // runs entirely on localhost so this is acceptable. We still set a sensible
-  // image content-type from the extension.
-  app.get<{ Querystring: { path?: string } }>('/api/v1/files', async (req, reply) => {
-    const path = req.query.path;
-    if (typeof path !== 'string' || path.trim().length === 0) {
-      return reply.status(400).send({ error: 'query param "path" is required' });
-    }
-    try {
-      const data = await readFile(path);
-      const ext = extname(path).toLowerCase();
-      const mime =
-        ext === '.png'  ? 'image/png'  :
-        ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' :
-        ext === '.gif'  ? 'image/gif'  :
-        ext === '.webp' ? 'image/webp' :
-        ext === '.mp4'  ? 'video/mp4'  :
-        ext === '.mov'  ? 'video/quicktime' :
-        'application/octet-stream';
-      return reply.type(mime).send(data);
-    } catch (e) {
-      return reply.status(404).send({ error: (e as Error).message });
-    }
-  });
-  registerDeviceRoutes(app, engine, bus);
-  registerEmulatorRoutes(app, engine);
-  registerStreamRoutes(app, engine, bus, opts);
-
-  const dslEngine = new DslEngine(engine);
-  const projectStore = new ProjectStore(opts.projectsRoot ?? './mobpilot-projects');
-  const reportStore = opts.reportsRoot ? new ReportStore(opts.reportsRoot) : undefined;
-  registerDslRoutes(app, dslEngine, projectStore, reportStore);
-  registerReportRoutes(app, reportStore);
-  registerAgentRoutes(app, opts.agent);
-
-  const figmaClient = opts.figma ? new FigmaClient(opts.figma.token) : undefined;
-  registerFigmaRoutes(app, engine, figmaClient);
+  registerSystemRoutes(app, ctx, opts.version ?? '0.0.0');
+  registerDeviceRoutes(app, ctx);
   registerMirrorRoutes(app);
+  registerProjectRoutes(app, ctx);
+  registerQaRoutes(app, ctx);
+  registerWebRoutes(app, ctx);
+  registerAgentRoutes(app, ctx);
+  registerAuditRoutes(app, ctx);
 
-  if (opts.scriptsRoot) {
-    registerScriptRoutes(app, { scriptsRoot: opts.scriptsRoot });
-  }
+  // Server-wide event stream (devices, runs, bugs) for live UI updates.
+  app.get('/api/v1/events', (req, reply) => {
+    reply.hijack();
+    const keepAlive = setInterval(() => { if (!reply.raw.writableEnded) reply.raw.write(': ping\n\n'); }, 20_000);
+    reply.raw.on('close', () => clearInterval(keepAlive));
+    void sendSse(reply, bus.watch());
+  });
 
-  if (opts.webhooksFile) {
-    const webhookStore = new WebhookStore(opts.webhooksFile);
-    registerWebhookRoutes(app, webhookStore);
-    const dispatcher = new WebhookDispatcher(bus, webhookStore);
-    const stopDispatcher = dispatcher.start();
-    app.addHook('onClose', async () => stopDispatcher());
-  }
+  /** Mirror overlays: agent/script actions and recording state (never sent to webhooks). */
+  app.get('/api/v1/live', (req, reply) => {
+    reply.hijack();
+    const keepAlive = setInterval(() => { if (!reply.raw.writableEnded) reply.raw.write(': ping\n\n'); }, 20_000);
+    reply.raw.on('close', () => clearInterval(keepAlive));
+    void sendSse(reply, live.watch());
+  });
 
-  return app;
+  // Device connect/disconnect → bus (feeds webhooks + the UI).
+  const ac = new AbortController();
+  void (async () => {
+    const watcher = new DeviceWatcher(() => engine.listDevices().catch(() => []), opts.watchIntervalMs ?? 2500);
+    const it = watcher.watch();
+    ac.signal.addEventListener('abort', () => { void it.return(undefined); });
+    for await (const ev of it) bus.publish(ev as unknown as { type: string; timestamp: string });
+  })();
+  const stopDispatcher = new WebhookDispatcher(bus, webhooks).start();
+
+  app.addHook('onClose', async () => {
+    ac.abort();
+    stopDispatcher();
+    agents.stopAll();
+    recordings.stopAll();
+    appium.stop();
+    await closeAllLiveBrowsers();
+  });
+
+  return { app, ctx };
 }
 
-/** Builds the server and binds it to 127.0.0.1:<port>. */
-export async function startServer(
-  engine: DeviceEngine,
-  port = 8686,
-  opts: ServerOptions = {},
-): Promise<FastifyInstance> {
-  const app = await createServer(engine, opts);
-  await app.listen({ host: '127.0.0.1', port });
-  return app;
+/** Builds the server and binds it to 127.0.0.1:<port> (0 = random free port). */
+export async function startServer(opts: Omit<ServerOptions, 'apiBaseUrl'> & { port: number }): Promise<MobPilotServer & { url: string }> {
+  // The MCP server needs the final URL; with port 0 we only know it after listen.
+  let base = `http://127.0.0.1:${opts.port}`;
+  const srv = await createServer({ ...opts, get apiBaseUrl() { return base; } } as ServerOptions);
+  await srv.app.listen({ host: '127.0.0.1', port: opts.port });
+  const addr = srv.app.server.address();
+  if (addr && typeof addr === 'object') base = `http://127.0.0.1:${addr.port}`;
+  return { ...srv, url: base };
 }

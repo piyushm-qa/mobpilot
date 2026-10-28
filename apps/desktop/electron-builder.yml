@@ -5,30 +5,36 @@ directories:
   output: dist
 files:
   - out/**
+  - package.json
 extraResources:
-  - from: ../../packages/mcp-server/dist
-    to: mcp-server
-    filter: ["**/*"]
+  - from: ../../packages/mcp-server/dist/bundle.mjs
+    to: mcp-server/bundle.mjs
+  - from: runtime
+    to: runtime
+    filter: ["**/*", "!package-lock.json"]
   - from: build/icon.png
     to: icon.png
+# The Playwright library launches Chromium from the shared ms-playwright cache;
+# keep its package outside the asar so its helper scripts can be executed.
+asarUnpack:
+  - "**/node_modules/playwright-core/**"
 
 linux:
-  # rpm dropped: needs system `rpmbuild`. Add back with `apt install rpm` on a build host.
   target: [AppImage, deb]
   category: Development
   maintainer: Tushar Pankhaniya <mobile@webmobtech.com>
-  synopsis: AI-driven mobile + web QA studio
+  synopsis: AI QA studio for Android apps and websites
   icon: build/icon.png
   description: |
-    MobPilot is a desktop QA studio that drives Android devices (via Maestro)
-    and web browsers (via Playwright) through end-to-end test flows with Claude
-    as its automation agent. Pair a device or pick a URL, hand it a Figma flow,
-    and let MobPilot walk the app while collecting screenshots, test cases, and
-    ClickUp-formatted bug reports.
+    MobPilot is a desktop QA studio. Claude reads your project documents,
+    asks you clarifying questions, plans the testing, explores your Android
+    app (Appium/UiAutomator2) or website (Playwright), writes test cases,
+    generates WebdriverIO and Playwright Test scripts, runs them, and files
+    bugs with screenshots to ClickUp or Jira.
   desktop:
     entry:
       Name: MobPilot
-      Comment: AI-driven mobile + web QA studio
+      Comment: AI QA studio for Android apps and websites
       Categories: Development;Utility
 
 win:
@@ -38,13 +44,12 @@ win:
     - target: portable
       arch: [x64]
   icon: build/icon.png
-  # Differentiate the two outputs — without this, the portable build overwrites
-  # the NSIS installer because both default to the same filename.
-  publisherName: WebMobTech
+  signtoolOptions:
+    publisherName: WebMobTech
 
 nsis:
-  oneClick: false                       # show installer pages (Choose dir, finish)
-  perMachine: false                     # per-user install — avoids UAC prompt
+  oneClick: false
+  perMachine: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true

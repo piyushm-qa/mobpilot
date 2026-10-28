@@ -1,4 +1,4 @@
-import type { AppInfo, Avd, BridgeStatus, Device, DeviceDetail, KeyCode, Point, UiNode } from '@mobpilot/shared';
+import type { AppInfo, Avd, Device, DeviceDetail, KeyCode, Point, UiNode } from '@mobpilot/shared';
 import type { LogLine, LogFilter, MetricSample } from '@mobpilot/shared';
 import { listAvds as listInstalledAvds, startEmulator as spawnEmulator } from './avd';
 import { AdbClient } from './adb/client';
@@ -10,20 +10,38 @@ import { KEYCODES, escapeInputText } from './parse/input';
 import { parseLogLine, matchesFilter } from './parse/logcat';
 import { parseCpuTotal, parseBattery, parseMeminfoTotal } from './parse/metrics';
 import { delay } from './util';
+import { ScreenRecorder } from './recorder';
+import { execFile } from 'node:child_process';
+import { join } from 'node:path';
+import { sdkTool } from './sdk';
 
 export class DeviceEngine {
-  private readonly bridges = new Map<string, boolean>();
+  readonly recorder: ScreenRecorder;
 
   constructor(
     private readonly adb: AdbClient = new AdbClient(),
     private readonly streamer: LineStreamer = spawnLines,
-  ) {}
+  ) {
+    this.recorder = new ScreenRecorder(adb);
+  }
+
+  /**
+   * Turns Android's "Show taps" developer setting on/off so every touch —
+   * agent, Appium script or user — is visible on the screen, mirror and
+   * recordings. Returns the previous value so callers can restore it.
+   */
+  async setShowTouches(id: string, on: boolean): Promise<boolean> {
+    const prev = (await this.adb.shell(id, ['settings', 'get', 'system', 'show_touches']).catch(() => '0')).trim() === '1';
+    if (prev !== on) await this.adb.shell(id, ['settings', 'put', 'system', 'show_touches', on ? '1' : '0']);
+    return prev;
+  }
 
   async listDevices(): Promise<Device[]> {
     return parseDevices(await this.adb.run(['devices', '-l']));
   }
 
   async getDevice(id: string): Promise<DeviceDetail> {
+    const listed = (await this.listDevices().catch(() => [])).find((d) => d.id === id);
     const props = parseGetprop(await this.adb.shell(id, ['getprop']));
     const size = parseWmSize(await this.adb.shell(id, ['wm', 'size']));
     const density = parseWmDensity(await this.adb.shell(id, ['wm', 'density']));
@@ -32,7 +50,7 @@ export class DeviceEngine {
       id,
       name: model,
       platform: 'android',
-      state: 'device',
+      state: listed?.state ?? 'device',
       isEmulator: id.startsWith('emulator-'),
       model,
       manufacturer: props.get('ro.product.manufacturer') ?? 'unknown',
@@ -46,9 +64,20 @@ export class DeviceEngine {
     return this.adb.shellRaw(id, ['screencap', '-p']);
   }
 
+  /** Raw UI hierarchy XML from uiautomator. */
+  async uiXml(id: string): Promise<string> {
+    return this.adb.shell(id, ['uiautomator', 'dump', '/dev/tty']);
+  }
+
   async uiTree(id: string): Promise<UiNode> {
-    const xml = await this.adb.shell(id, ['uiautomator', 'dump', '/dev/tty']);
-    return parseUiTree(xml);
+    return parseUiTree(await this.uiXml(id));
+  }
+
+  /** Package + activity currently in the foreground, when it can be determined. */
+  async currentActivity(id: string): Promise<{ packageName: string; activity: string } | null> {
+    const out = await this.adb.shell(id, ['dumpsys', 'activity', 'activities']);
+    const m = /(?:mResumedActivity|topResumedActivity|ResumedActivity)[^{]*\{[^ ]+ [^ ]+ ([\w.]+)\/([\w.$]+)/.exec(out);
+    return m ? { packageName: m[1]!, activity: m[2]! } : null;
   }
 
   async tap(id: string, x: number, y: number): Promise<void> {
@@ -71,13 +100,46 @@ export class DeviceEngine {
     await this.adb.shell(id, ['input', 'keyevent', String(KEYCODES[key])]);
   }
 
+  /** Installed packages; user-installed apps first and flagged `system: false`. */
   async listApps(id: string): Promise<AppInfo[]> {
-    const out = await this.adb.shell(id, ['pm', 'list', 'packages']);
-    return out
+    const parse = (out: string): string[] => out
       .split('\n')
       .map((l) => l.trim())
       .filter((l) => l.startsWith('package:'))
-      .map((l) => ({ packageName: l.slice('package:'.length) }));
+      .map((l) => l.slice('package:'.length));
+    const [all, user] = await Promise.all([
+      this.adb.shell(id, ['pm', 'list', 'packages']),
+      this.adb.shell(id, ['pm', 'list', 'packages', '-3']).catch(() => ''),
+    ]);
+    const third = new Set(parse(user));
+    return parse(all)
+      .map((packageName) => ({ packageName, system: !third.has(packageName) }))
+      .sort((a, b) => Number(a.system) - Number(b.system) || a.packageName.localeCompare(b.packageName));
+  }
+
+  /**
+   * Copies an installed app's APKs (base + splits) into `dir`, for the build audit.
+   * Uses its own generous timeout: a 100 MB pull over wireless adb takes minutes.
+   */
+  async pullPackage(id: string, pkg: string, dir: string): Promise<string[]> {
+    const out = await this.adb.shell(id, ['pm', 'path', pkg]);
+    const remote = out.split('\n').map((l) => l.trim()).filter((l) => l.startsWith('package:')).map((l) => l.slice(8));
+    if (!remote.length) throw new Error(`${pkg} is not installed on this device`);
+    const local: string[] = [];
+    for (const r of remote) {
+      const dest = join(dir, r.split('/').pop() ?? `part${local.length}.apk`);
+      await new Promise<void>((resolve, reject) => {
+        execFile(sdkTool('adb'), ['-s', id, 'pull', r, dest], { timeout: 15 * 60_000, windowsHide: true }, (err, _o, stderr) =>
+          (err ? reject(new Error(`adb pull failed: ${String(stderr).trim() || err.message}`)) : resolve()));
+      });
+      local.push(dest);
+    }
+    return local;
+  }
+
+  /** `dumpsys package <pkg>` (permission grants, versions, install info). */
+  async packageDump(id: string, pkg: string): Promise<string> {
+    return this.adb.shell(id, ['dumpsys', 'package', pkg]);
   }
 
   async installApp(id: string, apkPath: string): Promise<void> {
@@ -98,20 +160,6 @@ export class DeviceEngine {
     await this.adb.shell(id, ['am', 'force-stop', pkg]);
   }
 
-  async startBridge(id: string): Promise<BridgeStatus> {
-    await this.adb.shell(id, ['uiautomator', 'dump', '/dev/tty']);
-    this.bridges.set(id, true);
-    return { deviceId: id, ready: true };
-  }
-
-  stopBridge(id: string): void {
-    this.bridges.delete(id);
-  }
-
-  bridgeStatus(id: string): BridgeStatus {
-    return { deviceId: id, ready: this.bridges.get(id) ?? false };
-  }
-
   listAvds(): Promise<Avd[]> {
     return listInstalledAvds();
   }
@@ -130,6 +178,16 @@ export class DeviceEngine {
 
   async stopEmulator(id: string): Promise<void> {
     await this.adb.run(['-s', id, 'emu', 'kill']);
+  }
+
+  /** The last `lines` logcat lines (non-streaming), filtered. */
+  async recentLogs(id: string, lines = 300, filter: LogFilter = {}): Promise<LogLine[]> {
+    const out = await this.adb.run(['-s', id, 'logcat', '-d', '-v', 'threadtime', '-t', String(lines)]);
+    return out.split('\n').map(parseLogLine).filter((l): l is LogLine => l !== null && matchesFilter(l, filter));
+  }
+
+  async clearLogs(id: string): Promise<void> {
+    await this.adb.run(['-s', id, 'logcat', '-c']);
   }
 
   async *streamLogcat(id: string, filter: LogFilter = {}): AsyncGenerator<LogLine> {
