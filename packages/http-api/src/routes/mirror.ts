@@ -1,5 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 
 /**
  * Spawns scrcpy as a detached external window per device so the user sees a
@@ -15,12 +17,41 @@ import { spawn, type ChildProcess } from 'node:child_process';
 
 const running = new Map<string, ChildProcess>();
 
+/**
+ * Resolve scrcpy to an absolute path. On Windows, winget installs it behind a
+ * link in %LOCALAPPDATA%\Microsoft\WinGet\Links, which a GUI process started
+ * before the PATH change (or from Explorer) may not have on its PATH.
+ */
+function resolveScrcpyBin(): string {
+  const fromEnv = process.env['MOBPILOT_SCRCPY_BIN'];
+  if (fromEnv) return fromEnv;
+  if (process.platform === 'win32') {
+    const winget = join(process.env['LOCALAPPDATA'] ?? '', 'Microsoft', 'WinGet');
+    const wingetLink = join(winget, 'Links', 'scrcpy.exe');
+    if (existsSync(wingetLink)) return wingetLink;
+    // Without symlink privilege winget skips the link and only adds the
+    // package dir (Packages\Genymobile.scrcpy_*\scrcpy-win64-vX\) to PATH.
+    try {
+      const pkgs = join(winget, 'Packages');
+      for (const pkg of readdirSync(pkgs).filter((d) => d.startsWith('Genymobile.scrcpy_'))) {
+        for (const sub of readdirSync(join(pkgs, pkg))) {
+          const exe = join(pkgs, pkg, sub, 'scrcpy.exe');
+          if (existsSync(exe)) return exe;
+        }
+      }
+    } catch {
+      // no winget packages dir — fall through to PATH
+    }
+  }
+  return 'scrcpy';
+}
+
 function spawnScrcpy(deviceId: string, title: string): ChildProcess {
   // --no-audio: skip audio forwarding (faster startup, fewer perms needed)
   // --always-on-top: keep mirror visible alongside MobPilot
   // --window-title: identifiable in window managers
   const child = spawn(
-    'scrcpy',
+    resolveScrcpyBin(),
     [
       '-s', deviceId,
       '--no-audio',
