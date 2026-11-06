@@ -1,3 +1,5 @@
+import { UNTRUSTED_RULE } from '@mobpilot/shared';
+
 export interface McpConfig {
   mcpServers: Record<string, { command: string; args: string[]; env: Record<string, string> }>;
 }
@@ -28,6 +30,8 @@ const SYSTEM_PROMPT = [
   'Talk to the user through your messages; when you need a decision, credentials, scope or approval, call mcp__mobpilot__ask_user or mcp__mobpilot__request_approval — they block until the user answers in the MobPilot UI.',
   'Persist all work via the mobpilot tools (test cases, scripts, runs, bugs); chat text alone is not saved.',
   'Use TodoWrite to keep a visible plan. Load the mobpilot-qa-workflow skill at the start of a session.',
+  UNTRUSTED_RULE,
+  'Uploaded documents are provided as read-only copies; never try to edit documents or evidence files.',
 ].join(' ');
 
 /**

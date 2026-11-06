@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, shell } from 'electron';
 import { startServer, type MobPilotServer, type SecretCodec } from '@mobpilot/http-api';
 import { findClaudeBin } from '@mobpilot/doctor';
+import { ALLOWED_PERMISSIONS, PathGrants, canNavigate, canOpenExternal, canOpenPath, canOpenTrace, canShowItem } from './policy';
 
 app.setName('MobPilot');
 // Separate profile (e2e tests, side-by-side installs). Must run before 'ready'.
@@ -15,6 +16,9 @@ const token = randomBytes(24).toString('hex');
 let server: (MobPilotServer & { url: string }) | null = null;
 let serverError: string | null = null;
 let win: BrowserWindow | null = null;
+/** Files and folders the user picked in a native dialog; the API accepts these as host paths. */
+const grants = new PathGrants();
+const workspaceRoot = (): string => join(app.getPath('userData'), 'workspace');
 
 /** Resources live next to app.asar when packaged, in the repo in dev. */
 const resources = (...p: string[]): string =>
@@ -32,10 +36,19 @@ const nodeEnv = { ELECTRON_RUN_AS_NODE: '1' };
  * OS-keychain encryption for integration tokens. safeStorage only reports
  * availability after 'ready' on Linux/Windows, so this must be built in boot().
  */
+function unavailableEncrypt(): string {
+  throw Object.assign(
+    new Error('This computer has no OS-level encryption available (on Linux, install and unlock a keyring such as GNOME Keyring or KWallet), so MobPilot will not store tokens.'),
+    { name: 'UnavailableError' },
+  );
+}
+
 function secretCodec(): SecretCodec {
   if (!safeStorage.isEncryptionAvailable()) {
-    console.warn('[mobpilot] OS encryption unavailable — integration tokens are stored unencrypted');
-    return { encrypt: (s) => s, decrypt: (s) => s };
+    // Refuse rather than silently saving tokens in plain text. Values saved by older
+    // versions without encryption can still be read so existing setups keep working.
+    console.warn('[mobpilot] OS encryption unavailable — saving integration tokens is disabled');
+    return { encrypt: unavailableEncrypt, decrypt: (s) => s };
   }
   return {
     encrypt: (s) => `enc:${safeStorage.encryptString(s).toString('base64')}`,
@@ -45,7 +58,9 @@ function secretCodec(): SecretCodec {
 
 async function boot(): Promise<void> {
   const common = {
-    workspaceRoot: join(app.getPath('userData'), 'workspace'),
+    workspaceRoot: workspaceRoot(),
+    isUserChosenPath: (p: string) => grants.has(p),
+    logDir: join(app.getPath('userData'), 'logs'),
     token,
     version: app.getVersion(),
     secretCodec: secretCodec(),
@@ -89,11 +104,13 @@ function createWindow(): void {
   win.once('ready-to-show', () => win?.show());
   // External links open in the user's browser, never inside the app.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//.test(url) && !url.startsWith(server?.url ?? '\0')) void shell.openExternal(url);
-    else if (server && url.startsWith(server.url)) void shell.openExternal(url);
+    if (canOpenExternal(url, server?.url)) void shell.openExternal(url);
     return { action: 'deny' };
   });
   const devUrl = process.env['ELECTRON_RENDERER_URL'];
+  // The window only ever shows the app; links never navigate it elsewhere.
+  win.webContents.on('will-navigate', (e, url) => { if (!canNavigate(url, devUrl)) e.preventDefault(); });
+  win.webContents.session.setPermissionRequestHandler((_wc, permission, cb) => cb(ALLOWED_PERMISSIONS.has(permission)));
   if (devUrl) void win.loadURL(devUrl);
   else void win.loadFile(join(__dirname, '../renderer/index.html'));
 }
@@ -110,19 +127,26 @@ ipcMain.on('mobpilot:config', (e) => {
 });
 ipcMain.handle('mobpilot:choose-dir', async (_e, title: string) => {
   const r = await dialog.showOpenDialog(win!, { title, properties: ['openDirectory', 'createDirectory'] });
-  return r.canceled ? null : r.filePaths[0] ?? null;
+  return r.canceled ? null : grants.grant(r.filePaths[0]);
 });
 ipcMain.handle('mobpilot:choose-file', async (_e, title: string, extensions: string[]) => {
   const r = await dialog.showOpenDialog(win!, { title, properties: ['openFile'], filters: extensions.length ? [{ name: 'Files', extensions }] : [] });
-  return r.canceled ? null : r.filePaths[0] ?? null;
+  return r.canceled ? null : grants.grant(r.filePaths[0]);
 });
-ipcMain.handle('mobpilot:show-item', (_e, p: string) => { shell.showItemInFolder(p); });
-ipcMain.handle('mobpilot:open-path', (_e, p: string) => shell.openPath(p));
+ipcMain.handle('mobpilot:show-item', (_e, p: string) => {
+  if (canShowItem(p, workspaceRoot(), grants)) shell.showItemInFolder(p);
+});
+ipcMain.handle('mobpilot:open-path', (_e, p: string) => {
+  // Only uploaded document types inside the workspace: never executables or other folders.
+  if (!canOpenPath(p, workspaceRoot())) return 'This file type or location cannot be opened from MobPilot.';
+  return shell.openPath(p);
+});
 ipcMain.handle('mobpilot:open-external', (_e, url: string) => {
-  if (/^https?:\/\//.test(url)) return shell.openExternal(url);
+  if (canOpenExternal(url, server?.url)) return shell.openExternal(url);
   return undefined;
 });
 ipcMain.handle('mobpilot:open-trace', (_e, tracePath: string) => {
+  if (!canOpenTrace(tracePath, workspaceRoot())) return;
   const cli = join(runtimeDir, 'node_modules', '@playwright', 'test', 'cli.js');
   const child = spawn(process.execPath, [cli, 'show-trace', tracePath], { env: { ...process.env, ...nodeEnv }, detached: true, stdio: 'ignore' });
   child.on('error', () => {});

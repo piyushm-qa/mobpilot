@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { BUG_ACTIONS, BUG_CATEGORIES, LIMITS, type BugCategory, type StoredEvent } from '@mobpilot/shared';
 import type { ServerContext } from '../context';
 import { answerText } from '../services/questions';
+import { agentViewPaths, syncAgentView } from '../services/agent-view';
 import { Highlight, prepareBugDraft, resolveBugReview } from '../services/bugs';
 import { sendSse } from '../sse';
 import { HttpError, parse } from '../util';
@@ -116,13 +117,14 @@ export function registerAgentRoutes(app: FastifyInstance, ctx: ServerContext): v
     const [project, docs, cases, scripts, runs, bugs, audits] = await Promise.all([
       store.getProject(pid), store.docs.list(pid), store.testCases.list(pid), store.scripts.list(pid), store.runs.list(pid), store.bugs.list(pid), store.audits.list(pid),
     ]);
+    await syncAgentView(store, pid); // documents uploaded mid-session become readable too
     const audit = audits[0];
     const devices = project.platform === 'android' ? await ctx.engine.listDevices().catch(() => []) : [];
     return {
       project,
       selectedDevice: req.query.deviceId ?? null,
       devices,
-      documents: docs.map((d) => ({ name: d.name, kind: d.kind, path: d.path, textPath: d.textPath, sizeKb: Math.round(d.size / 1024) })),
+      documents: docs.map((d) => ({ name: d.name, kind: d.kind, ...agentViewPaths(store, d), sizeKb: Math.round(d.size / 1024) })),
       testCases: cases.map((c) => ({ code: c.code, title: c.title, priority: c.priority, status: c.status })),
       scripts: scripts.map((s) => ({ scriptId: s.id, name: s.name, version: s.version, entry: s.entry, files: Object.keys(s.files), covers: s.covers })),
       recentRuns: runs.slice(0, 5).map((r) => ({ runId: r.id, script: r.scriptName, status: r.status, passed: r.tests.filter((t) => t.status === 'passed').length, total: r.tests.length })),

@@ -9,6 +9,7 @@ import type { RunManager } from './services/runs';
 import type { SettingsService } from './services/settings';
 import type { RecordingService } from './services/recordings';
 import type { AuditService } from './services/audits';
+import type { HostPathPurpose } from './security/host-paths';
 
 export interface ServerContext {
   engine: DeviceEngine;
@@ -25,4 +26,8 @@ export interface ServerContext {
   agents: AgentManager;
   webhooks: WebhookStore;
   doctor: () => Promise<DoctorContext>;
+  /** Accepts a host path only inside the workspace or chosen by the user in a dialog (see security/host-paths). */
+  checkHostPath: (path: string, purpose: HostPathPurpose) => string;
+  /** fetch for calls to outside services (Jira, ClickUp, webhooks): https only, no metadata/link-local, timeout. */
+  safeFetch: typeof fetch;
 }

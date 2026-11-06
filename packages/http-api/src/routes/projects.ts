@@ -5,6 +5,7 @@ import { DOC_EXTENSIONS, LIMITS, type DocKind } from '@mobpilot/shared';
 import { closeLiveBrowser } from '@mobpilot/web-runner';
 import type { ServerContext } from '../context';
 import { HttpError, parse } from '../util';
+import { checkDocxArchive, detectDocType, downloadHeaders, maxBase64Length, withTimeout } from '../security/uploads';
 
 const ProjectBody = z.object({
   name: z.string().trim().min(1).max(LIMITS.projectName),
@@ -25,8 +26,9 @@ const MAX_DOC_BYTES = LIMITS.docBytes;
 async function extractText(name: string, mime: string, data: Buffer): Promise<string | undefined> {
   const lower = name.toLowerCase();
   if (lower.endsWith('.docx') || mime.includes('wordprocessingml')) {
+    checkDocxArchive(name, data);
     const mammoth = await import('mammoth');
-    const r = await mammoth.extractRawText({ buffer: data });
+    const r = await withTimeout(mammoth.extractRawText({ buffer: data }), 30_000, `Reading "${name}"`);
     return r.value;
   }
   if (lower.endsWith('.html') || lower.endsWith('.htm') || mime === 'text/html') {
@@ -103,11 +105,16 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ServerContext):
     const ext = (/\.[^.]+$/.exec(b.name.toLowerCase())?.[0] ?? '');
     if (ext === '.doc') throw new HttpError(400, `"${b.name}" is a legacy Word file — save it as .docx or PDF and upload again.`);
     if (!(DOC_EXTENSIONS as readonly string[]).includes(ext)) throw new HttpError(400, `"${b.name}": unsupported file type. Use ${DOC_EXTENSIONS.join(', ')}.`);
+    // Size is checked before decoding, so an oversized upload never gets expanded in memory.
+    const tooBig = (bytes: number) => new HttpError(413, `"${b.name}" is ${(bytes / 1048576).toFixed(1)} MB — documents are limited to 40 MB. Split it or export a smaller PDF.`);
+    if (b.base64.length > maxBase64Length(MAX_DOC_BYTES)) throw tooBig(Math.floor(b.base64.length * 3 / 4));
     const data = Buffer.from(b.base64, 'base64');
     if (data.length === 0) throw new HttpError(400, `"${b.name}" is empty.`);
-    if (data.length > MAX_DOC_BYTES) throw new HttpError(413, `"${b.name}" is ${(data.length / 1048576).toFixed(1)} MB — documents are limited to 40 MB. Split it or export a smaller PDF.`);
-    const text = await extractText(b.name, b.mime, data);
-    return store.addDoc(req.params.id, b.name, data, { mime: b.mime, kind: b.kind ?? guessKind(b.name), text });
+    if (data.length > MAX_DOC_BYTES) throw tooBig(data.length);
+    // The stored type comes from the checked content, not from what the client claimed.
+    const mime = detectDocType(b.name, ext, data);
+    const text = await extractText(b.name, mime, data);
+    return store.addDoc(req.params.id, b.name, data, { mime, kind: b.kind ?? guessKind(b.name), text });
   });
 
   app.put<{ Params: { id: string; docId: string } }>('/api/v1/projects/:id/docs/:docId', async (req) => {
@@ -122,6 +129,6 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ServerContext):
 
   app.get<{ Params: { id: string; docId: string } }>('/api/v1/projects/:id/docs/:docId/file', async (req, reply) => {
     const doc = await store.docs.get(req.params.id, req.params.docId);
-    return reply.type(doc.mime).header('content-disposition', `inline; filename="${encodeURIComponent(doc.name)}"`).send(createReadStream(doc.path));
+    return reply.headers(downloadHeaders(doc.name, doc.mime)).send(createReadStream(doc.path));
   });
 }

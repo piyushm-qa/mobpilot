@@ -162,11 +162,11 @@ export function registerQaRoutes(app: FastifyInstance, ctx: ServerContext): void
     if (system === 'clickup') {
       const token = await ctx.settings.secret('clickupToken');
       if (!token || !settings.clickup?.listId) throw new HttpError(400, 'Configure ClickUp in Settings → Integrations first.');
-      filed = await fileClickUpTask({ token, listId: settings.clickup.listId }, bug, attachments);
+      filed = await fileClickUpTask({ token, listId: settings.clickup.listId }, bug, attachments, ctx.safeFetch);
     } else {
       const token = await ctx.settings.secret('jiraToken');
       if (!token || !settings.jira?.baseUrl) throw new HttpError(400, 'Configure Jira in Settings → Integrations first.');
-      filed = await fileJiraIssue({ ...settings.jira, token }, bug, attachments);
+      filed = await fileJiraIssue({ ...settings.jira, token }, bug, attachments, ctx.safeFetch);
     }
     return store.bugs.update(req.params.pid, bug.id, (c) => ({ ...c, status: 'filed', external: { system, ...filed } }));
   });
@@ -198,7 +198,7 @@ export function registerQaRoutes(app: FastifyInstance, ctx: ServerContext): void
   });
 
   app.post<{ Params: { pid: string; id: string } }>('/api/v1/projects/:pid/scripts/:id/export', async (req) => {
-    const { dir } = parse(z.object({ dir: z.string().min(1) }), req.body);
+    const dir = ctx.checkHostPath(parse(z.object({ dir: z.string().min(1) }), req.body).dir, 'export-dir');
     const project = await store.getProject(req.params.pid);
     const s = await store.scripts.get(req.params.pid, req.params.id);
     const all = await store.scripts.list(req.params.pid);

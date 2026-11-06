@@ -3,6 +3,7 @@ import { mkdtemp, readFile, readdir, rm, mkdir, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { UNTRUSTED_RULE } from '@mobpilot/shared';
 import { parseAgentEvent } from './stream-json';
 import { buildClaudeArgs } from './config';
 import { startAgent } from './session';
@@ -51,6 +52,7 @@ describe('buildClaudeArgs', () => {
     expect(a[a.indexOf('--disallowedTools') + 1]).toContain('AskUserQuestion');
     expect(a.slice(-6)).toEqual(['--model', 'sonnet', '--add-dir', '/docs', '--resume', 'abc']);
     expect(buildClaudeArgs({ mcpConfigPath: '/m', allowBash: true }).join(' ')).toContain(',Bash');
+    expect(a[a.indexOf('--append-system-prompt') + 1]).toContain(UNTRUSTED_RULE);
   });
 });
 
@@ -66,6 +68,12 @@ describe('workspace', () => {
       expect(names).toContain('appium-script-author');
       const md = await readFile(join(dir, '.claude', 'skills', 'appium-script-author', 'SKILL.md'), 'utf8');
       expect(md.startsWith('---\nname: appium-script-author\n')).toBe(true);
+      // Every shipped skill and the workspace CLAUDE.md carry the untrusted-content rule.
+      for (const name of names) {
+        const skill = await readFile(join(dir, '.claude', 'skills', name, 'SKILL.md'), 'utf8');
+        expect(skill, name).toContain(UNTRUSTED_RULE);
+      }
+      expect(await readFile(join(dir, 'CLAUDE.md'), 'utf8')).toContain(UNTRUSTED_RULE);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

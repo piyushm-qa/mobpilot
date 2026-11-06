@@ -14,6 +14,7 @@ import { ScreenRecorder } from './recorder';
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { sdkTool } from './sdk';
+import { assertAvdName, assertPackageName, assertSerial } from './validate';
 
 export class DeviceEngine {
   readonly recorder: ScreenRecorder;
@@ -92,8 +93,16 @@ export class DeviceEngine {
     ]);
   }
 
+  /**
+   * Types text. A newline would end the device-side shell command and start a
+   * new one, so lines are typed separately with ENTER pressed between them.
+   */
   async inputText(id: string, text: string): Promise<void> {
-    await this.adb.shell(id, ['input', 'text', escapeInputText(text)]);
+    const lines = text.replace(/\0/g, '').split(/\r\n|\r|\n/);
+    for (let i = 0; i < lines.length; i++) {
+      if (i > 0) await this.pressKey(id, 'ENTER');
+      if (lines[i]) await this.adb.shell(id, ['input', 'text', escapeInputText(lines[i]!)]);
+    }
   }
 
   async pressKey(id: string, key: KeyCode): Promise<void> {
@@ -122,6 +131,8 @@ export class DeviceEngine {
    * Uses its own generous timeout: a 100 MB pull over wireless adb takes minutes.
    */
   async pullPackage(id: string, pkg: string, dir: string): Promise<string[]> {
+    assertSerial(id);
+    assertPackageName(pkg);
     const out = await this.adb.shell(id, ['pm', 'path', pkg]);
     const remote = out.split('\n').map((l) => l.trim()).filter((l) => l.startsWith('package:')).map((l) => l.slice(8));
     if (!remote.length) throw new Error(`${pkg} is not installed on this device`);
@@ -139,7 +150,7 @@ export class DeviceEngine {
 
   /** `dumpsys package <pkg>` (permission grants, versions, install info). */
   async packageDump(id: string, pkg: string): Promise<string> {
-    return this.adb.shell(id, ['dumpsys', 'package', pkg]);
+    return this.adb.shell(id, ['dumpsys', 'package', assertPackageName(pkg)]);
   }
 
   async installApp(id: string, apkPath: string): Promise<void> {
@@ -147,17 +158,17 @@ export class DeviceEngine {
   }
 
   async uninstallApp(id: string, pkg: string): Promise<void> {
-    await this.adb.run(['-s', id, 'uninstall', pkg]);
+    await this.adb.run(['-s', id, 'uninstall', assertPackageName(pkg)]);
   }
 
   async launchApp(id: string, pkg: string): Promise<void> {
     await this.adb.shell(id, [
-      'monkey', '-p', pkg, '-c', 'android.intent.category.LAUNCHER', '1',
+      'monkey', '-p', assertPackageName(pkg), '-c', 'android.intent.category.LAUNCHER', '1',
     ]);
   }
 
   async killApp(id: string, pkg: string): Promise<void> {
-    await this.adb.shell(id, ['am', 'force-stop', pkg]);
+    await this.adb.shell(id, ['am', 'force-stop', assertPackageName(pkg)]);
   }
 
   listAvds(): Promise<Avd[]> {
@@ -165,7 +176,7 @@ export class DeviceEngine {
   }
 
   startEmulator(name: string): void {
-    spawnEmulator(name);
+    spawnEmulator(assertAvdName(name));
   }
 
   async forwardPort(id: string, localPort: number, remotePort: number): Promise<void> {
@@ -191,7 +202,7 @@ export class DeviceEngine {
   }
 
   async *streamLogcat(id: string, filter: LogFilter = {}): AsyncGenerator<LogLine> {
-    const source = this.streamer(['-s', id, 'logcat', '-v', 'threadtime']);
+    const source = this.streamer(['-s', assertSerial(id), 'logcat', '-v', 'threadtime']);
     for await (const raw of source) {
       const line = parseLogLine(raw);
       if (line && matchesFilter(line, filter)) yield line;

@@ -24,6 +24,11 @@ import { RunManager } from './services/runs';
 import { plainCodec, SettingsService, type SecretCodec } from './services/settings';
 import { sendSse } from './sse';
 import { statusFor } from './util';
+import { loggerOptions } from './logging';
+import { makeHostPathCheck } from './security/host-paths';
+import { makeSafeFetch } from './security/outbound';
+import { redactSecrets } from '@mobpilot/shared';
+import { timingSafeEqual } from 'node:crypto';
 
 export interface ServerOptions {
   /** Root of MobPilot's data (projects, settings, agent workspace). */
@@ -45,6 +50,18 @@ export interface ServerOptions {
   apiBaseUrl: string;
   watchIntervalMs?: number;
   agentRunner?: ProcessRunner;
+  /** Folder for JSON request/error logs (one file per day, 14 days kept). Omit to disable logging. */
+  logDir?: string;
+  /** True when the user picked this path in a native dialog (desktop app). Other host paths must be in the workspace. */
+  isUserChosenPath?: (path: string) => boolean;
+}
+
+/** Constant-time token check (a plain !== leaks how many leading characters matched). */
+export function tokenMatches(candidate: unknown, token: string): boolean {
+  if (typeof candidate !== 'string') return false;
+  const a = Buffer.from(candidate);
+  const b = Buffer.from(token);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 const LOCAL_ORIGIN = /^(https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?|file:\/\/|null)$/;
@@ -56,7 +73,7 @@ export interface MobPilotServer {
 
 /** Builds the MobPilot HTTP API (does not listen). */
 export async function createServer(opts: ServerOptions): Promise<MobPilotServer> {
-  const app = Fastify({ logger: false, bodyLimit: 60 * 1024 * 1024 });
+  const app = Fastify({ logger: loggerOptions(opts.logDir), bodyLimit: 60 * 1024 * 1024 });
   const store = new Store(opts.workspaceRoot);
   const engine = opts.engine ?? new DeviceEngine();
   const bus = new EventBus();
@@ -91,9 +108,12 @@ export async function createServer(opts: ServerOptions): Promise<MobPilotServer>
     };
   }, opts.agentRunner);
   const webhooks = new WebhookStore(join(opts.workspaceRoot, 'webhooks.json'));
+  const safeFetch = makeSafeFetch();
 
   const ctx: ServerContext = {
     engine, store, bus, live, recordings, audits, settings, runtime, appium, runs, agents, webhooks,
+    checkHostPath: makeHostPathCheck(opts.workspaceRoot, opts.isUserChosenPath),
+    safeFetch,
     doctor: async () => {
       const s = await settings.get();
       return {
@@ -120,16 +140,27 @@ export async function createServer(opts: ServerOptions): Promise<MobPilotServer>
     if (req.method === 'OPTIONS' || req.url === '/api/v1/health') return;
     const header = req.headers['x-mobpilot-token'];
     const query = (req.query as Record<string, unknown> | undefined)?.['token'];
-    if (header !== opts.token && query !== opts.token) {
+    if (!tokenMatches(header, opts.token) && !tokenMatches(query, opts.token)) {
       return reply.status(401).send({ error: 'missing or invalid MobPilot token' });
     }
   });
 
-  app.setErrorHandler((err, _req, reply) => {
+  app.setErrorHandler((err, req, reply) => {
     const status = statusFor(err);
     const message = err instanceof Error ? err.message : String(err);
-    if (status >= 500) console.error('[mobpilot-api]', err);
-    void reply.status(status).send({ error: message });
+    const secrets = [opts.token];
+    if (status >= 500) {
+      const detail = { name: err instanceof Error ? err.name : 'Error', message: redactSecrets(message, secrets), stack: redactSecrets(err instanceof Error ? err.stack ?? '' : '', secrets) };
+      if (opts.logDir) req.log.error({ err: detail }, 'request failed');
+      else console.error('[mobpilot-api]', detail.message);
+    }
+    // Unexpected failures (plain 500) don't echo internals to the caller; known
+    // error types (adb 502, unavailable 503, 4xx) keep their user-facing message.
+    if (status === 500) {
+      void reply.status(500).send({ error: 'Internal error. Details are in the MobPilot log.', requestId: req.id });
+      return;
+    }
+    void reply.status(status).send({ error: redactSecrets(message, secrets) });
   });
 
   registerSystemRoutes(app, ctx, opts.version ?? '0.0.0');
@@ -165,7 +196,7 @@ export async function createServer(opts: ServerOptions): Promise<MobPilotServer>
     ac.signal.addEventListener('abort', () => { void it.return(undefined); });
     for await (const ev of it) bus.publish(ev as unknown as { type: string; timestamp: string });
   })();
-  const stopDispatcher = new WebhookDispatcher(bus, webhooks).start();
+  const stopDispatcher = new WebhookDispatcher(bus, webhooks, { fetchImpl: safeFetch }).start();
 
   app.addHook('onClose', async () => {
     ac.abort();

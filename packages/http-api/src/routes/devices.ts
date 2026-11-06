@@ -163,7 +163,7 @@ export function registerDeviceRoutes(app: FastifyInstance, ctx: ServerContext): 
   app.get<{ Params: { id: string } }>('/api/v1/devices/:id/apps', (req) => engine.listApps(req.params.id));
   app.post<{ Params: { id: string } }>('/api/v1/devices/:id/apps', async (req) => {
     const { apkPath } = parse(z.object({ apkPath: z.string().min(1) }), req.body);
-    await engine.installApp(req.params.id, apkPath);
+    await engine.installApp(req.params.id, ctx.checkHostPath(apkPath, 'apk'));
     return { ok: true };
   });
   app.post<{ Params: { id: string; pkg: string } }>('/api/v1/devices/:id/apps/:pkg/launch', async (req) => {

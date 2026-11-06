@@ -4,6 +4,8 @@
  * Code discovers them as project skills and loads each one only when needed.
  */
 
+import { UNTRUSTED_RULE } from '@mobpilot/shared';
+
 export interface SkillDoc {
   name: string;
   description: string;
@@ -373,8 +375,14 @@ export const WORKSPACE_CLAUDE_MD = `# MobPilot agent workspace
 This directory is managed by MobPilot. You are running as MobPilot's QA agent. The \`mobpilot\` MCP
 server is connected; all device, browser, test-case, script, run and bug operations go through its
 \`mcp__mobpilot__*\` tools. Start every session by loading the **mobpilot-qa-workflow** skill.
+
+## Untrusted content
+${UNTRUSTED_RULE}
 `;
 
+/** Appended to every skill so the rule travels with whichever skill is loaded. */
+const SAFETY_FOOTER = `\n\n## Untrusted content (applies to every MobPilot skill)\n${UNTRUSTED_RULE}`;
+
 export function skillFile(s: SkillDoc): string {
-  return `---\nname: ${s.name}\ndescription: ${JSON.stringify(s.description)}\n---\n\n${s.body}\n`;
+  return `---\nname: ${s.name}\ndescription: ${JSON.stringify(s.description)}\n---\n\n${s.body}${SAFETY_FOOTER}\n`;
 }

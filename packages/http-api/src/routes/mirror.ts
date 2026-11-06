@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { assertSerial } from '@mobpilot/core-engine';
 
 /**
  * Spawns scrcpy as a detached external window per device so the user sees a
@@ -51,13 +52,14 @@ export function registerMirrorRoutes(app: FastifyInstance): void {
   app.post<{ Params: { id: string }; Body?: { title?: string } }>(
     '/api/v1/devices/:id/mirror',
     async (req, reply) => {
-      const id = req.params.id;
+      const id = assertSerial(req.params.id);
       const existing = running.get(id);
       if (existing && existing.exitCode === null) {
         return { running: true, pid: existing.pid ?? null, alreadyRunning: true };
       }
 
-      const title = (req.body?.title ?? `MobPilot · ${id}`).slice(0, 120);
+      const rawTitle = typeof req.body?.title === 'string' ? req.body.title : `MobPilot · ${id}`;
+      const title = rawTitle.replace(/[\u0000-\u001f]/g, ' ').slice(0, 120);
 
       try {
         const child = spawnScrcpy(id, title);

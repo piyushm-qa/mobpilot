@@ -4,6 +4,7 @@ import { closeLiveBrowser, liveBrowser } from '@mobpilot/web-runner';
 import type { ServerContext } from '../context';
 import { parse } from '../util';
 import { actionSource } from './devices';
+import { checkNavigationUrl } from '../security/url-policy';
 
 const Target = z.object({
   role: z.string().optional(), name: z.string().optional(), label: z.string().optional(), placeholder: z.string().optional(),
@@ -41,7 +42,8 @@ export function registerWebRoutes(app: FastifyInstance, ctx: ServerContext): voi
     const { url } = parse(z.object({ url: z.string().min(1) }), req.body);
     const b = await browser(req.params.pid);
     const base = (await ctx.store.getProject(req.params.pid)).startUrl;
-    await b.goto(/^https?:\/\//.test(url) || !base ? url : new URL(url, base).toString());
+    const absolute = /^[a-z][a-z0-9+.-]*:/i.test(url) || !base ? url : new URL(url, base).toString();
+    await b.goto(checkNavigationUrl(absolute, base));
     return state(req.params.pid);
   });
 

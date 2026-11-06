@@ -30,7 +30,9 @@ export function registerAuditRoutes(app: FastifyInstance, ctx: ServerContext): v
   });
   app.post<P>('/api/v1/projects/:id/audits', async (req, reply) => {
     await store.getProject(req.params.id);
-    const job = audits.start(req.params.id, parse(StartInput, req.body ?? {}));
+    const input = parse(StartInput, req.body ?? {});
+    if (input.apkPath) input.apkPath = ctx.checkHostPath(input.apkPath, 'apk');
+    const job = audits.start(req.params.id, input);
     return reply.code(202).send(job);
   });
   app.get<P>('/api/v1/projects/:id/audits/:aid', (req) => store.audits.get(req.params.id, req.params.aid));

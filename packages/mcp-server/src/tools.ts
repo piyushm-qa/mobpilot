@@ -1,5 +1,6 @@
 import { z, type ZodRawShape } from 'zod';
 import type { ApiClient } from './api-client.js';
+import { wrapUntrusted } from './untrusted.js';
 
 export interface McpContent { type: 'text' | 'image'; text?: string; data?: string; mimeType?: string }
 export interface McpResult { content: McpContent[]; isError?: boolean }
@@ -23,6 +24,10 @@ export interface ToolScope {
 const text = (value: unknown): McpResult => ({
   content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 1) }],
 });
+
+/** Text that came from the app, a web page, logs or a build file: wrapped so the agent treats it as data. */
+const outside = (source: string, value: unknown): McpResult =>
+  text(wrapUntrusted(source, typeof value === 'string' ? value : JSON.stringify(value, null, 1)));
 
 const enc = encodeURIComponent;
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -84,7 +89,7 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
       handler: async (a) => {
         if (isWeb) return text('Build audits are for Android apps; this is a web project.');
         const r = await api.call<{ text: string }>('GET', `/mcp/audit?projectId=${enc(scope.projectId)}${a.refresh ? '&refresh=1' : ''}${device ? `&deviceId=${enc(device)}` : ''}`);
-        return text(r.text);
+        return outside('build-audit', r.text);
       },
     },
     {
@@ -299,10 +304,10 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
         ...ON,
       },
       handler: async (a) => {
-        if (onWeb(a)) return text(await api.call('GET', `${w}/console`));
+        if (onWeb(a)) return outside('browser-console', await api.call('GET', `${w}/console`));
         const q = new URLSearchParams({ lines: String(a.lines ?? 300), ...(a.level ? { level: String(a.level) } : {}), ...(a.contains ? { message: String(a.contains) } : {}) });
         const logs = await api.call<{ timestamp: string; level: string; tag: string; message: string }[]>('GET', `${await d()}/logs/recent?${q}`);
-        return text(logs.map((l) => `${l.timestamp} ${l.level} ${l.tag}: ${l.message}`).join('\n') || '(no matching log lines)');
+        return outside('logcat', logs.map((l) => `${l.timestamp} ${l.level} ${l.tag}: ${l.message}`).join('\n') || '(no matching log lines)');
       },
     },
   ];
@@ -315,7 +320,7 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
         inputShape: {},
         handler: async () => {
           const r = await api.call<{ url: string; title: string; snapshot: string }>('GET', `${w}/snapshot`);
-          return text(`URL: ${r.url}\nTitle: ${r.title}\n\n${r.snapshot}`);
+          return outside('web-page', `URL: ${r.url}\nTitle: ${r.title}\n\n${r.snapshot}`);
         },
       },
       {
@@ -336,7 +341,7 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
         },
         handler: async (a) => {
           const { action, value, ...target } = a;
-          return text(await api.call('POST', `${w}/act`, { action, value, target }));
+          return outside('web-page', await api.call('POST', `${w}/act`, { action, value, target }));
         },
       },
       {
@@ -396,7 +401,7 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
         name: 'get_ui_tree',
         description: 'Compact outline of the current screen: every meaningful element with text/desc/id, tap coordinates (@x,y) and its best Appium locator (→ ~a11y / id= / android=). Use it before tapping and when writing locators.',
         inputShape: {},
-        handler: async () => text((await api.call<{ text: string }>('GET', `${await d()}/ui-tree?format=compact`)).text),
+        handler: async () => outside('app-screen', (await api.call<{ text: string }>('GET', `${await d()}/ui-tree?format=compact`)).text),
       },
       {
         name: 'check_locator',

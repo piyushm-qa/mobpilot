@@ -645,3 +645,5 @@ export interface BuildAudit {
   /** Rule-set date, so readers know how current the store rules are. */
   rulesAsOf: string;
 }
+export { wrapUntrusted, UNTRUSTED_RULE } from './untrusted';
+export { redactSecrets, redactUrl } from './redact';

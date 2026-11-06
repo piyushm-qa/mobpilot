@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
@@ -6,6 +6,8 @@ export interface WebhookRegistration {
   id: string;
   url: string;
   headers?: Record<string, string>;
+  /** HMAC-SHA256 key for the x-mobpilot-signature header (registrations made before signing have none). */
+  secret?: string;
   savedAt: string;
 }
 
@@ -33,6 +35,7 @@ export class WebhookStore {
       id: randomUUID(),
       url,
       ...(headers ? { headers } : {}),
+      secret: randomBytes(32).toString('hex'),
       savedAt: new Date().toISOString(),
     };
     list.push(record);

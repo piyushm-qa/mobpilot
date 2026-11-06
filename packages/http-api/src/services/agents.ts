@@ -3,6 +3,7 @@ import { buildRunPrompt, startAgent, type AgentConfig, type AgentSession, type P
 import { now, type Store } from '@mobpilot/store';
 import { Hub } from './hub';
 import { QuestionBroker } from './questions';
+import { syncAgentView } from './agent-view';
 
 interface Live {
   agent: AgentSession;
@@ -94,7 +95,8 @@ export class AgentManager {
     const agent = await startAgent(config, {
       prompt,
       resume,
-      addDirs: [this.store.docsDir(session.projectId), this.store.artifactsDir(session.projectId)],
+      // Read-only copies of the documents only; originals and evidence stay out of reach.
+      addDirs: [await syncAgentView(this.store, session.projectId)],
       sessionEnv: {
         MOBPILOT_PROJECT_ID: session.projectId,
         MOBPILOT_SESSION_ID: session.id,

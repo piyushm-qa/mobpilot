@@ -5,6 +5,7 @@ import { setAndroidSdkRoot } from '@mobpilot/core-engine';
 import { testClickUp, testJira } from '@mobpilot/integrations';
 import type { ServerContext } from '../context';
 import { parse } from '../util';
+import { checkOutboundUrl } from '../security/outbound';
 
 const SettingsPatch = z.object({
   claudeBin: z.string().max(500).optional(),
@@ -14,7 +15,8 @@ const SettingsPatch = z.object({
   onboardingDone: z.boolean().optional(),
   clickup: z.object({ listId: z.string().max(100) }).optional(),
   jira: z.object({
-    baseUrl: z.string().url().or(z.literal('')), email: z.string().max(200),
+    // https only: the API token is sent to this address.
+    baseUrl: z.string().url().refine((u) => u.startsWith('https://'), 'Jira site must start with https://').or(z.literal('')), email: z.string().max(200),
     projectKey: z.string().max(50), issueType: z.string().max(50),
   }).optional(),
 }).strict();
@@ -57,19 +59,21 @@ export function registerSystemRoutes(app: FastifyInstance, ctx: ServerContext, v
     if (system === 'clickup') {
       const token = await ctx.settings.secret('clickupToken');
       if (!token || !s.clickup?.listId) return { ok: false, message: 'Add a ClickUp API token and list id first.' };
-      try { return { ok: true, message: await testClickUp(token, s.clickup.listId) }; }
+      try { return { ok: true, message: await testClickUp(token, s.clickup.listId, ctx.safeFetch) }; }
       catch (e) { return { ok: false, message: (e as Error).message }; }
     }
     const token = await ctx.settings.secret('jiraToken');
     if (!token || !s.jira?.baseUrl) return { ok: false, message: 'Add Jira site, email, API token and project key first.' };
-    try { return { ok: true, message: await testJira({ ...s.jira, token }) }; }
+    try { return { ok: true, message: await testJira({ ...s.jira, token }, ctx.safeFetch) }; }
     catch (e) { return { ok: false, message: (e as Error).message }; }
   });
 
   // Webhooks: generic JSON POST on run.finished / bug.created / device events.
-  app.get('/api/v1/webhooks', async () => ctx.webhooks.list());
+  // Signing secrets and custom header values are never listed; the secret is shown once, on registration.
+  app.get('/api/v1/webhooks', async () => (await ctx.webhooks.list()).map(({ secret: _s, headers, ...r }) => ({ ...r, headerNames: Object.keys(headers ?? {}) })));
   app.post('/api/v1/webhooks', async (req) => {
     const { url } = parse(z.object({ url: z.string().url().max(2000) }), req.body);
+    checkOutboundUrl(url);
     return ctx.webhooks.register(url);
   });
   app.delete<{ Params: { id: string } }>('/api/v1/webhooks/:id', async (req) => ({ removed: await ctx.webhooks.remove(req.params.id) }));

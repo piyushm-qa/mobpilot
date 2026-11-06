@@ -1,16 +1,23 @@
 import { type AdbRunner, execAdbRunner } from './exec';
+import { assertSerial } from '../validate';
+
+/** Validates the serial in `-s <serial> …` argument lists before they reach adb. */
+function checked(args: string[]): string[] {
+  if (args[0] === '-s') assertSerial(args[1] ?? '');
+  return args;
+}
 
 export class AdbClient {
   constructor(private readonly runner: AdbRunner = execAdbRunner) {}
 
   /** Run `adb <args>`, return stdout as text. */
   async run(args: string[]): Promise<string> {
-    return (await this.runner(args)).toString('utf8');
+    return (await this.runner(checked(args))).toString('utf8');
   }
 
   /** Run `adb <args>`, return stdout as raw bytes. */
   runRaw(args: string[]): Promise<Buffer> {
-    return this.runner(args);
+    return this.runner(checked(args));
   }
 
   /** Run `adb -s <serial> shell <cmd...>`, return text. */
