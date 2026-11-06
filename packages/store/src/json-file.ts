@@ -1,12 +1,41 @@
+import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile, readdir, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+
+/** Windows reports these while another handle briefly holds the target (a concurrent rename, a reader, antivirus). */
+const TRANSIENT_RENAME_ERRORS = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const RENAME_ATTEMPTS = 12; // ~2 s in total with the backoff below
+
+/** Renames, retrying briefly on transient Windows lock errors. */
+export async function renameWithRetry(
+  from: string,
+  to: string,
+  doRename: (a: string, b: string) => Promise<void> = rename,
+): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await doRename(from, to);
+      return;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code ?? '';
+      if (!TRANSIENT_RENAME_ERRORS.has(code) || attempt >= RENAME_ATTEMPTS) throw e;
+      await new Promise((r) => setTimeout(r, Math.min(5 * 2 ** attempt, 400)));
+    }
+  }
+}
 
 /** Atomic JSON write: temp file + rename, so a crash never leaves a half file. */
 export async function writeJson(path: string, value: unknown): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
+  // Unique per write: two writes in the same millisecond must not share a temp file.
+  const tmp = `${path}.${process.pid}.${Date.now()}.${randomBytes(4).toString('hex')}.tmp`;
   await writeFile(tmp, JSON.stringify(value, null, 2), 'utf8');
-  await rename(tmp, path);
+  try {
+    await renameWithRetry(tmp, path);
+  } catch (e) {
+    await rm(tmp, { force: true }).catch(() => undefined);
+    throw e;
+  }
 }
 
 export async function readJson<T>(path: string): Promise<T | undefined> {

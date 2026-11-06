@@ -1,5 +1,9 @@
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { runChecks, type Exec } from './index';
+
+// Paths are built with the platform's separator, like the code under test does.
+const javaBin = join('/jdk', 'bin', process.platform === 'win32' ? 'java.exe' : 'java');
 
 const fakeExec = (routes: Record<string, { ok: boolean; stdout?: string; stderr?: string }>): Exec =>
   async (cmd, args) => {
@@ -25,7 +29,7 @@ describe('doctor', () => {
         'adb devices': { ok: true, stdout: 'List of devices attached\nemulator-5554\tdevice\n' },
         'emulator -list-avds': { ok: true, stdout: 'Pixel_8\n' },
         java: { ok: true, stderr: 'openjdk version "21.0.1"\n    java.home = /jdk\n' },
-        '/jdk/bin/java -version': { ok: true, stderr: 'openjdk version "21.0.1"' },
+        [`${javaBin} -version`]: { ok: true, stderr: 'openjdk version "21.0.1"' },
         'scrcpy --version': { ok: true, stdout: 'scrcpy 2.4' },
       }),
     });
@@ -66,10 +70,10 @@ describe('auto-detection', () => {
   it('reads ANDROID_HOME from shell profiles, expanding ~ and $HOME', async () => {
     const { sdkFromShellProfiles } = await import('./index');
     const files: Record<string, string> = {
-      '/h/.bashrc': '# sdk\nexport ANDROID_HOME="$HOME/WMT/Software/Android/Sdk"\nexport PATH=$PATH:$ANDROID_HOME/platform-tools\n',
+      [join('/h', '.bashrc')]: '# sdk\nexport ANDROID_HOME="$HOME/WMT/Software/Android/Sdk"\nexport PATH=$PATH:$ANDROID_HOME/platform-tools\n',
     };
     expect(sdkFromShellProfiles('/h', (p) => files[p])).toBe('/h/WMT/Software/Android/Sdk');
-    expect(sdkFromShellProfiles('/h', (p) => (p === '/h/.zshrc' ? 'ANDROID_SDK_ROOT=~/sdk' : undefined))).toBe('/h/sdk');
+    expect(sdkFromShellProfiles('/h', (p) => (p === join('/h', '.zshrc') ? 'ANDROID_SDK_ROOT=~/sdk' : undefined))).toBe('/h/sdk');
     expect(sdkFromShellProfiles('/h', () => undefined)).toBeUndefined();
   });
 

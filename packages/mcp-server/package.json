@@ -7,7 +7,7 @@
   "bin": { "mobpilot-mcp": "./dist/index.js" },
   "scripts": {
     "build": "tsc -p tsconfig.json && npm run bundle",
-    "bundle": "esbuild dist/index.js --bundle --format=esm --platform=node --outfile=dist/bundle.mjs '--external:node:*'"
+    "bundle": "esbuild dist/index.js --bundle --format=esm --platform=node --outfile=dist/bundle.mjs \"--external:node:*\""
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.0.0",
