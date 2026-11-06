@@ -62,6 +62,44 @@ describe('MCP tools', () => {
     expect(out).toContain('screenshot artifact: art_9');
   });
 
+  it('gives app + web panel projects both tool sets, routed by `on`', async () => {
+    const { api, calls } = fakeApi({
+      'POST /web/prj_1/screenshot': { artifact: { id: 'art_w' }, base64: '' },
+      'POST /devices/emu/screenshot': { artifact: { id: 'art_a' }, base64: '' },
+      'GET /projects/prj_1/scripts/scr_w': { framework: 'playwright' },
+      'POST /projects/prj_1/scripts/scr_w/run': { id: 'run_1', status: 'passed', tests: [], output: '' },
+    });
+    const tools = buildTools(api, { ...scope, deviceId: undefined, webPanel: true });
+    const names = tools.map((t) => t.name);
+    expect(names).toEqual(expect.arrayContaining(['tap', 'get_ui_tree', 'web_snapshot', 'web_act']));
+    const shot = tools.find((t) => t.name === 'screenshot')!;
+    await shot.handler({ on: 'web' });
+    expect(calls.at(-1)).toMatch(/^POST \/web\/prj_1\/screenshot/);
+    // Playwright scripts run without asking for a device.
+    await tools.find((t) => t.name === 'run_script')!.handler({ scriptId: 'scr_w' });
+    expect(calls.at(-1)).toBe('POST /projects/prj_1/scripts/scr_w/run {}');
+    // Plain Android projects ignore `on` and keep the app-only tool set.
+    const plain = buildTools(api, scope);
+    expect(plain.map((t) => t.name)).not.toContain('web_act');
+    await plain.find((t) => t.name === 'screenshot')!.handler({ on: 'web' });
+    expect(calls.at(-1)).toMatch(/^POST \/devices\/emu\/screenshot/);
+  });
+
+  it('run_script attaches to its own run when one is already going', async () => {
+    let polls = 0;
+    const { api, calls } = fakeApi({
+      'GET /projects/prj_1/scripts/scr_1': { framework: 'playwright' },
+      'POST /projects/prj_1/scripts/scr_1/run': () => { throw new Error('409: Another run (run_old) is already using web prj_1. Wait for it or cancel it.'); },
+      'GET /projects/prj_1/runs/run_old': () => (++polls < 2
+        ? { id: 'run_old', scriptId: 'scr_1', status: 'running', tests: [], output: '' }
+        : { id: 'run_old', scriptId: 'scr_1', status: 'passed', durationMs: 1000, tests: [{ title: 'TC_A_001', status: 'passed' }], output: '' }),
+    });
+    const tool = buildTools(api, { ...scope, platform: 'web' }).find((t) => t.name === 'run_script')!;
+    const out = (await tool.handler({ scriptId: 'scr_1' })).content[0]!.text!;
+    expect(out).toContain('Run run_old: PASSED');
+    expect(calls.filter((c) => c.startsWith('GET /projects/prj_1/runs/run_old')).length).toBe(2);
+  }, 10_000);
+
   it('asks for a device when several are connected', async () => {
     const { api } = fakeApi({ 'GET /devices': [{ id: 'a', state: 'device' }, { id: 'b', state: 'device' }] });
     const tool = buildTools(api, { ...scope, deviceId: undefined }).find((t) => t.name === 'get_ui_tree')!;

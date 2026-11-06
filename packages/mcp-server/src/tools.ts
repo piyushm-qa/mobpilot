@@ -15,6 +15,8 @@ export interface ToolScope {
   projectId: string;
   sessionId: string;
   platform: 'android' | 'web';
+  /** Android project that also has a web app (admin panel): both tool sets are exposed. */
+  webPanel?: boolean;
   deviceId?: string;
 }
 
@@ -48,6 +50,10 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
   const d = async (): Promise<string> => `/devices/${enc(await requireDevice())}`;
   const w = `/web/${enc(scope.projectId)}`;
   const isWeb = scope.platform === 'web';
+  const dual = !isWeb && !!scope.webPanel;
+  // Tools that work on either screen take `on` in dual projects; default is the app.
+  const ON: ZodRawShape = dual ? { on: z.enum(['app', 'web']).optional().describe('"web" = the admin/web panel in the browser; default "app" = the Android app') } : {};
+  const onWeb = (a: Record<string, unknown>): boolean => isWeb || (dual && a.on === 'web');
 
   const ask = async (body: Record<string, unknown>, endpoint = '/mcp/ask'): Promise<McpResult> => {
     const { questionId } = await api.call<{ questionId: string }>('POST', endpoint, { projectId: scope.projectId, sessionId: scope.sessionId, ...body });
@@ -186,15 +192,19 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
         }).optional().describe('The element or area the bug is about. Omit only when the whole screen is the problem.'),
         video: z.string().optional().describe('artifact id from stop_recording'),
         attachments: z.array(z.string()).optional().describe('extra artifact ids (more screenshots)'),
+        ...ON,
       },
-      handler: async (a) => ask({ ...a, deviceId: isWeb ? undefined : device }, '/mcp/bug'),
+      handler: async ({ on: _on, ...a }) => {
+        const web = isWeb || (dual && _on === 'web');
+        return ask({ ...a, deviceId: web ? undefined : device, ...(dual ? { surface: web ? 'web' : 'app' } : {}) }, '/mcp/bug');
+      },
     },
     {
       name: 'start_recording',
       description: 'Start a screen recording (Android MP4 / browser WebM, max 3 min) to capture a bug that needs motion. Taps are shown on screen while recording. Then reproduce the bug and call stop_recording. Do not record static UI bugs — a screenshot is enough.',
-      inputShape: { label: z.string().optional().describe('e.g. "Checkout spinner never ends"') },
+      inputShape: { label: z.string().optional().describe('e.g. "Checkout spinner never ends"'), ...ON },
       handler: async (a) => {
-        if (isWeb) await api.call('POST', `${w}/recording`, { label: a.label });
+        if (onWeb(a)) await api.call('POST', `${w}/recording`, { label: a.label });
         else await api.call('POST', `${await d()}/recording`, { projectId: scope.projectId, label: a.label });
         return text('Recording started. Reproduce the bug now, then call stop_recording.');
       },
@@ -202,9 +212,9 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
     {
       name: 'stop_recording',
       description: 'Stop the screen recording and save it. Returns the video artifact id to pass to report_bug as `video`.',
-      inputShape: {},
-      handler: async () => {
-        const r = await api.call<{ artifact: { id: string } }>('DELETE', isWeb ? `${w}/recording` : `${await d()}/recording`);
+      inputShape: { ...ON },
+      handler: async (a) => {
+        const r = await api.call<{ artifact: { id: string } }>('DELETE', onWeb(a) ? `${w}/recording` : `${await d()}/recording`);
         return text(`Recording saved. video artifactId: ${r.artifact.id}`);
       },
     },
@@ -214,18 +224,19 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
       name: 'write_script',
       description: isWeb
         ? 'Save a Playwright Test script (TypeScript). files: {"tests/x.spec.ts": "...", "pages/x.page.ts": "..."}; entry = the spec path. Pass scriptId to create a new version of an existing script.'
-        : 'Save an Appium script (WebdriverIO + TypeScript, mocha BDD, Page Objects). files: {"specs/x.e2e.ts": "...", "pages/x.page.ts": "..."}; entry = the spec path. Pass scriptId to create a new version of an existing script.',
+        : `Save an Appium script (WebdriverIO + TypeScript, mocha BDD, Page Objects). files: {"specs/x.e2e.ts": "...", "pages/x.page.ts": "..."}; entry = the spec path. Pass scriptId to create a new version of an existing script.${dual ? ' With on:"web", save a Playwright Test script for the web panel instead (files: {"tests/x.spec.ts": "..."}).' : ''}`,
       inputShape: {
         name: z.string().describe('Short name, e.g. "Login flow"'),
         files: z.record(z.string()).describe('Relative path → file content'),
         entry: z.string().describe('Spec file to execute (a key of files)'),
         covers: z.array(z.string()).optional().describe('Test-case codes covered'),
         scriptId: z.string().optional(),
+        ...ON,
       },
       handler: async (a) => {
         const s = await api.call<{ id: string; version: number }>('POST', `${p}/scripts`, {
           id: a.scriptId, name: a.name, files: a.files, entry: a.entry, covers: a.covers ?? [],
-          framework: isWeb ? 'playwright' : 'appium-wdio', sessionId: scope.sessionId,
+          framework: onWeb(a) ? 'playwright' : 'appium-wdio', sessionId: scope.sessionId,
         });
         return text(`Saved script ${s.id} v${s.version}. Run it with run_script({ scriptId: "${s.id}" }).`);
       },
@@ -237,9 +248,26 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
         : 'Run a saved Appium script on the device (starts Appium automatically) and WAIT for per-test results with errors.',
       inputShape: { scriptId: z.string() },
       handler: async (a) => {
-        const body = isWeb ? { wait: true } : { wait: true, deviceId: await requireDevice() };
-        const run = await api.call<{ id: string; status: string; error?: string; durationMs?: number; tests: { title: string; status: string; error?: string; screenshot?: string }[]; output: string }>(
-          'POST', `${p}/scripts/${enc(String(a.scriptId))}/run`, body);
+        // Dual projects hold both kinds of script; only Appium ones need the device.
+        const web = isWeb || (dual && (await api.call<{ framework: string }>('GET', `${p}/scripts/${enc(String(a.scriptId))}`)).framework === 'playwright');
+        const body = web ? {} : { deviceId: await requireDevice() };
+        type RunResult = { id: string; scriptId?: string; status: string; error?: string; durationMs?: number; tests: { title: string; status: string; error?: string; screenshot?: string }[]; output: string };
+        let started: RunResult;
+        try {
+          started = await api.call<RunResult>('POST', `${p}/scripts/${enc(String(a.scriptId))}/run`, body);
+        } catch (e) {
+          // This script is already running (e.g. an earlier call lost its connection): wait for that run instead.
+          const holder = /^409:.*?\b(run_\w+)/.exec((e as Error).message)?.[1];
+          const other = holder ? await api.call<RunResult>('GET', `${p}/runs/${enc(holder)}`).catch(() => undefined) : undefined;
+          if (!other || other.scriptId !== a.scriptId) throw e;
+          started = other;
+        }
+        // Poll instead of one long request: suites can run longer than fetch's 5-minute response timeout.
+        let run = started;
+        while (run.status === 'running') {
+          await sleep(3000);
+          run = await api.call<RunResult>('GET', `${p}/runs/${enc(started.id)}`).catch(() => run);
+        }
         const lines = [
           `Run ${run.id}: ${run.status.toUpperCase()} in ${Math.round((run.durationMs ?? 0) / 1000)} s`,
           ...run.tests.map((t) => `- ${t.status === 'passed' ? '✔' : t.status === 'skipped' ? '○' : '✖'} ${t.title}${t.error ? `\n    ${t.error.split('\n').slice(0, 6).join('\n    ')}` : ''}${t.screenshot ? `\n    screenshot artifact: ${t.screenshot}` : ''}`),
@@ -254,22 +282,24 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
     {
       name: 'screenshot',
       description: 'Capture the current screen (device or browser). Returns the image and an artifact id usable as a bug attachment.',
-      inputShape: { label: z.string().optional() },
+      inputShape: { label: z.string().optional(), ...ON },
       handler: async (a) => {
-        const r = await api.call<{ artifact: { id: string }; base64: string }>('POST', isWeb ? `${w}/screenshot` : `${await d()}/screenshot`, { projectId: scope.projectId, label: a.label });
+        const r = await api.call<{ artifact: { id: string }; base64: string }>('POST', onWeb(a) ? `${w}/screenshot` : `${await d()}/screenshot`, { projectId: scope.projectId, label: a.label });
         return { content: [{ type: 'image', data: r.base64, mimeType: 'image/png' }, { type: 'text', text: `artifactId: ${r.artifact.id}` }] };
       },
     },
     {
       name: 'get_logs',
-      description: isWeb ? 'Recent browser console messages, page errors and failed requests.' : 'Recent device logcat lines. Use level "E" to find crashes and exceptions.',
+      description: isWeb ? 'Recent browser console messages, page errors and failed requests.'
+        : `Recent device logcat lines. Use level "E" to find crashes and exceptions.${dual ? ' With on:"web": the web panel console messages, page errors and failed requests.' : ''}`,
       inputShape: {
         level: z.enum(['V', 'D', 'I', 'W', 'E', 'F']).optional(),
         lines: z.number().int().min(10).max(1000).optional(),
         contains: z.string().optional(),
+        ...ON,
       },
       handler: async (a) => {
-        if (isWeb) return text(await api.call('GET', `${w}/console`));
+        if (onWeb(a)) return text(await api.call('GET', `${w}/console`));
         const q = new URLSearchParams({ lines: String(a.lines ?? 300), ...(a.level ? { level: String(a.level) } : {}), ...(a.contains ? { message: String(a.contains) } : {}) });
         const logs = await api.call<{ timestamp: string; level: string; tag: string; message: string }[]>('GET', `${await d()}/logs/recent?${q}`);
         return text(logs.map((l) => `${l.timestamp} ${l.level} ${l.tag}: ${l.message}`).join('\n') || '(no matching log lines)');
@@ -277,7 +307,7 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
     },
   ];
 
-  if (isWeb) {
+  if (isWeb || dual) {
     tools.push(
       {
         name: 'web_snapshot',
@@ -316,7 +346,8 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
         handler: async (a) => text(await api.call('POST', `${w}/nav/${a.action}`, {})),
       },
     );
-  } else {
+  }
+  if (!isWeb) {
     tools.push(
       {
         name: 'list_devices',

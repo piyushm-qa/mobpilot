@@ -6,12 +6,13 @@ import { useQuery } from '../../lib/query';
 import { cx } from '../../lib/format';
 import { useApp } from '../../store/app';
 import { EmptyState, IconButton, Input, Select } from '../../ui';
+import { useShowsWeb } from './state';
 
 const LEVEL_TONE: Record<string, string> = { V: 'text-fg-3', D: 'text-fg-3', I: 'text-info', W: 'text-warning', E: 'text-danger', F: 'text-danger font-semibold' };
 const MAX = 2000;
 
 export function LogsPanel({ project }: { project: Project }) {
-  return project.platform === 'web' ? <WebConsole projectId={project.id} /> : <Logcat />;
+  return useShowsWeb(project) ? <WebConsole projectId={project.id} /> : <Logcat />;
 }
 
 function Logcat() {

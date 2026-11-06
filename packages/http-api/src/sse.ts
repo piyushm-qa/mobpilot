@@ -11,11 +11,20 @@ export async function sendSse(
 ): Promise<void> {
   const raw = reply.raw;
   if (!raw.headersSent) {
+    // Hijacked replies skip Fastify's header handling, so carry over what hooks
+    // already set — notably @fastify/cors' Access-Control-Allow-Origin. Without
+    // it the renderer (localhost:5173 / file://) is cross-origin, EventSource
+    // fails CORS and closes for good: live updates silently stop.
+    const inherited: Record<string, string | string[] | number> = {};
+    for (const [k, v] of Object.entries(reply.getHeaders())) if (v !== undefined) inherited[k] = v;
     raw.writeHead(200, {
+      ...inherited,
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache',
       Connection: 'keep-alive',
     });
+    // Send headers now so EventSource opens immediately, not at the first event/ping.
+    raw.flushHeaders();
   }
   const iterator = source[Symbol.asyncIterator]();
   const onClose = (): void => {

@@ -40,6 +40,7 @@ export function buildRunPrompt(c: PromptContext): string {
   const p = c.project;
   const target = p.platform === 'android'
     ? `Android app ${p.appPackage ?? '(package not set — ask me)'}${c.deviceId ? ` on device ${c.deviceId}` : ' (no device selected — ask me to connect one)'}`
+      + (p.startUrl ? ` + web/admin panel ${p.startUrl} (same backend — test both together; see "App + web panel" in the workflow skill)` : '')
     : `Website ${p.startUrl ?? '(URL not set — ask me)'}`;
   const docs = c.docs.length
     ? c.docs.map((d) => `- ${d.name} (${d.kind}) → ${d.textPath ?? d.path}`).join('\n')

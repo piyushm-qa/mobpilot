@@ -109,7 +109,7 @@ function NewSession({ project, hasSessions, onCancel, onStarted }: { project: Pr
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent-soft text-accent"><Sparkles size={19} /></div>
           <div className="flex-1">
             <h2 className="text-[17px] font-semibold tracking-tight">{hasSessions ? 'Start a new session' : 'Start testing with the agent'}</h2>
-            <p className="text-[12.5px] text-fg-3">The agent works on {project.platform === 'web' ? project.startUrl : `${project.appPackage}${deviceId ? ` on ${deviceId}` : ''}`} and asks you whenever something is unclear.</p>
+            <p className="text-[12.5px] text-fg-3">The agent works on {project.platform === 'web' ? project.startUrl : `${project.appPackage}${deviceId ? ` on ${deviceId}` : ''}${project.startUrl ? ` and the web panel ${project.startUrl}` : ''}`} and asks you whenever something is unclear.</p>
           </div>
           {onCancel && <Button variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>}
         </div>
@@ -141,9 +141,18 @@ function NewSession({ project, hasSessions, onCancel, onStarted }: { project: Pr
           </div>
         ) : (
           <>
-            {mode === 'kickoff' && docCount > 0 && (
-              <div className="mt-4 flex items-center gap-2 text-[12.5px] text-fg-2"><CheckCircle2 size={14} className="text-success" /> The agent reads {docCount} document{docCount > 1 ? 's' : ''} before asking you questions.</div>
-            )}
+            <div className="mt-5">
+              <div className="mb-1.5 flex items-center gap-2 text-[12px] font-medium text-fg-2">
+                Documents
+                {docCount > 0 && (
+                  <span className="flex items-center gap-1 font-normal text-fg-3">
+                    <CheckCircle2 size={13} className="text-success" />
+                    {mode === 'kickoff' ? `The agent reads ${docCount} document${docCount > 1 ? 's' : ''} before asking you questions.` : `The agent can read ${docCount} document${docCount > 1 ? 's' : ''}.`}
+                  </span>
+                )}
+              </div>
+              <DocsPanel projectId={project.id} compact />
+            </div>
             <div className={cx('mt-5', tried && goalError && 'mp-invalid')}>
               <label className="mb-1.5 flex items-center gap-0.5 text-[12px] font-medium text-fg-2">{mode === 'chat' ? <>What should the agent do?<span className="text-danger">*</span></> : <>Focus <span className="ml-1 font-normal text-fg-3">(optional)</span></>}</label>
               <Textarea rows={3} value={goal} onChange={(e) => setGoal(e.target.value)}
@@ -349,16 +358,30 @@ function ToolCard({ it, projectId: _p }: { it: Extract<Item, { t: 'tool' }>; pro
 
 // ─── Questions & approvals ──────────────────────────────────────────────────
 
-function QuestionCard({ q, answer, expired }: { q: AgentQuestion; answer?: QuestionAnswer; expired: boolean }) {
+/** The server no longer holds this question: already answered, or the run ended. */
+const isNotPending = (e: unknown) => /not pending/i.test(e instanceof Error ? e.message : String(e));
+
+function QuestionCard({ q, answer: streamed, expired: streamExpired }: { q: AgentQuestion; answer?: QuestionAnswer; expired: boolean }) {
   const [selected, setSelected] = useState<string[]>([]);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [changes, setChanges] = useState(false);
+  // Shown until the stream delivers the answer event, so the card never looks open after a successful submit.
+  const [sent, setSent] = useState<QuestionAnswer>();
+  const [gone, setGone] = useState(false);
+  const answer = streamed ?? sent;
+  const expired = streamExpired || (gone && !answer);
 
   const send = async (a: { selected?: string[]; text?: string; approved?: boolean }) => {
     setBusy(true);
-    try { await post(`/questions/${q.id}/answer`, { selected: a.selected ?? [], text: a.text || undefined, approved: a.approved }); }
-    catch (e) { toast.error(e, 'Could not send your answer'); } finally { setBusy(false); }
+    const body = { selected: a.selected ?? [], text: a.text || undefined, approved: a.approved };
+    try {
+      await post(`/questions/${q.id}/answer`, body);
+      setSent({ ...body, answeredAt: new Date().toISOString() });
+    } catch (e) {
+      if (isNotPending(e)) { setGone(true); toast('info', 'Already answered', 'This question was already answered or the run ended. Reply to the latest question below.'); }
+      else toast.error(e, 'Could not send your answer');
+    } finally { setBusy(false); }
   };
   const answered = !!answer;
   const isApproval = q.kind === 'approval';
@@ -435,20 +458,30 @@ function QuestionCard({ q, answer, expired }: { q: AgentQuestion; answer?: Quest
 
 const SEVERITY_TONE: Record<string, Tone> = { Critical: 'danger', High: 'danger', Medium: 'warning', Low: 'neutral' };
 
-function BugCard({ q, answer, projectId, expired }: { q: AgentQuestion; answer?: QuestionAnswer; projectId: string; expired: boolean }) {
+function BugCard({ q, answer: streamed, projectId, expired: streamExpired }: { q: AgentQuestion; answer?: QuestionAnswer; projectId: string; expired: boolean }) {
   const b = q.bug!;
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [details, setDetails] = useState(false);
   const [zoom, setZoom] = useState(false);
+  const [sent, setSent] = useState<QuestionAnswer>();
+  const [gone, setGone] = useState(false);
   const go = useApp((st) => st.go);
+  const answer = streamed ?? sent;
+  const expired = streamExpired || (gone && !answer);
   const choice = answer?.selected[0];
   const pending = !answer && !expired;
 
   const decide = async (label: string) => {
     setBusy(label);
-    try { await post(`/questions/${q.id}/answer`, { selected: [label], text: note.trim() || undefined }); }
-    catch (e) { toast.error(e, 'Could not send your decision'); } finally { setBusy(null); }
+    const body = { selected: [label], text: note.trim() || undefined };
+    try {
+      await post(`/questions/${q.id}/answer`, body);
+      setSent({ ...body, answeredAt: new Date().toISOString() });
+    } catch (e) {
+      if (isNotPending(e)) { setGone(true); toast('info', 'Already decided', 'This bug was already reviewed or the run ended.'); }
+      else toast.error(e, 'Could not send your decision');
+    } finally { setBusy(null); }
   };
 
   return (

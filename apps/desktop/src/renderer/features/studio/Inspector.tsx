@@ -6,12 +6,12 @@ import { useQuery } from '../../lib/query';
 import { cx } from '../../lib/format';
 import { useApp } from '../../store/app';
 import { Badge, Button, EmptyState, IconButton, Input, SectionTitle, Spinner, toast } from '../../ui';
-import { useStudio } from './state';
+import { useShowsWeb, useStudio } from './state';
 
 const copy = (s: string) => { void navigator.clipboard.writeText(s); toast('success', 'Copied', s.length > 80 ? `${s.slice(0, 80)}…` : s); };
 
 export function Inspector({ project }: { project: Project }) {
-  return project.platform === 'web' ? <WebInspector projectId={project.id} /> : <AndroidInspector />;
+  return useShowsWeb(project) ? <WebInspector projectId={project.id} /> : <AndroidInspector />;
 }
 
 // ─── Android ────────────────────────────────────────────────────────────────

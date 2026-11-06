@@ -28,7 +28,8 @@ export function ProjectForm({ project, onSaved, onCancel, submitLabel }: { proje
     try {
       const body = {
         name: d.name, platform: d.platform, env: d.env, module: d.module, description: d.description, agentInstructions: d.agentInstructions,
-        ...(d.platform === 'android' ? { appPackage: d.appPackage, appActivity: d.appActivity } : { startUrl: d.startUrl }),
+        ...(d.platform === 'android' ? { appPackage: d.appPackage, appActivity: d.appActivity } : {}),
+        startUrl: d.startUrl,
       };
       const saved = project ? await put<Project>(`/projects/${project.id}`, body) : await post<Project>('/projects', body);
       invalidate(keys.projects);
@@ -46,7 +47,7 @@ export function ProjectForm({ project, onSaved, onCancel, submitLabel }: { proje
     description: rules.max(d.description, LIMITS.projectDescription, 'Description'),
     agentInstructions: rules.max(d.agentInstructions, LIMITS.agentInstructions, 'Agent instructions'),
     appPackage: d.platform === 'android' && first(rules.required(d.appPackage, 'App under test'), d.appPackage.trim() && rules.packageName(d.appPackage)),
-    startUrl: d.platform === 'web' && first(rules.required(d.startUrl, 'Start URL'), d.startUrl.trim() && rules.url(d.startUrl)),
+    startUrl: d.platform === 'web' ? first(rules.required(d.startUrl, 'Start URL'), d.startUrl.trim() && rules.url(d.startUrl)) : d.startUrl.trim() !== '' && rules.url(d.startUrl),
     module: first(rules.required(d.module, 'Module code'), !/^[A-Z0-9]{1,12}$/.test(d.module) && 'Use 1–12 capital letters or digits'),
     appActivity: d.platform === 'android' && d.appActivity.trim() !== '' && !/^[.\w$]+$/.test(d.appActivity.trim()) && 'Use an activity like .MainActivity',
   });
@@ -77,6 +78,10 @@ export function ProjectForm({ project, onSaved, onCancel, submitLabel }: { proje
             {v.err('appPackage') && <FieldError>{v.err('appPackage')}</FieldError>}
           </div>
           <Field label="Launch activity" error={v.err('appActivity')}><Input value={d.appActivity} onChange={(e) => set('appActivity', e.target.value)} placeholder=".MainActivity" className="font-mono" /></Field>
+          <Field className="col-span-2" label="Admin panel / web app URL" error={v.err('startUrl')}
+            hint="If the app has a web side on the same backend, the agent tests both together, e.g. admin creates data → the app shows it.">
+            <Input value={d.startUrl} onChange={(e) => set('startUrl', e.target.value.trim())} placeholder="https://admin.staging.example.com" className="font-mono" />
+          </Field>
         </div>
       ) : (
         <Field label="Start URL" required error={v.err('startUrl')} hint="The page each test starts from"><Input value={d.startUrl} onChange={(e) => set('startUrl', e.target.value.trim())} placeholder="https://staging.example.com" className="font-mono" /></Field>

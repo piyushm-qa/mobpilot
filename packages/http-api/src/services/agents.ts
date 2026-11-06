@@ -1,4 +1,4 @@
-import type { AgentEvent, AgentQuestion, QuestionAnswer, Session, SessionMode, SessionStatus, StoredEvent } from '@mobpilot/shared';
+import { hasCompanionWeb, type AgentEvent, type AgentQuestion, type QuestionAnswer, type Session, type SessionMode, type SessionStatus, type StoredEvent } from '@mobpilot/shared';
 import { buildRunPrompt, startAgent, type AgentConfig, type AgentSession, type ProcessRunner } from '@mobpilot/ai-orchestrator';
 import { now, type Store } from '@mobpilot/store';
 import { Hub } from './hub';
@@ -99,6 +99,7 @@ export class AgentManager {
         MOBPILOT_PROJECT_ID: session.projectId,
         MOBPILOT_SESSION_ID: session.id,
         MOBPILOT_PLATFORM: project.platform,
+        ...(hasCompanionWeb(project) ? { MOBPILOT_WEB_PANEL: '1' } : {}),
         ...(session.deviceId ? { MOBPILOT_DEVICE_ID: session.deviceId } : {}),
       },
     }, this.runner);

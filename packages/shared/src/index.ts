@@ -148,7 +148,7 @@ export interface Project {
   appPackage?: string;
   /** Android: launch activity; optional, Appium resolves it when omitted. */
   appActivity?: string;
-  /** Web: base URL under test. */
+  /** Web: base URL under test. Android: optional companion web app (e.g. admin panel) tested alongside the app. */
   startUrl?: string;
   env: ProjectEnv;
   /** Short module code used for test-case ids, e.g. LOGIN → TC_LOGIN_001. */
@@ -161,6 +161,14 @@ export interface Project {
 }
 
 export type ProjectInput = Omit<Project, 'id' | 'createdAt' | 'updatedAt'>;
+
+/** Which screen an agent action targets: the Android app or the browser. */
+export type Surface = 'app' | 'web';
+
+/** True for an Android project that also has a web app (admin panel) under test. */
+export function hasCompanionWeb(p: Pick<Project, 'platform' | 'startUrl'>): boolean {
+  return p.platform === 'android' && !!p.startUrl;
+}
 
 export type DocKind = 'sow' | 'prd' | 'spec' | 'test-plan' | 'credentials' | 'other';
 
@@ -237,6 +245,8 @@ export interface BugDraft {
   /** Extra artifact ids (logs, more screenshots). */
   attachments: string[];
   deviceId?: string;
+  /** Android projects with a web panel: which screen the bug is on. */
+  surface?: Surface;
 }
 
 export const BUG_ACTIONS = { save: 'Save bug', discard: 'Not a bug', stop: 'Save & stop testing' } as const;

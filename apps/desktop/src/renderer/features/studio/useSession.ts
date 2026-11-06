@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { AgentQuestion, QuestionAnswer, Session, SessionStatus, StoredEvent, TodoItem } from '@mobpilot/shared';
+import type { AgentQuestion, QuestionAnswer, Session, SessionStatus, StoredEvent, Surface, TodoItem } from '@mobpilot/shared';
 import { get, subscribe } from '../../lib/api';
 import { invalidate } from '../../lib/query';
 import { keys } from '../../lib/data';
+import { useStudio } from './state';
 
 export type Item =
   | { t: 'user'; key: string; text: string; ts: string }
@@ -15,6 +16,17 @@ export type Item =
   | { t: 'entity'; key: string; entity: string; id: string };
 
 const HIDDEN_TOOLS = new Set(['TodoWrite']);
+
+const APP_TOOLS = /^(tap|type_text|press_key|swipe|launch_app|install_app|get_ui_tree|check_locator)$/;
+
+/** The screen a MobPilot tool call acts on, if it is tied to one. */
+export function toolSurface(toolName: string, input: unknown): Surface | undefined {
+  const name = toolName.replace(/^mcp__mobpilot__/, '');
+  if (name.startsWith('web_')) return 'web';
+  if (APP_TOOLS.test(name)) return 'app';
+  const on = (input as { on?: unknown } | null)?.on;
+  return on === 'web' || on === 'app' ? on : undefined;
+}
 
 /** Folds the persisted event log into chat items; tool results pair by tool_use id. */
 export function buildTimeline(events: StoredEvent[]): { items: Item[]; todos: TodoItem[]; status?: SessionStatus; model?: string } {
@@ -78,9 +90,11 @@ export function useSession(projectId: string, sessionId: string | null) {
     let off: (() => void) | undefined;
     let cancelled = false;
     const pending: StoredEvent[] = [];
-    let raf = 0;
+    // Batch with a timer, not requestAnimationFrame: rAF is paused while the window
+    // is hidden/occluded, which left answered questions looking open (stale cards).
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const flush = () => {
-      raf = 0;
+      timer = undefined;
       if (!pending.length) return;
       const batch = pending.splice(0);
       setEvents((prev) => [...prev, ...batch]);
@@ -97,17 +111,19 @@ export function useSession(projectId: string, sessionId: string | null) {
         if (seen.current.has(e.seq)) return; // replay after an auto-reconnect
         seen.current.add(e.seq);
         if (e.kind === 'text' || e.kind === 'tool_use' || e.kind === 'result' || e.kind === 'error') setLive('');
+        // App + web panel projects: show the screen the agent is working on right now.
+        if (e.kind === 'tool_use') { const s = toolSurface(e.toolName, e.input); if (s) useStudio.getState().setSurface(s); }
         if (e.kind === 'status') {
           setSession((s) => (s ? { ...s, status: e.status, live: e.status === 'running' || e.status === 'waiting' } : s));
           invalidate(keys.sessions(projectId));
         }
         if (e.kind === 'entity' || e.kind === 'result') invalidate(keys.summary(projectId));
         pending.push(e);
-        if (!raf) raf = requestAnimationFrame(flush);
+        if (!timer) timer = setTimeout(flush, 16);
       }, { query: { since } });
     }).catch((e: Error) => { if (!cancelled) setError(e.message); });
 
-    return () => { cancelled = true; off?.(); if (raf) cancelAnimationFrame(raf); };
+    return () => { cancelled = true; off?.(); if (timer) clearTimeout(timer); };
   }, [projectId, sessionId]);
 
   const timeline = useMemo(() => buildTimeline(events), [events]);

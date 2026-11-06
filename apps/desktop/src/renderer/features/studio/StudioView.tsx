@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bot, ScanSearch, ScrollText } from 'lucide-react';
-import type { Project } from '@mobpilot/shared';
+import { Bot, Globe, ScanSearch, ScrollText, Smartphone } from 'lucide-react';
+import { hasCompanionWeb, type Project, type Surface } from '@mobpilot/shared';
 import { Tabs } from '../../ui';
-import { useStudio, type StudioTab } from './state';
+import { useShowsWeb, useStudio, type StudioTab } from './state';
 import { AndroidMirror, WebMirror } from './Mirror';
 import { Inspector } from './Inspector';
 import { LogsPanel } from './LogsPanel';
@@ -11,14 +11,16 @@ import { AgentPanel } from './AgentPanel';
 const MIRROR_KEY = 'mobpilot.mirrorWidth';
 
 export function StudioView({ project }: { project: Project }) {
-  const { tab, setTab, inspect, setHover } = useStudio();
+  const { tab, setTab, inspect, setHover, surface, setSurface } = useStudio();
+  const dual = hasCompanionWeb(project);
+  const web = useShowsWeb(project);
   const [width, setWidth] = useState(() => {
     try { return Number(localStorage.getItem(MIRROR_KEY)) || (project.platform === 'web' ? 560 : 380); } catch { return 380; }
   });
   const drag = useRef<{ x: number; w: number } | null>(null);
 
   // Inspector selection belongs to one screen of one project.
-  useEffect(() => { inspect(null); setHover(null); }, [project.id, inspect, setHover]);
+  useEffect(() => { inspect(null); setHover(null); setSurface('app'); }, [project.id, inspect, setHover, setSurface]);
 
   useEffect(() => {
     const move = (e: PointerEvent) => {
@@ -38,8 +40,19 @@ export function StudioView({ project }: { project: Project }) {
 
   return (
     <div className="flex h-full min-h-0">
-      <div className="shrink-0 border-r border-line bg-surface-1" style={{ width }}>
-        {project.platform === 'web' ? <WebMirror project={project} /> : <AndroidMirror project={project} />}
+      <div className="flex shrink-0 flex-col border-r border-line bg-surface-1" style={{ width }}>
+        {dual && (
+          // App + web panel project: one mirror at a time; it follows the agent's last action.
+          <div className="flex h-10 shrink-0 items-center border-b border-line px-3">
+            <Tabs<Surface> value={surface} onChange={setSurface} items={[
+              { value: 'app', label: 'App', icon: <Smartphone size={14} /> },
+              { value: 'web', label: 'Web panel', icon: <Globe size={14} /> },
+            ]} />
+          </div>
+        )}
+        <div className="min-h-0 flex-1">
+          {web ? <WebMirror project={project} /> : <AndroidMirror project={project} />}
+        </div>
       </div>
       <div className="w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-accent/40"
         onPointerDown={(e) => { drag.current = { x: e.clientX, w: width }; document.body.style.cursor = 'col-resize'; }} />
@@ -48,7 +61,7 @@ export function StudioView({ project }: { project: Project }) {
           <Tabs<StudioTab> value={tab} onChange={setTab} items={[
             { value: 'agent', label: 'Agent', icon: <Bot size={14} /> },
             { value: 'inspector', label: 'Inspector', icon: <ScanSearch size={14} /> },
-            { value: 'logs', label: project.platform === 'web' ? 'Console' : 'Logcat', icon: <ScrollText size={14} /> },
+            { value: 'logs', label: web ? 'Console' : 'Logcat', icon: <ScrollText size={14} /> },
           ]} />
         </div>
         <div className="min-h-0 flex-1">

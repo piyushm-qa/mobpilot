@@ -81,16 +81,21 @@ export function DocsPanel({ projectId, compact }: { projectId: string; compact?:
         <div className="p-2">
           {list.map((d) => (
             <div key={d.id} className="group flex items-center gap-3 rounded-lg px-2.5 py-2 hover:bg-surface-2">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-surface-3 text-fg-2"><FileText size={15} /></div>
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-3 text-fg-2"><FileText size={15} /></div>
               <div className="min-w-0 flex-1">
-                <div className="truncate text-[13px] font-medium">{d.name}</div>
-                <div className="text-[12px] text-fg-3">{bytes(d.size)} · added {timeAgo(d.addedAt)}{d.textPath ? ' · text extracted' : ''}</div>
+                <div className="truncate text-[13px] font-medium" title={d.name}>{d.name}</div>
+                <div className="truncate text-[12px] text-fg-3">{bytes(d.size)} · added {timeAgo(d.addedAt)}{d.textPath ? ' · text extracted' : ''}</div>
               </div>
-              <Select value={d.kind} onChange={(e) => void setKind(d, e.target.value as DocKind)} className="h-7 w-[150px] text-[12px]">
-                {DOC_KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
-              </Select>
-              <IconButton label="Open" size="sm" onClick={() => void window.mobpilot.openPath(d.path)}><ExternalLink size={14} /></IconButton>
-              <IconButton label="Remove" size="sm" onClick={() => void remove(d)}><Trash2 size={14} /></IconButton>
+              {/* Select is always w-full; the wrapper sets its width so the name column keeps its space. */}
+              <div className="w-[150px] shrink-0">
+                <Select value={d.kind} onChange={(e) => void setKind(d, e.target.value as DocKind)} className="text-[12px]" aria-label="Document type">
+                  {DOC_KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
+                </Select>
+              </div>
+              <div className="flex shrink-0 items-center">
+                <IconButton label="Open" size="sm" onClick={() => void window.mobpilot.openPath(d.path)}><ExternalLink size={14} /></IconButton>
+                <IconButton label="Remove" size="sm" onClick={() => void remove(d)}><Trash2 size={14} /></IconButton>
+              </div>
             </div>
           ))}
           <div className="flex items-center gap-2 px-2.5 pt-2 pb-1">

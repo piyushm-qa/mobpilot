@@ -84,7 +84,7 @@ function ProjectCard({ p, onOpen, onEdit, onDocs, onDelete }: { p: Project; onOp
         </span>
         <div className="min-w-0 flex-1">
           <div className="truncate text-[14px] font-semibold">{p.name}</div>
-          <div className="truncate font-mono text-[12px] text-fg-3">{p.platform === 'web' ? p.startUrl : p.appPackage}</div>
+          <div className="truncate font-mono text-[12px] text-fg-3">{p.platform === 'web' ? p.startUrl : `${p.appPackage ?? ''}${p.startUrl ? ' + web panel' : ''}`}</div>
         </div>
         <div className="relative" onClick={(e) => e.stopPropagation()}>
           <IconButton label="Project actions" size="sm" onClick={() => setMenu(!menu)}><MoreHorizontal size={15} /></IconButton>

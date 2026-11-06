@@ -153,8 +153,13 @@ export class LiveBrowser {
    */
   async act(target: WebTarget, action: WebAction): Promise<string> {
     let loc = await this.locate(target);
+    // Like Playwright's auto-wait: give a page that is still rendering (after a click/navigation) a moment.
+    await loc.first().waitFor({ state: 'attached', timeout: 5_000 }).catch(() => undefined);
     const count = await loc.count();
-    if (count === 0) throw new Error('no element matches the target');
+    if (count === 0) {
+      const page = await this.ensure();
+      throw new Error(`no element matches the target on ${page.url()} (waited 5 s). Call web_snapshot to see the page's roles and names; text/label/name match a case-insensitive substring unless exact is true.`);
+    }
     if (count > 1 && target.nth === undefined) loc = loc.first();
     switch (action.type) {
       case 'click': await loc.click({ timeout: 10_000 }); break;

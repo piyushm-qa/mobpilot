@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
-import { BUG_ACTIONS, isEnvironmentError, type AgentQuestion, type Bug, type BugDraft, type BugRegion, type QuestionAnswer } from '@mobpilot/shared';
+import { BUG_ACTIONS, isEnvironmentError, type AgentQuestion, type Bug, type BugDraft, type BugRegion, type QuestionAnswer, type Surface } from '@mobpilot/shared';
 import { findMatches, fromWdioSelector, nodeAtPath } from '@mobpilot/core-engine';
 import { liveBrowser } from '@mobpilot/web-runner';
 import { newId, now } from '@mobpilot/store';
@@ -26,17 +26,17 @@ export const Highlight = z.object({
 type BugFields = z.infer<typeof BugInput>;
 
 /** Saves a bug, filling in the environment line from the project/device. */
-export async function createBug(ctx: ServerContext, projectId: string, b: BugFields & { sessionId?: string; deviceId?: string }): Promise<Bug> {
+export async function createBug(ctx: ServerContext, projectId: string, b: BugFields & { sessionId?: string; deviceId?: string; surface?: Surface }): Promise<Bug> {
   const project = await ctx.store.getProject(projectId);
   let environment = b.environment ?? '';
   if (!environment) {
-    if (project.platform === 'web') environment = `Web · ${project.startUrl ?? ''} · Chromium (Playwright) · ${project.env}`;
+    if (project.platform === 'web' || b.surface === 'web') environment = `Web · ${project.startUrl ?? ''} · Chromium (Playwright) · ${project.env}`;
     else if (b.deviceId) {
       const d = await ctx.engine.getDevice(b.deviceId).catch(() => null);
       environment = d ? `${d.manufacturer} ${d.model} · Android ${d.androidVersion} (API ${d.apiLevel}) · ${project.appPackage ?? ''} · ${project.env}` : `${b.deviceId} · ${project.env}`;
     } else environment = `${project.appPackage ?? ''} · ${project.env}`;
   }
-  const { deviceId: _d, ...rest } = b;
+  const { deviceId: _d, surface: _s, ...rest } = b;
   const ts = now();
   const bug: Bug = { ...rest, priority: rest.priority ?? rest.severity, environment, id: newId('bug'), projectId, createdAt: ts, updatedAt: ts };
   await ctx.store.bugs.put(bug);
@@ -68,11 +68,12 @@ async function resolveRegion(ctx: ServerContext, platform: 'android' | 'web', pr
  */
 export async function prepareBugDraft(
   ctx: ServerContext,
-  input: { projectId: string; deviceId?: string; highlight?: z.infer<typeof Highlight>; video?: string; screenshot?: string } & Omit<BugDraft, 'screenshot' | 'annotated' | 'region' | 'video' | 'deviceId'>,
+  input: { projectId: string; deviceId?: string; surface?: Surface; highlight?: z.infer<typeof Highlight>; video?: string; screenshot?: string } & Omit<BugDraft, 'screenshot' | 'annotated' | 'region' | 'video' | 'deviceId'>,
 ): Promise<BugDraft> {
   if (isEnvironmentError(`${input.title}\n${input.actual}\n${input.description}`)) throw new HttpError(422, ENV_BUG_REJECTION);
   const project = await ctx.store.getProject(input.projectId);
-  const platform = project.platform;
+  // An Android project with a web panel can report bugs on either screen.
+  const platform = input.surface === 'web' ? 'web' : input.surface === 'app' ? 'android' : project.platform;
   const label = input.title.slice(0, 120);
 
   let png: Buffer | undefined;
@@ -127,6 +128,7 @@ export async function resolveBugReview(ctx: ServerContext, projectId: string, q:
     status: 'open',
     sessionId: q.sessionId,
     deviceId: d.deviceId,
+    surface: d.surface,
   });
   return bug.id;
 }

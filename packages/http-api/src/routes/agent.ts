@@ -166,6 +166,7 @@ export function registerAgentRoutes(app: FastifyInstance, ctx: ServerContext): v
       projectId: z.string(),
       sessionId: z.string(),
       deviceId: z.string().optional(),
+      surface: z.enum(['app', 'web']).optional(),
       title: z.string().trim().min(1).max(LIMITS.title),
       description: z.string().max(LIMITS.longText).default(''),
       category: z.enum(BUG_CATEGORIES as [BugCategory, ...BugCategory[]]).default('Functional'),
@@ -186,7 +187,7 @@ export function registerAgentRoutes(app: FastifyInstance, ctx: ServerContext): v
     agents.bind(b.sessionId, b.projectId);
     const { sessionId, ...input } = b;
     const draft = await prepareBugDraft(ctx, input);
-    const q = agents.questions.ask({ sessionId, kind: 'bug', header: `${draft.category} bug found`, question: draft.title, bug: { ...draft, deviceId: b.deviceId }, allowFreeText: true });
+    const q = agents.questions.ask({ sessionId, kind: 'bug', header: `${draft.category} bug found`, question: draft.title, bug: { ...draft, deviceId: b.surface === 'web' ? undefined : b.deviceId }, allowFreeText: true });
     return { questionId: q.id };
   });
 

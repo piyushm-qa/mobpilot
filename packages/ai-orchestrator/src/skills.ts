@@ -62,8 +62,18 @@ Track progress with **TodoWrite** so the user sees a live checklist.
   \`screenshot\`; Web: \`web_snapshot\`, \`web_act\`, \`screenshot\`).
 - Save test cases with \`${T}save_test_cases\` (see the **test-case-writer** skill).
 
+### App + web panel (Android projects with a web/admin URL)
+The app and the web panel share one backend, so test them **together**: you have the Android tools and the
+\`web_*\` tools at once. Pass \`on: "web"\` to \`screenshot\`, \`get_logs\`, \`start_recording\`/\`stop_recording\`,
+\`report_bug\` and \`write_script\` when they concern the panel (default is the app).
+- Plan **cross-surface cases**: an action on one side, verified on the other — e.g. admin creates/approves/
+  edits/disables something → the app shows it (pull to refresh or relaunch); a user acts in the app →
+  the admin panel lists it with the right data and status. Name both sides in steps ("Admin: …", "App: …").
+- Ask for admin credentials and roles if get_context/documents don't give them.
+- When data does not sync, check both logs before deciding it is a bug; report it on the side that is wrong.
+
 ## Phase 4 — Automate
-- Android → load the **appium-script-author** skill. Web → **playwright-script-author**.
+- Android → load the **appium-script-author** skill. Web (or the web panel) → **playwright-script-author**.
 - Save with \`${T}write_script\`, execute with \`${T}run_script\`.
 - On failures, load **locator-healer**. Fix script bugs; do not "fix" real product bugs by weakening asserts.
 - Update each test case with \`${T}update_test_case\` (passed/failed/blocked + actual result).

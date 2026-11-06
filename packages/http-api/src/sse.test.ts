@@ -5,17 +5,22 @@ import { sendSse } from './sse';
 // Minimal stand-in for a Fastify reply: a `raw` object exposing only the
 // http.ServerResponse members that sendSse uses. `fireClose` triggers the
 // registered 'close' handler so the disconnect path can be tested.
-function fakeReply(): {
+function fakeReply(replyHeaders: Record<string, string> = {}): {
   reply: FastifyReply;
   chunks: string[];
+  head: Record<string, unknown>;
   fireClose: () => void;
 } {
   const chunks: string[] = [];
+  const head: Record<string, unknown> = {};
   let closeHandler: (() => void) | null = null;
   const raw = {
     headersSent: false,
     writableEnded: false,
-    writeHead(): void {},
+    writeHead(_status: number, headers: Record<string, unknown>): void {
+      Object.assign(head, headers);
+    },
+    flushHeaders(): void {},
     write(chunk: string): void {
       chunks.push(chunk);
     },
@@ -26,13 +31,22 @@ function fakeReply(): {
     off(): void {},
   };
   return {
-    reply: { raw } as unknown as FastifyReply,
+    reply: { raw, getHeaders: () => replyHeaders } as unknown as FastifyReply,
     chunks,
+    head,
     fireClose: (): void => closeHandler?.(),
   };
 }
 
 describe('sendSse', () => {
+  it('keeps headers set by hooks (CORS) on the hijacked response', async () => {
+    const { reply, head } = fakeReply({ 'access-control-allow-origin': 'http://localhost:5173', vary: 'Origin' });
+    async function* source(): AsyncGenerator<never> {}
+    await sendSse(reply, source());
+    expect(head['access-control-allow-origin']).toBe('http://localhost:5173');
+    expect(head['Content-Type']).toBe('text/event-stream');
+  });
+
   it('writes each item from the source as an SSE data frame', async () => {
     const { reply, chunks } = fakeReply();
     async function* source(): AsyncGenerator<{ n: number }> {

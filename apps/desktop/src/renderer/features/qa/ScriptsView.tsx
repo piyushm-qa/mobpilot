@@ -1,13 +1,13 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { FileCode2, FolderOutput, Play, Plus, Save, Square, Trash2, Wand2, FileText, CheckCircle2, XCircle } from 'lucide-react';
-import type { Project, Run, Script } from '@mobpilot/shared';
+import { hasCompanionWeb, type Project, type Run, type Script } from '@mobpilot/shared';
 import { del, post, subscribe } from '../../lib/api';
 import { keys, useScripts } from '../../lib/data';
 import { invalidate } from '../../lib/query';
 import { cx, duration, timeAgo } from '../../lib/format';
 import { first, rules, useValidation } from '../../lib/validate';
 import { useApp } from '../../store/app';
-import { Badge, Button, Dialog, EmptyState, Field, IconButton, Input, PageHeader, Spinner, confirmDialog, toast } from '../../ui';
+import { Badge, Button, Dialog, EmptyState, Field, IconButton, Input, PageHeader, Select, Spinner, confirmDialog, toast } from '../../ui';
 
 // Monaco is ~5 MB — load it only when a script is opened.
 const CodeEditor = lazy(() => import('../../ui/CodeEditor').then((m) => ({ default: m.CodeEditor })));
@@ -18,7 +18,7 @@ export function ScriptsView({ project }: { project: Project }) {
   const list = scripts.data ?? [];
   const current = list.find((s) => s.id === scriptId) ?? list[0];
   const [creating, setCreating] = useState(false);
-  const framework = project.platform === 'web' ? 'Playwright Test' : 'Appium · WebdriverIO + TypeScript';
+  const framework = project.platform === 'web' ? 'Playwright Test' : `Appium · WebdriverIO + TypeScript${project.startUrl ? ' (app) · Playwright Test (web panel)' : ''}`;
 
   return (
     <div className="flex h-full flex-col">
@@ -194,14 +194,15 @@ function playwrightTemplate(name: string) {
 function NewScriptDialog({ open, project, onClose }: { open: boolean; project: Project; onClose: () => void }) {
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
+  const [web, setWeb] = useState(project.platform === 'web');
   const go = useApp((s) => s.go);
   const v = useValidation({ name: first(rules.required(name, 'Script name'), rules.max(name, 120, 'Script name'), name.trim() && !/[a-z0-9]/i.test(name) && 'Use at least one letter or digit') });
   const create = async () => {
     if (!v.check()) return;
     setBusy(true);
     try {
-      const t = project.platform === 'web' ? playwrightTemplate(name) : appiumTemplate(name, project.appPackage ?? 'com.example');
-      const s = await post<Script>(`/projects/${project.id}/scripts`, { name, framework: project.platform === 'web' ? 'playwright' : 'appium-wdio', ...t, covers: [] });
+      const t = web ? playwrightTemplate(name) : appiumTemplate(name, project.appPackage ?? 'com.example');
+      const s = await post<Script>(`/projects/${project.id}/scripts`, { name, framework: web ? 'playwright' : 'appium-wdio', ...t, covers: [] });
       invalidate(keys.scripts(project.id));
       go('scripts', { scriptId: s.id });
       setName('');
@@ -212,6 +213,14 @@ function NewScriptDialog({ open, project, onClose }: { open: boolean; project: P
     <Dialog open={open} onClose={onClose} title="New script" description="Starts from a minimal template. The agent usually writes these for you."
       footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" loading={busy} onClick={() => void create()}>Create</Button></>}>
       <Field label="Name" required error={v.err('name')}><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Login" onKeyDown={(e) => { if (e.key === 'Enter') void create(); }} /></Field>
+      {hasCompanionWeb(project) && (
+        <Field label="Tests" required className="mt-3">
+          <Select value={web ? 'web' : 'app'} onChange={(e) => setWeb(e.target.value === 'web')}>
+            <option value="app">The app (Appium)</option>
+            <option value="web">The web panel (Playwright)</option>
+          </Select>
+        </Field>
+      )}
     </Dialog>
   );
 }

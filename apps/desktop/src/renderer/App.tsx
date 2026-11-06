@@ -139,7 +139,7 @@ function TopBar({ onPalette }: { onPalette: () => void }) {
             {project.data.platform === 'web' ? <Globe size={14} /> : <Smartphone size={14} />}
           </span>
           <span className="truncate text-[13px] font-semibold">{project.data.name}</span>
-          <span className="truncate text-[12px] text-fg-3">{project.data.platform === 'web' ? project.data.startUrl : project.data.appPackage}</span>
+          <span className="truncate text-[12px] text-fg-3">{project.data.platform === 'web' ? project.data.startUrl : `${project.data.appPackage ?? ''}${project.data.startUrl ? ' + web panel' : ''}`}</span>
           <ChevronsUpDown size={13} className="text-fg-3" />
         </button>
       ) : (
