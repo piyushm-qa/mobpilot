@@ -1,6 +1,6 @@
 appId: run.mobpilot.app
 productName: MobPilot
-electronVersion: 33.4.11
+electronVersion: 44.10.2
 directories:
   output: dist
 files:

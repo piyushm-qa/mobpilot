@@ -99,8 +99,12 @@ Evidence: full suite 194 passed / 3 skipped, twice in a row; all 13 workspaces t
 - [x] **Agent file access** (X6): the agent's only extra directory is a per-project `agent-view` of **read-only copies**. Text documents are wrapped; PDFs and images are copied; evidence is not exposed ([services/agent-view.ts](../packages/http-api/src/services/agent-view.ts))
 
 ### 1.2 Database foundation (L) — needs D1
-- [ ] Spike: prove the chosen SQLite driver loads in packaged Electron on Windows and Linux
-- [ ] (if D1-A) Electron upgrade + full regression pass
+- [x] **Spike (2026-11-06):** Electron 44.10.2 ships Node 24.22.2 with SQLite 3.53.4. `node:sqlite` works in the Electron main process **and** in `ELECTRON_RUN_AS_NODE` mode: WAL, enforced foreign keys, transaction rollback, `VACUUM INTO` backup. Electron 33 confirmed: `ERR_UNKNOWN_BUILTIN_MODULE`. No native module needed
+- [x] **Electron 33.4.11 → 44.10.2** (pinned exactly in `apps/desktop/package.json` and `electron-builder.yml`). Electron 33 was out of support; 43–45 are the supported lines.
+  - Evidence: 13/13 workspaces type-check; full suite 194 passed / 3 skipped; dev app boots, loads the existing project with all requests 200/204; the live Playwright browser works.
+  - Script runtime on Node 24 checked: appium 2.19.0, @playwright/test 1.60.0, esbuild and webdriverio load.
+  - Note: npm's `allowScripts` blocks Electron's postinstall; run `node node_modules/electron/install.js` after `npm install` on a fresh checkout.
+- [ ] Packaged build check (`release:win`, `release:linux`) on Electron 44. **Linux: pending, no Linux machine in this session.** A real device run (Appium) on Node 24 is also still to be verified
 - [ ] `Db` interface + adapter, migration runner with checksums, M001 schema ([DATABASE_DESIGN §5](DATABASE_DESIGN.md))
 - [ ] Repositories for existing entities + `Store` compatibility façade; all existing http-api tests pass unchanged
 - [ ] JSON importer (transactional, idempotent, skips and reports invalid files); tests with fixture workspaces including corrupt files
