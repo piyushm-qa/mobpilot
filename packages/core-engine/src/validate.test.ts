@@ -62,3 +62,21 @@ describe('DeviceEngine never sends unchecked values to adb', () => {
     expect(() => escapeInputText('a\nb')).toThrow();
   });
 });
+
+describe('long press and permissions', () => {
+  it('long press is a swipe that does not move, with a bounded duration', async () => {
+    const { engine, calls } = recordingEngine();
+    await engine.longPress('EMU1', 540.4, 1200.6, 2000);
+    await engine.longPress('EMU1', 10, 10, 999_999);
+    expect(calls.map((c) => c.slice(3).join(' '))).toEqual(['input swipe 540 1201 540 1201 2000', 'input swipe 10 10 10 10 10000']);
+  });
+
+  it('grants and revokes with pm, and rejects injected permission names before calling adb', async () => {
+    const { engine, calls } = recordingEngine();
+    await engine.setPermission('EMU1', 'com.shop.app', 'android.permission.CAMERA', true);
+    await engine.setPermission('EMU1', 'com.shop.app', 'android.permission.CAMERA', false);
+    expect(calls.map((c) => c.slice(3).join(' '))).toEqual(['pm grant com.shop.app android.permission.CAMERA', 'pm revoke com.shop.app android.permission.CAMERA']);
+    await expect(engine.setPermission('EMU1', 'com.shop.app', 'android.permission.CAMERA; reboot', false)).rejects.toThrow(/Invalid Android permission/);
+    expect(calls).toHaveLength(2);
+  });
+});

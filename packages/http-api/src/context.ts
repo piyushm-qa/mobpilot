@@ -10,6 +10,8 @@ import type { SettingsService } from './services/settings';
 import type { RecordingService } from './services/recordings';
 import type { AuditService } from './services/audits';
 import type { HostPathPurpose } from './security/host-paths';
+import type { PdfRenderer } from './routes/reports';
+import type { BugRegion } from '@mobpilot/shared';
 
 export interface ServerContext {
   engine: DeviceEngine;
@@ -30,4 +32,8 @@ export interface ServerContext {
   checkHostPath: (path: string, purpose: HostPathPurpose) => string;
   /** fetch for calls to outside services (Jira, ClickUp, webhooks): https only, no metadata/link-local, timeout. */
   safeFetch: typeof fetch;
+  /** PDF rendering supplied by the desktop app; undefined in tests/headless. */
+  pdf?: PdfRenderer;
+  /** Draws labelled highlight boxes on a screenshot (desktop app); the built-in fallback has no labels. */
+  annotator?: (png: Buffer, regions: BugRegion[]) => Promise<Buffer>;
 }

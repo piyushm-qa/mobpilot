@@ -26,13 +26,13 @@ describe('bug highlight annotation', () => {
     expect(px(img, 2, 1)).toEqual([50, 60, 70]);
   });
 
-  it('draws a red dotted box around the region and tints its inside', () => {
+  it('draws a solid red box around the region and tints its inside', () => {
     const out = decodePng(annotatePng(solid(400, 300, [255, 255, 255]), { x: 100, y: 100, width: 200, height: 100, shape: 'rect' }));
-    const t = Math.max(4, Math.round(300 / 200));
+    const t = Math.max(3, Math.round(300 / 260));
     const border = out.data.filter((_, i) => i % 4 === 1).length; // sanity: same size
     expect(border).toBe(400 * 300);
-    // Top-left corner of the padded box is the start of a dash → red.
-    expect(px(out, 100 - t * 3, 100 - t * 3)).toEqual([239, 68, 68]);
+    // The outline is continuous: every point along the top edge is red.
+    for (let x = 100; x <= 300; x += 7) expect(px(out, x, 100 - t * 2), `x=${x}`).toEqual([239, 68, 68]);
     // Centre: faint red wash, not opaque.
     const [r, g] = px(out, 200, 150);
     expect(r).toBeGreaterThan(250);
@@ -40,6 +40,17 @@ describe('bug highlight annotation', () => {
     expect(g).toBeGreaterThan(200);
     // Far outside: untouched.
     expect(px(out, 5, 5)).toEqual([255, 255, 255]);
+  });
+
+  it('marks several areas in one screenshot', () => {
+    const out = decodePng(annotatePng(solid(400, 300, [255, 255, 255]), [
+      { x: 20, y: 20, width: 100, height: 30, shape: 'rect' },
+      { x: 20, y: 200, width: 100, height: 30, shape: 'rect' },
+    ]));
+    const t = 3;
+    expect(px(out, 60, 20 - t * 2)).toEqual([239, 68, 68]);
+    expect(px(out, 60, 200 - t * 2)).toEqual([239, 68, 68]);
+    expect(px(out, 300, 120)).toEqual([255, 255, 255]); // between and beside the boxes: untouched
   });
 
   it('draws circles for behaviour bugs', () => {

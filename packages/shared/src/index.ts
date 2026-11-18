@@ -220,6 +220,25 @@ export interface BugRegion {
   width: number;
   height: number;
   shape: 'rect' | 'circle';
+  /** Short text drawn next to the box, saying what is wrong there (e.g. "…and a separate 'Grade A'"). */
+  label?: string;
+}
+
+/** Android app → "Mobile", web → "Web": the platform part of a bug title. */
+export function platformLabel(p: Pick<Project, 'platform'>, surface?: Surface): string {
+  return surface === 'web' || p.platform === 'web' ? 'Web' : 'Mobile';
+}
+
+/**
+ * Bug titles read "Module – Platform – Environment – what is wrong", e.g.
+ * "Farmer Profile Setup – Mobile – Dev – Country and Phone Country Code Do Not Stay in Sync".
+ * A "[Module] …" prefix on the summary supplies the module; a title already in this
+ * format is left unchanged.
+ */
+export function composeBugTitle(module: string | undefined, platform: string, env: string, summary: string): string {
+  const s = summary.trim().replace(/^\[([^\]]+)\]\s*/, (_m, mod: string) => { module ??= mod; return ''; });
+  if (new RegExp(`(^|– )${platform} – ${env} – `).test(s)) return s;
+  return [module?.trim(), platform, env, s].filter(Boolean).join(' – ');
 }
 
 /** A bug the agent found, shown to the user for review before it is saved. */
@@ -241,7 +260,13 @@ export interface BugDraft {
   annotated?: string;
   /** Screen recording artifact id, when the bug needs motion to understand. */
   video?: string;
+  /** First highlighted area (kept for older screens); `regions` has all of them. */
   region?: BugRegion;
+  regions?: BugRegion[];
+  /** Screen or feature the bug is in, e.g. "Farmer Profile Setup". */
+  module?: string;
+  /** E.g. "Requirements-dependent verification candidate, not a confirmed defect." */
+  note?: string;
   /** Extra artifact ids (logs, more screenshots). */
   attachments: string[];
   deviceId?: string;
@@ -341,7 +366,13 @@ export interface Bug {
   /** Short summary shown under the title. */
   description?: string;
   category?: BugCategory;
+  /** First highlighted area (kept for older screens); `regions` has all of them. */
   region?: BugRegion;
+  regions?: BugRegion[];
+  /** Screen or feature the bug is in. */
+  module?: string;
+  /** Caveat shown with the bug, e.g. that it still needs verification against the requirements. */
+  note?: string;
   /** Impact on the product. */
   severity: Priority;
   /** Urgency to fix (business decision); defaults to severity. */
@@ -456,6 +487,8 @@ export interface AppSettings {
   agentModel?: string;
   appiumPort: number;
   onboardingDone: boolean;
+  /** Save bugs the agent reports straight away (true, default) instead of pausing for the user's review. */
+  autoSaveBugs: boolean;
   clickup?: { listId: string; hasToken: boolean };
   jira?: { baseUrl: string; email: string; projectKey: string; issueType: string; hasToken: boolean };
 }

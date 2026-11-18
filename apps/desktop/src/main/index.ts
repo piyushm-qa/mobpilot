@@ -2,10 +2,18 @@ import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, safeStorage, shell } from 'electron';
 import { startServer, type MobPilotServer, type SecretCodec } from '@mobpilot/http-api';
 import { findClaudeBin } from '@mobpilot/doctor';
 import { ALLOWED_PERMISSIONS, PathGrants, canNavigate, canOpenExternal, canOpenPath, canOpenTrace, canShowItem } from './policy';
+import { electronPdfRenderer } from './pdf';
+import { electronAnnotator } from './annotate';
+import { writeFile } from 'node:fs/promises';
+
+/** `--export-bug-report=<projectId> --out=<file.pdf>`: write the PDF and quit, without opening a window. */
+const cliArg = (name: string): string | undefined =>
+  process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+const exportProject = cliArg('export-bug-report');
 
 app.setName('MobPilot');
 // Separate profile (e2e tests, side-by-side installs). Must run before 'ready'.
@@ -58,6 +66,8 @@ function secretCodec(): SecretCodec {
 
 async function boot(): Promise<void> {
   const common = {
+    pdf: electronPdfRenderer(app.getPath('temp')),
+    annotator: electronAnnotator(app.getPath('temp')),
     workspaceRoot: workspaceRoot(),
     isUserChosenPath: (p: string) => grants.has(p),
     logDir: join(app.getPath('userData'), 'logs'),
@@ -153,7 +163,36 @@ ipcMain.handle('mobpilot:open-trace', (_e, tracePath: string) => {
   child.unref();
 });
 
-if (!app.requestSingleInstanceLock()) {
+async function runExport(projectId: string): Promise<number> {
+  const out = resolve(cliArg('out') ?? `bug-report-${projectId}.pdf`);
+  try {
+    await boot();
+    // `--export-bug-report=all` exports every project, grouped by project.
+    const path = projectId === 'all' ? '/api/v1/reports/bugs.pdf' : `/api/v1/projects/${encodeURIComponent(projectId)}/reports/bugs.pdf`;
+    const res = await fetch(`${server!.url}${path}`, { headers: { 'x-mobpilot-token': token } });
+    if (!res.ok) throw new Error(`${res.status}: ${(await res.text()).slice(0, 300)}`);
+    await writeFile(out, Buffer.from(await res.arrayBuffer()));
+    console.log(`[mobpilot] bug report written to ${out}`);
+    return 0;
+  } catch (e) {
+    console.error(`[mobpilot] bug report export failed: ${(e as Error).message}`);
+    return 1;
+  } finally {
+    await server?.app.close().catch(() => undefined);
+  }
+}
+
+if (exportProject) {
+  // Headless export: no window, exits with 0 on success.
+  if (!app.requestSingleInstanceLock()) {
+    console.error('[mobpilot] close the MobPilot window before exporting from the command line.');
+    app.exit(1);
+  } else {
+    // The hidden PDF window is the only window; closing it must not quit the app mid-export.
+    app.on('window-all-closed', () => { /* stay alive until runExport finishes */ });
+    void app.whenReady().then(async () => app.exit(await runExport(exportProject)));
+  }
+} else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', () => {
@@ -170,7 +209,22 @@ if (!app.requestSingleInstanceLock()) {
     }
     createWindow();
     app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+    // Dev builds: prove the labelled-highlight renderer works inside the running app.
+    if (isDev) setTimeout(() => { void annotatorSelfCheck(); }, 5000);
   });
+
+  /** Labels a phone-sized blank image and reports how long it took and the output size. */
+  async function annotatorSelfCheck(): Promise<void> {
+    const [w, h] = [1080, 2400];
+    const png = nativeImage.createFromBitmap(Buffer.alloc(w * h * 4, 255), { width: w, height: h }).toPNG();
+    const started = Date.now();
+    const result = await Promise.race([
+      electronAnnotator(app.getPath('temp'))(png, [{ x: 100, y: 1800, width: 880, height: 90, shape: 'rect', label: 'self-check' }])
+        .then((out) => `ok, ${out.readUInt32BE(16)}x${out.readUInt32BE(20)}`, (e: Error) => `FAILED: ${e.message}`),
+      new Promise<string>((r) => setTimeout(() => r('TIMED OUT after 20 s'), 20_000)),
+    ]);
+    console.log(`[mobpilot] annotator self-check: ${result} (${Date.now() - started} ms)`);
+  }
 
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit();

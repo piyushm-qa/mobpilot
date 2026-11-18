@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { auditBrief } from '@mobpilot/build-audit';
 import { z } from 'zod';
-import { BUG_ACTIONS, BUG_CATEGORIES, LIMITS, type BugCategory, type StoredEvent } from '@mobpilot/shared';
+import { BUG_ACTIONS, BUG_CATEGORIES, LIMITS, type AgentQuestion, type BugCategory, type StoredEvent } from '@mobpilot/shared';
 import type { ServerContext } from '../context';
 import { answerText } from '../services/questions';
 import { agentViewPaths, syncAgentView } from '../services/agent-view';
@@ -96,17 +96,19 @@ export function registerAgentRoutes(app: FastifyInstance, ctx: ServerContext): v
       approved: z.boolean().optional(),
     }), req.body);
     const q = agents.questions.get(req.params.qid);
-    if (q?.kind === 'bug' && !q.answer) {
-      const choice = a.selected[0] ?? BUG_ACTIONS.save;
-      const projectId = agents.projectOf(q.sessionId);
-      const bugId = projectId ? await resolveBugReview(ctx, projectId, q, choice, a.text) : undefined;
-      const answered = agents.questions.answer(req.params.qid, { ...a, selected: [choice], ...(bugId ? { bugId } : {}) });
-      // "Save & stop": give the agent a moment to wrap up, then end the session.
-      if (choice === BUG_ACTIONS.stop && projectId) setTimeout(() => { void agents.stop(projectId, q.sessionId).catch(() => undefined); }, 15_000);
-      return answered;
-    }
+    if (q?.kind === 'bug' && !q.answer) return answerBug(q, a.selected[0] ?? BUG_ACTIONS.save, a);
     return agents.questions.answer(req.params.qid, a);
   });
+
+  /** Applies a decision on an agent-reported bug (from the user, or automatically when bugs auto-save). */
+  async function answerBug(q: AgentQuestion, choice: string, a: { text?: string; approved?: boolean } = {}) {
+    const projectId = agents.projectOf(q.sessionId);
+    const bugId = projectId ? await resolveBugReview(ctx, projectId, q, choice, a.text) : undefined;
+    const answered = agents.questions.answer(q.id, { ...a, selected: [choice], ...(bugId ? { bugId } : {}) });
+    // "Save & stop": give the agent a moment to wrap up, then end the session.
+    if (choice === BUG_ACTIONS.stop && projectId) setTimeout(() => { void agents.stop(projectId, q.sessionId).catch(() => undefined); }, 15_000);
+    return answered;
+  }
 
   // ─── MCP-facing endpoints (called by the mobpilot MCP server) ─────────────
 
@@ -161,7 +163,11 @@ export function registerAgentRoutes(app: FastifyInstance, ctx: ServerContext): v
     return { questionId: q.id };
   });
 
-  /** Agent found a bug: capture + highlight it, then pause for the user's review (polled like /mcp/ask). */
+  /**
+   * Agent found a bug: capture + highlight it, then save it straight away (default) or
+   * pause for the user's review when auto-save is off. Either way the agent polls the
+   * result like /mcp/ask, and the chat shows the bug card.
+   */
   app.post('/api/v1/mcp/bug', async (req) => {
     const PRI = z.enum(['Critical', 'High', 'Medium', 'Low']);
     const b = parse(z.object({
@@ -170,6 +176,8 @@ export function registerAgentRoutes(app: FastifyInstance, ctx: ServerContext): v
       deviceId: z.string().optional(),
       surface: z.enum(['app', 'web']).optional(),
       title: z.string().trim().min(1).max(LIMITS.title),
+      module: z.string().trim().max(120).optional(),
+      note: z.string().max(LIMITS.longText).optional(),
       description: z.string().max(LIMITS.longText).default(''),
       category: z.enum(BUG_CATEGORIES as [BugCategory, ...BugCategory[]]).default('Functional'),
       severity: PRI.default('Medium'),
@@ -182,6 +190,7 @@ export function registerAgentRoutes(app: FastifyInstance, ctx: ServerContext): v
       actual: z.string().max(LIMITS.longText).default(''),
       testCaseCode: z.string().max(40).optional(),
       highlight: Highlight.optional(),
+      highlights: z.array(Highlight).max(5).optional(),
       screenshot: z.string().optional(),
       video: z.string().optional(),
       attachments: z.array(z.string()).max(20).default([]),
@@ -190,6 +199,7 @@ export function registerAgentRoutes(app: FastifyInstance, ctx: ServerContext): v
     const { sessionId, ...input } = b;
     const draft = await prepareBugDraft(ctx, input);
     const q = agents.questions.ask({ sessionId, kind: 'bug', header: `${draft.category} bug found`, question: draft.title, bug: { ...draft, deviceId: b.surface === 'web' ? undefined : b.deviceId }, allowFreeText: true });
+    if ((await ctx.settings.get()).autoSaveBugs) await answerBug(q, BUG_ACTIONS.save);
     return { questionId: q.id };
   });
 

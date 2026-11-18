@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bug as BugIcon, CheckCircle2, ExternalLink, Pencil, Plus, RotateCcw, Send, Trash2, X } from 'lucide-react';
+import { Bug as BugIcon, CheckCircle2, ExternalLink, FileDown, Pencil, Plus, RotateCcw, Send, Trash2, X } from 'lucide-react';
 import { LIMITS, type Bug, type BugStatus, type Priority, type Project } from '@mobpilot/shared';
-import { apiUrl, del, post, put } from '../../lib/api';
+import { apiUrl, del, download, post, put } from '../../lib/api';
 import { keys, useBugs, useSettings } from '../../lib/data';
 import { invalidate } from '../../lib/query';
 import { cx, timeAgo } from '../../lib/format';
@@ -24,10 +24,28 @@ export function BugsView({ project }: { project: Project }) {
 
   useEffect(() => { if (sel && !all.some((b) => b.id === sel)) setSel(null); }, [all, sel]);
 
+  const [exporting, setExporting] = useState<'project' | 'all' | null>(null);
+  const exportPdf = async (scope: 'project' | 'all'): Promise<void> => {
+    setExporting(scope);
+    try {
+      if (scope === 'all') await download('/reports/bugs.pdf', 'All-projects-bug-report.pdf');
+      else await download(`/projects/${project.id}/reports/bugs.pdf`, `${project.name}-bug-report.pdf`);
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setExporting(null);
+    }
+  };
+
   return (
     <div className="flex h-full flex-col">
       <PageHeader icon={<BugIcon size={17} />} title="Bugs" subtitle="Product defects only. Environment and tooling failures are kept out of this list."
-        actions={<Button variant="primary" icon={<Plus size={14} />} onClick={() => setEditing('new')}>Report bug</Button>} />
+        actions={<>
+          <Button icon={<FileDown size={14} />} loading={exporting === 'project'} disabled={all.length === 0 || exporting !== null} onClick={() => void exportPdf('project')}>Export PDF report</Button>
+          <Button icon={<FileDown size={14} />} loading={exporting === 'all'} disabled={exporting !== null} onClick={() => void exportPdf('all')}
+            title="One PDF with the bugs of every project, grouped by project">Export all projects (PDF)</Button>
+          <Button variant="primary" icon={<Plus size={14} />} onClick={() => setEditing('new')}>Report bug</Button>
+        </>} />
       {bugs.loading && !bugs.data ? <div className="space-y-2 p-6">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-14" />)}</div>
         : all.length === 0 ? (
           <EmptyState icon={<BugIcon size={20} />} title="No bugs reported" body="When the agent finds a real product defect it files a reproducible report here, with screenshots and the environment."
@@ -103,6 +121,7 @@ function BugDetail({ project, bug, onEdit }: { project: Project; bug: Bug; onEdi
           <h2 className="text-[17px] leading-snug font-semibold">{bug.title}</h2>
           {bug.category && <Badge className="mt-1.5" tone="danger">{bug.category}</Badge>}
           {bug.description && <p className="mt-1.5 text-[13px] whitespace-pre-wrap text-fg-2">{bug.description}</p>}
+          {bug.note && <p className="mt-2 rounded-md border border-warning/40 bg-warning-soft px-2.5 py-1.5 text-[12px] whitespace-pre-wrap text-fg"><span className="font-semibold">Note: </span>{bug.note}</p>}
         </div>
         <IconButton label="Edit" onClick={onEdit}><Pencil size={14} /></IconButton>
         <IconButton label="Delete" onClick={() => void remove()}><Trash2 size={14} /></IconButton>

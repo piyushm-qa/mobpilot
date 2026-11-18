@@ -144,6 +144,43 @@ describe('auth & safety', () => {
     }
   });
 
+  it('long press captures the screen while the finger is still down, and permissions can be listed, granted and revoked', async () => {
+    const events: string[] = [];
+    const DUMP = 'requested permissions:\n  android.permission.CAMERA\nUser 0:\n  runtime permissions:\n    android.permission.CAMERA: granted=false, flags=[]\n';
+    const runner = async (args: string[]): Promise<Buffer> => {
+      const cmd = args.slice(3).join(' ');
+      // Like adb, the swipe command returns when the finger lifts: after the requested duration.
+      if (cmd.startsWith('input swipe')) { events.push('press start'); await new Promise((r) => setTimeout(r, Number(args.at(-1)))); events.push('press end'); }
+      if (cmd === 'screencap -p' || args.includes('screencap')) events.push('screenshot');
+      if (cmd.startsWith('pm ')) events.push(cmd);
+      if (cmd.startsWith('dumpsys package')) return Buffer.from(DUMP);
+      return Buffer.from('');
+    };
+    const dev = await createServer({
+      workspaceRoot: join(dir, 'ws-lp'), token: TOKEN, apiBaseUrl: 'http://127.0.0.1:0', watchIntervalMs: 60_000,
+      engine: new DeviceEngine(new AdbClient(runner)), runtime: { runtimeDir: join(dir, 'rt'), nodeBin: process.execPath },
+    });
+    try {
+      const p = (await dev.app.inject({ method: 'POST', url: '/api/v1/projects', headers: H, payload: android })).json();
+      const lp = await dev.app.inject({ method: 'POST', url: '/api/v1/devices/EMU1/long-press', headers: H, payload: { x: 100, y: 200, durationMs: 1000, projectId: p.id } });
+      expect(lp.statusCode).toBe(200);
+      expect(lp.json()).toMatchObject({ pressed: { x: 100, y: 200 }, durationMs: 1000 });
+      expect(lp.json().artifact.id).toMatch(/^art_/);
+      expect(events.slice(0, 3)).toEqual(['press start', 'screenshot', 'press end']);
+      expect((await dev.app.inject({ method: 'POST', url: '/api/v1/devices/EMU1/long-press', headers: H, payload: {} })).statusCode).toBe(400);
+
+      const perms = (await dev.app.inject({ url: '/api/v1/devices/EMU1/apps/com.shop/permissions', headers: H })).json();
+      expect(perms).toEqual([{ name: 'android.permission.CAMERA', runtime: true, granted: false }]);
+      const g = await dev.app.inject({ method: 'POST', url: '/api/v1/devices/EMU1/apps/com.shop/permissions', headers: H, payload: { permission: 'android.permission.CAMERA', grant: true } });
+      expect(g.statusCode).toBe(200);
+      expect(events).toContain('pm grant com.shop android.permission.CAMERA');
+      const bad = await dev.app.inject({ method: 'POST', url: '/api/v1/devices/EMU1/apps/com.shop/permissions', headers: H, payload: { permission: 'x; reboot', grant: false } });
+      expect(bad.statusCode).toBe(400);
+    } finally {
+      await dev.app.close();
+    }
+  });
+
   it('rejects device-shell injection in package names and device ids with 400', async () => {
     const pkg = encodeURIComponent('com.shop;reboot');
     for (const [method, url] of [
@@ -212,8 +249,60 @@ describe('projects, test cases, scripts', () => {
     expect(upd.json().status).toBe('blocked');
   });
 
-  it('pauses on an agent bug, highlights it and saves or discards per the user', async () => {
+  it('saves an agent bug straight away by default, highlighted, without waiting for the user', async () => {
     const p = (await srv.app.inject({ method: 'POST', url: '/api/v1/projects', headers: H, payload: android })).json();
+    expect((await srv.app.inject({ url: '/api/v1/settings', headers: H })).json().autoSaveBugs).toBe(true);
+    const { encodePng } = await import('./annotate');
+    const png = encodePng({ width: 200, height: 400, data: Buffer.alloc(200 * 400 * 4, 255) });
+    const shot = await srv.ctx.store.saveArtifact(p.id, 'screenshot', png, { ext: 'png', mime: 'image/png' });
+    const r = await srv.app.inject({ method: 'POST', url: '/api/v1/mcp/bug', headers: H, payload: {
+      projectId: p.id, sessionId: 'ses_auto', title: '[Cart] Total ignores discount', category: 'Functional', severity: 'High',
+      steps: ['Add item', 'Apply code SAVE10'], expected: 'Total reduced by 10%', actual: 'Total unchanged', screenshot: shot.id,
+      highlight: { x: 10, y: 10, width: 100, height: 40 },
+    } });
+    expect(r.statusCode).toBe(200);
+    // Already saved when the endpoint returns: no user action involved.
+    const bugs = (await srv.app.inject({ url: `/api/v1/projects/${p.id}/bugs`, headers: H })).json();
+    expect(bugs).toHaveLength(1);
+    // Title is built as Module – Platform – Environment – summary (module taken from the [Cart] prefix).
+    expect(bugs[0]).toMatchObject({ title: 'Cart – Mobile – Dev – Total ignores discount', module: 'Cart', status: 'open', priority: 'High' });
+    const q = srv.ctx.agents.questions.get(r.json().questionId)!;
+    expect(bugs[0].attachments[0]).toBe(q.bug!.annotated); // highlighted screenshot first
+    // The agent's first poll returns at once, and the chat card shows it as saved.
+    const poll = (await srv.app.inject({ url: `/api/v1/mcp/ask/${r.json().questionId}`, headers: H })).json();
+    expect(poll).toMatchObject({ pending: false });
+    expect(poll.text).toMatch(/Bug saved \(bug_/);
+    expect(q.answer).toMatchObject({ selected: ['Save bug'], bugId: bugs[0].id });
+  });
+
+  it('builds the "Module – Platform – Environment – summary" title, keeps the note, and marks several labelled areas', async () => {
+    const p = (await srv.app.inject({ method: 'POST', url: '/api/v1/projects', headers: H, payload: { ...android, name: 'Agro4Life' } })).json();
+    const { encodePng } = await import('./annotate');
+    const png = encodePng({ width: 300, height: 400, data: Buffer.alloc(300 * 400 * 4, 255) });
+    const shot = await srv.ctx.store.saveArtifact(p.id, 'screenshot', png, { ext: 'png', mime: 'image/png' });
+    const seen: { regions?: { label?: string }[] } = {};
+    srv.ctx.annotator = async (img, regions) => { seen.regions = regions; return img; };
+    const r = await srv.app.inject({ method: 'POST', url: '/api/v1/mcp/bug', headers: H, payload: {
+      projectId: p.id, sessionId: 'ses_fmt', module: 'Add Produce', title: "Quality Grade List Shows 'Grade A' Twice",
+      note: 'Requirements-dependent verification candidate, not a confirmed defect.', category: 'Content', severity: 'Low',
+      steps: ['Open Add produce', 'Open Quality Grade'], expected: 'Each grade appears once', actual: "'Grade A - premium' and 'Grade A' both listed",
+      screenshot: shot.id, highlights: [
+        { x: 10, y: 100, width: 200, height: 30, label: "'Grade A - premium'" },
+        { x: 10, y: 200, width: 200, height: 30, label: "...and a separate 'Grade A'" },
+      ],
+    } });
+    expect(r.statusCode).toBe(200);
+    const [saved] = (await srv.app.inject({ url: `/api/v1/projects/${p.id}/bugs`, headers: H })).json();
+    expect(saved.title).toBe("Add Produce – Mobile – Dev – Quality Grade List Shows 'Grade A' Twice");
+    expect(saved).toMatchObject({ module: 'Add Produce', note: 'Requirements-dependent verification candidate, not a confirmed defect.' });
+    expect(saved.regions.map((x: { label: string }) => x.label)).toEqual(["'Grade A - premium'", "...and a separate 'Grade A'"]);
+    // The desktop annotator received both labelled boxes.
+    expect(seen.regions?.map((x) => x.label)).toEqual(["'Grade A - premium'", "...and a separate 'Grade A'"]);
+  });
+
+  it('pauses on an agent bug, highlights it and saves or discards per the user when auto-save is off', async () => {
+    const p = (await srv.app.inject({ method: 'POST', url: '/api/v1/projects', headers: H, payload: android })).json();
+    expect((await srv.app.inject({ method: 'PUT', url: '/api/v1/settings', headers: H, payload: { autoSaveBugs: false } })).json().autoSaveBugs).toBe(false);
     const { encodePng } = await import('./annotate');
     const png = encodePng({ width: 200, height: 400, data: Buffer.alloc(200 * 400 * 4, 255) });
     const shot = await srv.ctx.store.saveArtifact(p.id, 'screenshot', png, { ext: 'png', mime: 'image/png' });
@@ -239,7 +328,7 @@ describe('projects, test cases, scripts', () => {
     expect(bugs[0].attachments[0]).toBe(q.bug!.annotated);
 
     const r2 = (await srv.app.inject({ method: 'POST', url: '/api/v1/mcp/bug', headers: H, payload: { ...base, category: 'Functional' } })).json();
-    expect(srv.ctx.agents.questions.get(r2.questionId)!.bug!.region!.shape).toBe('circle');
+    expect(srv.ctx.agents.questions.get(r2.questionId)!.bug!.region!.shape).toBe('rect'); // boxes for every category now
     await srv.app.inject({ method: 'POST', url: `/api/v1/questions/${r2.questionId}/answer`, headers: H, payload: { selected: ['Not a bug'] } });
     expect((await srv.app.inject({ url: `/api/v1/mcp/ask/${r2.questionId}`, headers: H })).json().text).toMatch(/NOT a bug/);
     expect((await srv.app.inject({ url: `/api/v1/projects/${p.id}/bugs`, headers: H })).json()).toHaveLength(1);
@@ -279,6 +368,42 @@ describe('projects, test cases, scripts', () => {
     const file = await srv.app.inject({ url: `/api/v1/projects/${p.id}/docs/${real.id}/file`, headers: H });
     expect(file.headers['content-type']).toBe('application/pdf');
     expect(file.headers['x-content-type-options']).toBe('nosniff');
+  });
+
+  it('exports the bug report as HTML, and as PDF when the desktop renderer is available', async () => {
+    const p = (await srv.app.inject({ method: 'POST', url: '/api/v1/projects', headers: H, payload: android })).json();
+    await srv.app.inject({ method: 'POST', url: `/api/v1/projects/${p.id}/bugs`, headers: H, payload: {
+      title: '[Cart] Total ignores discount', severity: 'High', steps: ['Add item', 'Apply code'], expected: 'Discounted total', actual: 'Full price',
+    } });
+    const html = await srv.app.inject({ url: `/api/v1/projects/${p.id}/reports/bugs.html`, headers: H });
+    expect(html.statusCode).toBe(200);
+    expect(html.headers['content-disposition']).toMatch(/Shop-bug-report-\d{4}-\d{2}-\d{2}\.html/);
+    expect(html.body).toContain('Total ignores discount');
+    // Every project in one report, grouped by project.
+    const all = await srv.app.inject({ url: '/api/v1/reports/bugs.html', headers: H });
+    expect(all.statusCode).toBe(200);
+    expect(all.headers['content-disposition']).toMatch(/All-projects-bug-report-\d{4}-\d{2}-\d{2}\.html/);
+    expect(all.body).toContain('Shop · BUG-001');
+    expect((await srv.app.inject({ url: '/api/v1/reports/bugs.pdf', headers: H })).statusCode).toBe(503);
+    // No desktop renderer in this server: PDF export explains instead of failing obscurely.
+    const noPdf = await srv.app.inject({ url: `/api/v1/projects/${p.id}/reports/bugs.pdf`, headers: H });
+    expect(noPdf.statusCode).toBe(503);
+
+    const rendered: string[] = [];
+    const withPdf = await createServer({
+      workspaceRoot: dir, token: TOKEN, apiBaseUrl: 'http://127.0.0.1:0', watchIntervalMs: 60_000,
+      engine: new DeviceEngine(new AdbClient(async () => Buffer.from(''))), runtime: { runtimeDir: join(dir, 'rt'), nodeBin: process.execPath },
+      pdf: { render: async (h, o) => { rendered.push(`${o.footer}|${h.length > 0}`); return Buffer.from('%PDF-1.7 fake'); }, image: async () => 'data:image/jpeg;base64,AA==' },
+    });
+    try {
+      const pdf = await withPdf.app.inject({ url: `/api/v1/projects/${p.id}/reports/bugs.pdf`, headers: H });
+      expect(pdf.statusCode).toBe(200);
+      expect(pdf.headers['content-type']).toBe('application/pdf');
+      expect(pdf.body.startsWith('%PDF')).toBe(true);
+      expect(rendered).toEqual(['Shop · Bug report|true']);
+    } finally {
+      await withPdf.app.close();
+    }
   });
 
   it('stores documents and extracts plain text from HTML', async () => {

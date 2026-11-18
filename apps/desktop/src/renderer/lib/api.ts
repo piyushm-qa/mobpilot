@@ -19,6 +19,31 @@ export function apiUrl(path: string, query: Record<string, string | number | und
   return u.toString();
 }
 
+/** Downloads a file from the API (with the token in a header, not the URL); Electron shows a Save dialog. */
+export async function download(path: string, fallbackName: string): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/api/v1${path}`, { headers: { 'x-mobpilot-token': TOKEN } });
+  } catch {
+    throw new ApiError(0, 'Lost connection to the MobPilot service. Reconnecting…');
+  }
+  if (!res.ok) {
+    const text = await res.text();
+    const data = text ? safeJson(text) : undefined;
+    throw new ApiError(res.status, (data && typeof data === 'object' && 'error' in data ? String((data as { error: unknown }).error) : text) || res.statusText);
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? fallbackName;
+  const url = URL.createObjectURL(await res.blob());
+  try {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = decodeURIComponent(name);
+    a.click();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+}
+
 export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {

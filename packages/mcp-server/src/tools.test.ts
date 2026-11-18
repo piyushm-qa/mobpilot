@@ -143,3 +143,55 @@ describe('MCP tools', () => {
     await expect(tool.handler({})).rejects.toThrow(/Several devices/);
   });
 });
+
+describe('interaction and permission tools', () => {
+  it('long_press returns the screenshot taken while held, with its artifact id', async () => {
+    const { api, calls } = fakeApi({ 'POST /devices/emu/long-press': { pressed: { x: 5, y: 6 }, artifact: { id: 'art_held' }, base64: 'AAAA' } });
+    const tool = buildTools(api, scope).find((t) => t.name === 'long_press')!;
+    const r = await tool.handler({ selector: '~Submit', durationMs: 1500 });
+    expect(r.content[0]).toMatchObject({ type: 'image', data: 'AAAA' });
+    expect(r.content[1]!.text).toContain('artifactId art_held');
+    expect(calls[0]).toContain('"selector":"~Submit"');
+    expect(calls[0]).toContain('"projectId":"prj_1"');
+  });
+
+  it('list_permissions separates runtime permissions from install-time ones', async () => {
+    const { api } = fakeApi({
+      'GET /mcp/context': { project: { appPackage: 'com.shop' } },
+      'GET /devices/emu/apps/com.shop/permissions': [
+        { name: 'android.permission.CAMERA', runtime: true, granted: false },
+        { name: 'android.permission.INTERNET', runtime: false, granted: true },
+      ],
+    });
+    const out = (await buildTools(api, scope).find((t) => t.name === 'list_permissions')!.handler({})).content[0]!.text!;
+    expect(out).toContain('android.permission.CAMERA: denied');
+    expect(out).toContain('Install-time permissions (always granted, not testable): INTERNET');
+  });
+
+  it('set_permission revokes for the project app and reminds the agent to relaunch', async () => {
+    const { api, calls } = fakeApi({
+      'GET /mcp/context': { project: { appPackage: 'com.shop' } },
+      'POST /devices/emu/apps/com.shop/permissions': { granted: false },
+    });
+    const out = (await buildTools(api, scope).find((t) => t.name === 'set_permission')!.handler({ permission: 'android.permission.CAMERA', grant: false })).content[0]!.text!;
+    expect(calls.at(-1)).toContain('{"permission":"android.permission.CAMERA","grant":false}');
+    expect(out).toMatch(/DENIED.*relaunch/s);
+  });
+
+  it('these are Android tools only', () => {
+    const web = buildTools(fakeApi({}).api, { ...scope, platform: 'web' }).map((t) => t.name);
+    for (const n of ['long_press', 'list_permissions', 'set_permission']) expect(web).not.toContain(n);
+  });
+});
+
+describe('report_bug input', () => {
+  it('accepts a bug without `module` (the "[Module] …" title prefix is enough)', async () => {
+    const { z } = await import('zod');
+    const tool = buildTools(fakeApi({}).api, scope).find((t) => t.name === 'report_bug')!;
+    const r = z.object(tool.inputShape).safeParse({
+      title: '[Profile Setup] Mobile Number helper text is truncated', description: 'Hint is cut off.', category: 'UI',
+      severity: 'Low', steps: ['Open Set Up Your Profile'], expected: 'Full hint visible', actual: 'Hint ends with an ellipsis',
+    });
+    expect(r.success).toBe(true);
+  });
+});

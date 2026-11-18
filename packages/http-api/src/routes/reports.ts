@@ -1,0 +1,63 @@
+import type { FastifyInstance, FastifyReply } from 'fastify';
+import { readFile } from 'node:fs/promises';
+import type { ServerContext } from '../context';
+import { collectAllBugReportData, collectBugReportData, renderBugReportHtml, type BugReportData, type ImageSource } from '../reports/bug-report';
+import { HttpError } from '../util';
+
+/** Desktop-provided PDF rendering (Electron printToPDF); absent in tests and headless runs. */
+export interface PdfRenderer {
+  /** Renders a self-contained HTML document to PDF. `footer` is plain text shown with page numbers. */
+  render(html: string, opts: { footer: string }): Promise<Buffer>;
+  /** A screenshot as a downscaled JPEG data URI, so a large report stays a shareable size. */
+  image(path: string): Promise<string | undefined>;
+}
+
+const slug = (s: string): string => s.replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '') || 'project';
+const fileName = (name: string, ext: string, at: Date): string => `${slug(name)}-bug-report-${at.toISOString().slice(0, 10)}.${ext}`;
+
+export function registerReportRoutes(app: FastifyInstance, ctx: ServerContext): void {
+  const { store } = ctx;
+
+  /** Full-resolution screenshots embedded, for the HTML version. */
+  const embedded: ImageSource = async (a) => {
+    const buf = await readFile(store.artifactPath(a)).catch(() => undefined);
+    return buf ? `data:${a.mime};base64,${buf.toString('base64')}` : undefined;
+  };
+
+  const sendHtml = async (reply: FastifyReply, data: BugReportData | BugReportData[], name: string, at: Date) => reply
+    .header('content-type', 'text/html; charset=utf-8')
+    .header('content-disposition', `attachment; filename="${fileName(name, 'html', at)}"`)
+    .header('x-content-type-options', 'nosniff')
+    .send(await renderBugReportHtml(data, embedded));
+
+  const sendPdf = async (reply: FastifyReply, data: BugReportData | BugReportData[], name: string, at: Date) => {
+    if (!ctx.pdf) throw new HttpError(503, 'PDF export is available in the MobPilot desktop app.');
+    const pdf = ctx.pdf;
+    const html = await renderBugReportHtml(data, (a) => pdf.image(store.artifactPath(a)));
+    const out = await pdf.render(html, { footer: `${name} · Bug report` });
+    return reply
+      .header('content-type', 'application/pdf')
+      .header('content-disposition', `attachment; filename="${fileName(name, 'pdf', at)}"`)
+      .send(out);
+  };
+
+  // ─── One project ──────────────────────────────────────────────────────────
+  app.get<{ Params: { pid: string } }>('/api/v1/projects/:pid/reports/bugs.html', async (req, reply) => {
+    const data = await collectBugReportData(store, req.params.pid);
+    return sendHtml(reply, data, data.project.name, data.generatedAt);
+  });
+  app.get<{ Params: { pid: string } }>('/api/v1/projects/:pid/reports/bugs.pdf', async (req, reply) => {
+    const data = await collectBugReportData(store, req.params.pid);
+    return sendPdf(reply, data, data.project.name, data.generatedAt);
+  });
+
+  // ─── Every project, grouped by project ────────────────────────────────────
+  app.get('/api/v1/reports/bugs.html', async (_req, reply) => {
+    const at = new Date();
+    return sendHtml(reply, await collectAllBugReportData(store, at), 'All-projects', at);
+  });
+  app.get('/api/v1/reports/bugs.pdf', async (_req, reply) => {
+    const at = new Date();
+    return sendPdf(reply, await collectAllBugReportData(store, at), 'All projects', at);
+  });
+}

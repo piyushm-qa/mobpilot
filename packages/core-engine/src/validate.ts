@@ -33,6 +33,14 @@ export function assertAvdName(name: string): string {
   return name;
 }
 
+// android.permission.CAMERA, com.google.android.c2dm.permission.RECEIVE, com.app.permission.X
+const PERMISSION = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
+
+export function assertPermissionName(p: string): string {
+  if (p.length > 200 || !PERMISSION.test(p)) throw new BadRequestError(`Invalid Android permission name: ${JSON.stringify(p)}`);
+  return p;
+}
+
 export function isValidPackageName(pkg: string): boolean {
   return pkg.length <= 255 && PACKAGE.test(pkg);
 }

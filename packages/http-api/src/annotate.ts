@@ -111,15 +111,21 @@ export function fitRegion(r: Omit<BugRegion, 'shape'>, width: number, height: nu
 }
 
 /**
- * Draws a red dotted rectangle or ellipse (with a white halo, readable on any
- * background) and a faint red wash inside it. Returns a new PNG.
+ * Built-in highlighter (no fonts available here): a solid red box or ellipse with a
+ * white halo, readable on any background, and a faint red wash inside, for each
+ * region. Labels are drawn by the desktop annotator, which has real text rendering.
+ * Returns a new PNG.
  */
-export function annotatePng(png: Buffer, region: BugRegion): Buffer {
+export function annotatePng(png: Buffer, regions: BugRegion | BugRegion[]): Buffer {
   const img = decodePng(png);
+  for (const region of Array.isArray(regions) ? regions : [regions]) drawRegion(img, region);
+  return encodePng(img);
+}
+
+function drawRegion(img: Rgba, region: BugRegion): void {
   const { width, height, data } = img;
-  const t = Math.max(4, Math.round(Math.min(width, height) / 200));
-  const dash = t * 4; const gap = t * 2.5;
-  const box = fitRegion(region, width, height, t * 3);
+  const t = Math.max(3, Math.round(Math.min(width, height) / 260));
+  const box = fitRegion(region, width, height, t * 2);
 
   const blend = (x: number, y: number, c: [number, number, number], alpha: number): void => {
     if (x < 0 || y < 0 || x >= width || y >= height) return;
@@ -151,8 +157,7 @@ export function annotatePng(png: Buffer, region: BugRegion): Buffer {
     for (let y = box.y1; y >= box.y0; y--) pts.push([box.x0, y]);
     for (let y = box.y0; y <= box.y1; y++) for (let x = box.x0; x <= box.x1; x++) blend(x, y, RED, 0.1);
   }
-  const on = (i: number): boolean => i % (dash + gap) < dash;
-  pts.forEach(([x, y], i) => { if (on(i)) dot(x, y, Math.ceil(t / 2) + 2, WHITE); });
-  pts.forEach(([x, y], i) => { if (on(i)) dot(x, y, Math.ceil(t / 2), RED); });
-  return encodePng(img);
+  // Solid outline: white halo first, red line on top.
+  pts.forEach(([x, y], i) => { if (i % 2 === 0) dot(x, y, Math.ceil(t / 2) + 2, WHITE); });
+  pts.forEach(([x, y], i) => { if (i % 2 === 0) dot(x, y, Math.ceil(t / 2), RED); });
 }

@@ -83,9 +83,9 @@ describe('workspace', () => {
 describe('startAgent', () => {
   it('streams events and surfaces a missing CLI as an error event', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'mp-ag-'));
-    let seen: { args: string[]; stdin: string; cwd: string } | undefined;
+    let seen: { args: string[]; stdin: string; cwd: string; env?: NodeJS.ProcessEnv } | undefined;
     const runner: ProcessRunner = (_cmd, args, stdin, opts) => {
-      seen = { args, stdin, cwd: opts.cwd };
+      seen = { args, stdin, cwd: opts.cwd, env: opts.env };
       async function* lines(): AsyncGenerator<string> { yield j({ type: 'assistant', message: { content: [{ type: 'text', text: 'hello' }] } }); }
       return { lines: lines(), send: () => {}, endInput: () => {}, kill: () => {}, exited: Promise.resolve({ code: -2, error: 'Claude CLI not found' }) };
     };
@@ -97,6 +97,9 @@ describe('startAgent', () => {
       expect(evs).toEqual([{ kind: 'text', text: 'hello', messageId: undefined }, { kind: 'error', message: 'Claude CLI not found' }]);
       expect(seen!.cwd).toBe(dir);
       expect(JSON.parse(seen!.stdin).message.content).toBe('go');
+      // MCP tool schemas must be loaded up front: the agent may not use ToolSearch.
+      expect(seen!.env?.ENABLE_TOOL_SEARCH).toBe('false');
+      expect(seen!.args[seen!.args.indexOf('--allowedTools') + 1]).not.toContain('ToolSearch');
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

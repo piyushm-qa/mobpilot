@@ -14,7 +14,8 @@ import { ScreenRecorder } from './recorder';
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { sdkTool } from './sdk';
-import { assertAvdName, assertPackageName, assertSerial } from './validate';
+import { assertAvdName, assertPackageName, assertPermissionName, assertSerial } from './validate';
+import { parsePermissions, type AppPermission } from './parse/permissions';
 
 export class DeviceEngine {
   readonly recorder: ScreenRecorder;
@@ -103,6 +104,22 @@ export class DeviceEngine {
       if (i > 0) await this.pressKey(id, 'ENTER');
       if (lines[i]) await this.adb.shell(id, ['input', 'text', escapeInputText(lines[i]!)]);
     }
+  }
+
+  /** Press and hold at a point (adb has no long-press command: a swipe that doesn't move). Resolves when released. */
+  async longPress(id: string, x: number, y: number, durationMs = 2000): Promise<void> {
+    const ms = Math.max(300, Math.min(10_000, Math.round(durationMs)));
+    await this.adb.shell(id, ['input', 'swipe', String(Math.round(x)), String(Math.round(y)), String(Math.round(x)), String(Math.round(y)), String(ms)]);
+  }
+
+  /** The app's permissions with their current grant state. */
+  async permissions(id: string, pkg: string): Promise<AppPermission[]> {
+    return parsePermissions(await this.packageDump(id, pkg));
+  }
+
+  /** Grants or revokes a runtime permission. Android stops the app when a permission is revoked. */
+  async setPermission(id: string, pkg: string, permission: string, grant: boolean): Promise<void> {
+    await this.adb.shell(id, ['pm', grant ? 'grant' : 'revoke', assertPackageName(pkg), assertPermissionName(permission)]);
   }
 
   async pressKey(id: string, key: KeyCode): Promise<void> {

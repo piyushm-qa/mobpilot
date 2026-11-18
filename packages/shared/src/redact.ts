@@ -16,6 +16,10 @@ const PATTERNS: [RegExp, (m: string, ...g: string[]) => string][] = [
   // key=value / "key": "value" for secret-sounding keys.
   [/(["']?\b(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret|otp|pin)\b["']?\s*[:=]\s*)(["']?)([^"'\s&,;}]{1,200})\2/gi,
     (_m, k, q) => `${k}${q}${MASK}${q}`],
+  // "OTP 123456", "Enter the code 123456", "verification code: 4821", "PIN is 1234".
+  // Plain "error code 500" is left alone: error codes matter in bug reports.
+  [/\b(OTP|one[- ]time (?:password|passcode|code)|(?:the|verification|otp|reset|security|sms|login|confirmation|access) code|PIN)(\s*(?:is|:|=|of)?\s*)(\d{4,8})\b/gi,
+    (_m, label, sep) => `${label}${sep}${MASK}`],
   // Provider key formats.
   [/\bAKIA[0-9A-Z]{16}\b/g, () => MASK],                       // AWS access key id
   [/\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{10,}\b/g, () => MASK], // Stripe

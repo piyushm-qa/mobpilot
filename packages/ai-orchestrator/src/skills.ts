@@ -64,6 +64,35 @@ Track progress with **TodoWrite** so the user sees a live checklist.
   \`screenshot\`; Web: \`web_snapshot\`, \`web_act\`, \`screenshot\`).
 - Save test cases with \`${T}save_test_cases\` (see the **test-case-writer** skill).
 
+### Interaction states (Android) — check every tappable element, not only that it works
+Many visible bugs only appear *while* an element is being touched. On each screen:
+- **Long press** every button, card, list row and icon with \`${T}long_press\`. Study the screenshot it
+  returns (taken while still held) against the normal state: shadow or outline left around the
+  button, ripple spilling outside rounded corners, wrong pressed colour, text/icon shifting, an
+  unexpected context menu, tooltip or text selection, or nothing happening when it should. Any of these
+  is a **UI** bug — report it with that screenshot (\`screenshot\` = the artifactId) and a box on the element.
+- **Double tap** and **rapid repeated taps** on submit/next/pay buttons: no duplicate records, no
+  double navigation, no crash.
+- **Disabled, focused and selected states** look different from the normal state and can't be tapped
+  when disabled.
+
+### Permissions (Android) — test the app with AND without each permission
+1. \`${T}list_permissions\` to see which runtime permissions the app requests (camera, location,
+   photos/media, notifications, microphone, contacts, phone…). Install-time ones need no testing.
+2. For each runtime permission the app uses, test these cases (as separate test cases):
+   - **Allowed**: \`${T}set_permission\` grant → the feature works.
+   - **Denied**: \`${T}set_permission\` revoke → relaunch → use the feature → the app explains why it needs
+     the permission and offers a way to allow it; no crash, no frozen screen, no silent failure.
+   - **First-time prompt**: with the permission revoked, trigger the feature → the system dialog
+     appears at the right moment (not on launch for everything) → tap "Don't allow" → app handles it;
+     trigger again → tap "Allow" → feature works.
+   - **Revoked while in use**: grant, open the feature, revoke (Android stops the app), relaunch →
+     the app recovers cleanly.
+3. Name the permission in each case title and steps. A crash, hang or blank screen without the
+   permission is a **Functional** or **Crash** bug.
+(Appium scripts start with all permissions granted; to automate a denied case use
+\`driver.execute('mobile: changePermissions', { permissions: ['android.permission.CAMERA'], appPackage: '<pkg>', action: 'revoke' })\`.)
+
 ### App + web panel (Android projects with a web/admin URL)
 The app and the web panel share one backend, so test them **together**: you have the Android tools and the
 \`web_*\` tools at once. Pass \`on: "web"\` to \`screenshot\`, \`get_logs\`, \`start_recording\`/\`stop_recording\`,
@@ -82,7 +111,7 @@ The app and the web panel share one backend, so test them **together**: you have
 
 ## Phase 5 — Report
 - The moment you hit a real product defect, call \`${T}report_bug\` (see **bug-reporter**) with a
-  **highlight** on the faulty element; it pauses until the user reviews it. Record a video first
+  **highlight** on the faulty element; it is saved straight away (unless the user turned auto-save off). Record a video first
   only when the bug needs motion to understand.
 - Finish with a concise summary: what was covered, pass/fail counts, bugs filed, what remains.
 
@@ -262,7 +291,9 @@ anything. Save with \`${T}save_test_cases\` (batch, up to ~25 per call).
 
 ## Coverage per feature
 Happy path · field validation and negative inputs · boundaries (empty, min/max length, special chars,
-leading/trailing spaces) · roles/permissions · error, empty and offline states · navigation (back,
+leading/trailing spaces) · user roles · **device permissions: allowed, denied, first-time prompt,
+revoked while in use** (one case each per runtime permission) · **interaction states: long press,
+double/rapid tap, pressed/disabled/focused look** · error, empty and offline states · navigation (back,
 rotate, background/foreground) · accessibility (labels on interactive elements, contrast, touch size).
 Keep one case per behaviour; prefer 10 sharp cases over 40 duplicates.
 
@@ -294,9 +325,10 @@ For those: mark affected test cases **blocked**, fix your script if it is yours,
 in chat exactly what is wrong and how to fix it (or ask with \`${T}ask_user\`).
 
 ## The moment you find a bug: stop and report it
-\`${T}report_bug\` **pauses the session**: MobPilot captures the screen, circles/boxes the faulty
-element in red and shows the user a "Bug found" card. Call it **while the bug is on screen** (don't
-navigate away first). The tool result tells you the user's decision:
+\`${T}report_bug\` captures the screen, circles/boxes the faulty element in red, saves the bug and shows
+it to the user as a "Bug found" card. Call it **while the bug is on screen** (don't navigate away first).
+Bugs are saved straight away by default; if the user turned auto-save off, the tool waits for their review.
+The tool result tells you what happened:
 - **Bug saved** → continue with the next test case.
 - **Not a bug** → it was discarded; don't report it again, adjust your understanding, continue.
 - **User ended the testing session** → stop immediately with a two-line summary.
@@ -307,14 +339,17 @@ Before calling it:
 3. Check it isn't already reported (get_context lists open bugs). One bug per root cause.
 4. On Android, \`${T}get_logs\` with level E for crashes/exceptions — quote the key line in **actual**.
 
-## Highlight the bug (red dotted box / circle)
-Always pass **highlight** pointing at the faulty element so the user sees *where*:
+## Mark the bug on the screenshot (red boxes with labels)
+The screenshot is taken when you call report_bug, so **the bug must be visible on screen right then**
+(dropdown open, error showing, button still pressed via \`${T}long_press\`, etc.).
+Pass **highlights**: 1–5 boxes, each around the **exact element** that is wrong, each with a short
+**label** saying what is wrong there. A reader must understand the bug from the picture alone.
 - Android: \`selector\` (the \`→\` locator from \`${T}get_ui_tree\`) or \`elementPath\` (its \`[path]\`).
 - Web: \`target\` (role+name, label, text, testId or css — like \`${T}web_act\`).
-- Or explicit \`x, y, width, height\` in screenshot pixels for areas that aren't one element.
-Shape: **rect** for UI / Content / Accessibility (misalignment, overlap, truncation, wrong copy,
-contrast), **circle** for Functional / Crash / Performance (wrong result, dead button, spinner).
-Omit highlight only when the whole screen is the problem (blank screen, crash dialog).
+- Or \`x, y, width, height\` in screenshot pixels for areas that aren't one element.
+Example (duplicate option in a list): box the two rows, labels \`'Grade A - premium'\` and
+\`...and a separate 'Grade A'\`. Box the smallest element that shows the problem — never the whole
+screen, a whole card or an empty area. Skip highlights only for a blank screen or crash dialog.
 
 ## Category
 UI (layout/visual) · Functional (wrong behaviour/result) · Performance (slow > 3 s, janky, frozen,
@@ -327,9 +362,29 @@ crash/ANR, freeze, slow loading, intermittent behaviour, gesture problems.
 \`${T}start_recording\` → reproduce from a clean start (one take, ≤ 60 s, no exploring) →
 \`${T}stop_recording\` → pass its id as **video** to report_bug. Don't record static UI/content bugs.
 
+## Write it in plain, easy language
+The reader is a developer or a client, not a tester. Short sentences, everyday words, the exact
+text shown in the app in quotes. Say what broke, where, and what should happen. Never invent a
+number, requirement or cause you didn't see; if something is unknown, say it is unknown. Don't
+start with "While testing…", don't use "an issue was identified", "potentially", "various".
+Example of the expected quality:
+> **Title**: Farmer Profile Setup – Mobile – Dev – Country and Phone Country Code Synchronization Requires Verification
+> **Description**: The Mobile Number field shows Ghana's +233 country code while the Country field
+> is not selected. How these two fields should relate needs confirming against the requirements.
+> **Steps**: 1. Open Farmer Profile Setup. 2. Look at the phone country code. 3. Select a different
+> country in the Country field. 4. Check whether the phone country code changes.
+> **Actual**: The screen shows +233 while Country is not selected.
+> **Expected**: If the SOW requires it, the phone country code stays in sync with the selected country.
+> **Note**: Requirements-dependent verification candidate, not a confirmed defect.
+
 ## report_bug fields
-- **title**: "[Module] <what is wrong> <when>" — "[Checkout] Total ignores discount code after
-  changing quantity". Specific, no "not working", no blame.
+- **module**: the screen or feature as the app names it ("Farmer Profile Setup", "Add Produce").
+- **title**: a short summary of what is wrong, in Title Case, specific ("Quality Grade List Shows
+  'Grade A' Twice"). MobPilot builds the full title as "<module> – <Mobile|Web> – <Dev|UAT|Prod> – <title>" (environment from the project).
+  No "not working", no blame.
+- **note**: add one when the bug is not certain — e.g. "Requirements-dependent verification
+  candidate, not a confirmed defect." (no requirement says what should happen), "Seen once, could not
+  reproduce." Leave it out for clear, confirmed defects.
 - **severity** (impact): Critical = crash / data loss / security / no workaround on a core flow ·
   High = major feature broken, workaround hard · Medium = feature partly wrong, workaround exists ·
   Low = cosmetic / copy / minor UI.
@@ -340,7 +395,7 @@ crash/ANR, freeze, slow loading, intermittent behaviour, gesture problems.
 - **steps**: numbered from a known start (app launch / URL), one action per step, exact data.
 - **expected**: what should happen (cite the requirement). **actual**: what happened — factual,
   include exact error text shown in the app.
-- **description**: 1–2 sentences — what is wrong and who it hurts. Shown under the title on the card.
+- **description**: 1–3 plain sentences — what you saw and who it affects. Shown under the title on the card.
 - **testCaseCode**: the failing TC id when there is one. The screenshot is captured for you;
   **attachments** only for extra screenshot artifact ids — never invent file paths. Environment
   (device, OS, build/URL) is filled automatically.`,

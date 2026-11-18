@@ -145,7 +145,13 @@ Evidence: full suite 194 passed / 3 skipped, twice in a row; all 13 workspaces t
 - [ ] Resume in-flight guard (A2)
 
 ### 1.6 Reporting (M) — new `@mobpilot/reporting`
-- [ ] Execution report, Bug report, Executive summary (HTML + CSV); PDF via Electron `printToPDF`
+- [x] **Bug report (PDF + HTML), delivered early on request (2026-11-17)**, built from persisted bug and artifact records only ([reports/bug-report.ts](../packages/http-api/src/reports/bug-report.ts)):
+  - **Content:** a cover with app/version/devices and totals by severity, category, priority and status; an index; then one page per bug with every field and the highlighted screenshot.
+  - **Safety:** passwords, OTPs and keys are redacted in the report copy; text is HTML-escaped; the PDF window renders with JavaScript off.
+  - **Output:** screenshots are downscaled to JPEG for a shareable size (21 bugs = 24 pages, 2.2 MB).
+  - **Ways to get it:** "Export PDF report" button on Bugs; `GET /projects/:pid/reports/bugs.{pdf,html}`; CLI `MobPilot --export-bug-report=<projectId> --out=<file.pdf>`.
+  - **Tests:** `bug-report.test.ts`, `server.test.ts`. Later this moves into `@mobpilot/reporting`.
+- [ ] Execution report, Executive summary (HTML + CSV + PDF via the same renderer)
 - [ ] Rule-computed recommendation; LLM narrative number-check
 - [ ] Evidence bundle export
 - [ ] Test: report rows equal DB rows for seeded fixtures (acceptance 16)
@@ -163,7 +169,11 @@ Evidence: full suite 194 passed / 3 skipped, twice in a row; all 13 workspaces t
 - [ ] 2.2 Web (M): Firefox/WebKit projects, viewport profiles, console/network failure capture, axe scans, trace retain-on-failure
 - [ ] 2.3 `@mobpilot/visual` (L): baselines + approval, masks, pixel diff, structural layout checks, color ΔE, review UI; OCR optional
 - [ ] 2.4 iOS (L): `apps/mac-agent`, `@mobpilot/ios-bridge`, pairing + signed transport, `IosExecutionAdapter`, `ios-script-author` skill, Studio support. **Validation on real Mac hardware: pending infrastructure (D3)**
-- [ ] 2.5 Android capabilities (M): permission grant/revoke steps, network toggles (where supported), device matrix metadata
+- [~] 2.5 Android capabilities (M):
+  - [x] **Permissions** (2026-11-18): `list_permissions` / `set_permission` tools (pm grant/revoke, name-validated); agent checklist for allowed / denied / first-time prompt / revoked-while-in-use. Tests: `parse/permissions.test.ts`, `validate.test.ts`, `server.test.ts`, `tools.test.ts`
+  - [x] **Interaction states**: `long_press` tool captures the screen while held (pressed-state bugs such as stray shadows); agent checklist for long press, double/rapid tap, pressed/disabled/focused looks
+  - [ ] Network toggles (where supported), device matrix metadata
+- [x] **Bug quality** (2026-11-18): titles "Module – Mobile|Web – Dev|UAT|Prod – summary"; plain-language description/steps/actual/expected + optional Note; 1–5 labelled red boxes drawn by the desktop (Chromium) annotator, plain boxes as fallback; Description/Note rows in the PDF
 
 ## Phase 3 — AI improvements
 

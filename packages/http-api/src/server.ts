@@ -17,6 +17,7 @@ import { registerProjectRoutes } from './routes/projects';
 import { registerQaRoutes } from './routes/qa';
 import { registerSystemRoutes } from './routes/system';
 import { registerWebRoutes } from './routes/web';
+import { registerReportRoutes, type PdfRenderer } from './routes/reports';
 import { AgentManager } from './services/agents';
 import { RecordingService } from './services/recordings';
 import { AuditService } from './services/audits';
@@ -27,7 +28,7 @@ import { statusFor } from './util';
 import { loggerOptions } from './logging';
 import { makeHostPathCheck } from './security/host-paths';
 import { makeSafeFetch } from './security/outbound';
-import { redactSecrets } from '@mobpilot/shared';
+import { redactSecrets, type BugRegion } from '@mobpilot/shared';
 import { timingSafeEqual } from 'node:crypto';
 
 export interface ServerOptions {
@@ -54,6 +55,10 @@ export interface ServerOptions {
   logDir?: string;
   /** True when the user picked this path in a native dialog (desktop app). Other host paths must be in the workspace. */
   isUserChosenPath?: (path: string) => boolean;
+  /** Renders HTML reports to PDF (the desktop app passes Electron's printToPDF). */
+  pdf?: PdfRenderer;
+  /** Draws labelled highlight boxes on bug screenshots (the desktop app passes a Chromium renderer). */
+  annotator?: (png: Buffer, regions: BugRegion[]) => Promise<Buffer>;
 }
 
 /** Constant-time token check (a plain !== leaks how many leading characters matched). */
@@ -114,6 +119,8 @@ export async function createServer(opts: ServerOptions): Promise<MobPilotServer>
     engine, store, bus, live, recordings, audits, settings, runtime, appium, runs, agents, webhooks,
     checkHostPath: makeHostPathCheck(opts.workspaceRoot, opts.isUserChosenPath),
     safeFetch,
+    pdf: opts.pdf,
+    annotator: opts.annotator,
     doctor: async () => {
       const s = await settings.get();
       return {
@@ -168,6 +175,7 @@ export async function createServer(opts: ServerOptions): Promise<MobPilotServer>
   registerMirrorRoutes(app);
   registerProjectRoutes(app, ctx);
   registerQaRoutes(app, ctx);
+  registerReportRoutes(app, ctx);
   registerWebRoutes(app, ctx);
   registerAgentRoutes(app, ctx);
   registerAuditRoutes(app, ctx);

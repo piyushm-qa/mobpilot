@@ -7,7 +7,7 @@ import { invalidate } from '../../lib/query';
 import { cx } from '../../lib/format';
 import { setTheme, themePref, type ThemePref } from '../../lib/theme';
 import { useApp } from '../../store/app';
-import { Badge, Button, Card, Field, IconButton, Input, PageHeader, toast } from '../../ui';
+import { Badge, Button, Card, Field, IconButton, Input, PageHeader, Switch, toast } from '../../ui';
 import { InstallGuide } from '../setup/InstallGuide';
 import { DoctorList } from '../setup/DoctorList';
 import { first, rules, useValidation } from '../../lib/validate';
@@ -112,6 +112,14 @@ function AgentSection() {
         <Field label="Model" hint="Optional model alias or id passed to --model (e.g. opus, sonnet). Empty uses your Claude Code default."><Input value={model} onChange={(e) => setModel(e.target.value)} placeholder="default" className="font-mono" /></Field>
         <Field label="Appium port" hint="The bundled Appium server listens on 127.0.0.1 at this port. Takes effect after restarting MobPilot."><Input value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, ''))} className="w-32 font-mono" /></Field>
         <div className="flex justify-end"><Button variant="primary" disabled={!dirty} onClick={() => void saveSettings({ claudeBin: bin, agentModel: model, appiumPort: Number(port) || 4723 })}>Save</Button></div>
+        <div className="flex items-start justify-between gap-4 border-t border-line pt-4">
+          <div>
+            <div className="text-[13px] font-medium">Save bugs automatically</div>
+            <div className="text-[12px] text-fg-3">When the agent finds a bug it is saved straight away and testing continues. Turn off to review each bug (Save / Not a bug) before it is saved.</div>
+          </div>
+          <Switch label="Save bugs automatically" checked={settings?.autoSaveBugs ?? true}
+            onChange={(v) => void saveSettings({ autoSaveBugs: v }, v ? 'Bugs will be saved automatically' : 'Bugs will wait for your review')} />
+        </div>
       </Card>
     </>
   );

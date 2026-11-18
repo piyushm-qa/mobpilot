@@ -139,6 +139,52 @@ export function registerDeviceRoutes(app: FastifyInstance, ctx: ServerContext): 
     return { tapped: { x: Math.round(x), y: Math.round(y) }, matches: hits.length };
   });
 
+  /**
+   * Press and hold an element (or a point). The screen is captured *while still held*,
+   * so pressed-state problems (stray shadows, ripples, wrong colours, context menus)
+   * show up in the screenshot.
+   */
+  app.post<{ Params: { id: string } }>('/api/v1/devices/:id/long-press', async (req) => {
+    const b = parse(z.object({
+      selector: z.string().min(1).optional(), index: z.number().int().min(0).optional(),
+      x: z.number().optional(), y: z.number().optional(),
+      durationMs: z.number().int().min(300).max(10_000).default(2000),
+      projectId: z.string().optional(), label: z.string().max(200).optional(),
+    }), req.body);
+    let x: number; let y: number; let what = 'point';
+    let bounds: UiNode['bounds'] | undefined;
+    if (b.selector) {
+      const parsed = fromWdioSelector(b.selector);
+      if (!parsed) throw new HttpError(400, 'Unsupported selector');
+      const hits = (findMatches(await freshTree(req.params.id), parsed.strategy, parsed.value) ?? []).map((h) => h.node);
+      const n = hits[b.index ?? 0];
+      if (!n) throw new HttpError(404, `No element matches ${b.selector} on the current screen`);
+      x = Math.round(n.bounds.x + n.bounds.width / 2); y = Math.round(n.bounds.y + n.bounds.height / 2);
+      bounds = n.bounds; what = nodeLabel(n);
+    } else if (b.x !== undefined && b.y !== undefined) {
+      x = Math.round(b.x); y = Math.round(b.y);
+    } else throw new HttpError(400, 'Give a selector, or x and y.');
+    announce({ target: req.params.id, action: 'press', x, y, bounds, label: `Long press ${quote(what)}`, source: actionSource(req) });
+    const press = engine.longPress(req.params.id, x, y, b.durationMs);
+    // Capture mid-hold: late enough for pressed-state effects to appear, early enough to finish before release.
+    await new Promise((r) => setTimeout(r, Math.max(250, Math.min(b.durationMs - 250, Math.round(b.durationMs * 0.6)))));
+    const png = await engine.screenshot(req.params.id).catch(() => undefined);
+    await press;
+    const artifact = png && b.projectId
+      ? await ctx.store.saveArtifact(b.projectId, 'screenshot', png, { ext: 'png', mime: 'image/png', label: b.label ?? `While holding ${what}` })
+      : undefined;
+    return { pressed: { x, y }, durationMs: b.durationMs, artifact, base64: png?.toString('base64') };
+  });
+
+  // ─── App permissions (allow / deny testing) ───────────────────────────────
+  app.get<{ Params: { id: string; pkg: string } }>('/api/v1/devices/:id/apps/:pkg/permissions', (req) => engine.permissions(req.params.id, req.params.pkg));
+  app.post<{ Params: { id: string; pkg: string } }>('/api/v1/devices/:id/apps/:pkg/permissions', async (req) => {
+    const { permission, grant } = parse(z.object({ permission: z.string().min(3).max(200), grant: z.boolean() }), req.body);
+    await engine.setPermission(req.params.id, req.params.pkg, permission, grant);
+    const now = (await engine.permissions(req.params.id, req.params.pkg)).find((p) => p.name === permission);
+    return { permission, granted: now?.granted ?? grant, runtime: now?.runtime ?? true };
+  });
+
   app.post<{ Params: { id: string } }>('/api/v1/devices/:id/input', async (req) => {
     const cmd = parse(Input, req.body) as InputCommand;
     await dispatch(req.params.id, cmd);

@@ -16,7 +16,7 @@ interface Persisted {
   secrets: Partial<Record<SecretName, string>>;
 }
 
-const DEFAULTS: AppSettings = { appiumPort: 4723, onboardingDone: false };
+const DEFAULTS: AppSettings = { appiumPort: 4723, onboardingDone: false, autoSaveBugs: true };
 
 /** App-wide settings + encrypted integration secrets, persisted in the workspace. */
 export class SettingsService {

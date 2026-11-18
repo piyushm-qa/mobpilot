@@ -63,8 +63,16 @@ export async function startAgent(
   });
   const handle = runner(config.claudeBin, args, encodeUserMessage(opts.prompt), {
     cwd: config.workspaceDir,
-    // ask_user blocks until the user answers; keep Claude from timing the tool out.
-    env: { ...process.env, MCP_TOOL_TIMEOUT: '86400000', MCP_TIMEOUT: '30000' },
+    env: {
+      ...process.env,
+      // ask_user blocks until the user answers; keep Claude from timing the tool out.
+      MCP_TOOL_TIMEOUT: '86400000',
+      MCP_TIMEOUT: '30000',
+      // Load every mobpilot tool schema up front. With tool search on (Claude Code's
+      // default), MCP tools are deferred until the model calls ToolSearch, which this
+      // agent isn't allowed to use, so it called tools with empty arguments.
+      ENABLE_TOOL_SEARCH: 'false',
+    },
   });
   let stopped = false;
 

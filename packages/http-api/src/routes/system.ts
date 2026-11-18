@@ -13,6 +13,7 @@ const SettingsPatch = z.object({
   agentModel: z.string().max(100).optional(),
   appiumPort: z.number().int().min(1024).max(65535).optional(),
   onboardingDone: z.boolean().optional(),
+  autoSaveBugs: z.boolean().optional(),
   clickup: z.object({ listId: z.string().max(100) }).optional(),
   jira: z.object({
     // https only: the API token is sent to this address.

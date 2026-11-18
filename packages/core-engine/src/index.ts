@@ -9,4 +9,5 @@ export {
   inspectNode, compactTree, toWdioSelector, fromWdioSelector,
 } from './locators';
 export { ScreenRecorder, MAX_RECORD_SECONDS } from './recorder';
-export { BadRequestError, assertSerial, assertPackageName, assertAvdName, isValidPackageName } from './validate';
+export { BadRequestError, assertSerial, assertPackageName, assertAvdName, assertPermissionName, isValidPackageName } from './validate';
+export { parsePermissions, type AppPermission } from './parse/permissions';

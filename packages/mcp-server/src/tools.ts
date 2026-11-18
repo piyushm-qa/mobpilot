@@ -166,15 +166,17 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
       name: 'report_bug',
       description: [
         'You found a PRODUCT defect: call this IMMEDIATELY, while the bug is on screen. MobPilot captures the screen, draws a red dotted',
-        'highlight around `highlight`, and PAUSES — the user reviews it and chooses "Save bug", "Not a bug" or "Save & stop testing".',
-        'The result tells you which; follow it. Never use this for environment/tooling problems (Appium, ADB, device, runtime,',
+        'highlight around `highlight`, and saves the bug (or, if the user turned auto-save off, pauses for their review).',
+        'The result says whether it was saved; follow it. Never use this for environment/tooling problems (Appium, ADB, device, runtime,',
         'script or locator mistakes) — those are rejected; tell the user instead.',
         'For bugs that need motion to understand (wrong navigation/flow, animation glitch, flicker, crash, freeze, slowness),',
         'call start_recording, reproduce the bug, call stop_recording and pass its artifact id as `video`.',
       ].join(' '),
       inputShape: {
-        title: z.string().describe('"[Module] what is wrong" — e.g. "[Login] Error message overlaps the password field"'),
-        description: z.string().describe('1–2 sentences: what is wrong and the user impact'),
+        module: z.string().optional().describe('Screen or feature, as the app names it — e.g. "Farmer Profile Setup", "Add Produce". (A "[Module] …" prefix on the title also works.)'),
+        title: z.string().describe('Short plain-language summary of what is wrong — e.g. "Quality Grade list shows "Grade A" twice". MobPilot builds the full title "<module> – <Mobile|Web> – <Dev|UAT|Prod> – <title>".'),
+        description: z.string().describe('1–3 plain sentences: what you saw and who it affects. No testing narrative, no jargon.'),
+        note: z.string().optional().describe('Only when needed — e.g. "Depends on the SOW: verification candidate, not a confirmed defect." or "Seen once, could not reproduce."'),
         category: z.enum(['UI', 'Functional', 'Performance', 'Crash', 'Accessibility', 'Content']),
         severity: PRIORITY.describe('Impact: Critical = crash/data loss/blocker'),
         priority: PRIORITY.optional().describe('Fix urgency; defaults to severity'),
@@ -193,8 +195,19 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
             text: z.string().optional(), testId: z.string().optional(), css: z.string().optional(), exact: z.boolean().optional(), nth: z.number().int().optional(),
           }).optional().describe('Web: Playwright-style target of the faulty element'),
           x: z.number().optional(), y: z.number().optional(), width: z.number().optional(), height: z.number().optional(),
-          shape: z.enum(['rect', 'circle']).optional().describe('Default: rect for UI/Content/Accessibility, circle otherwise'),
-        }).optional().describe('The element or area the bug is about. Omit only when the whole screen is the problem.'),
+          shape: z.enum(['rect', 'circle']).optional().describe('Default: rect'),
+          label: z.string().max(80).optional().describe('Short text drawn on the screenshot next to this box, e.g. "\'Grade A - premium\'"'),
+        }).optional().describe('One element the bug is about (use `highlights` to mark several).'),
+        highlights: z.array(z.object({
+          selector: z.string().optional(), elementPath: z.string().optional(),
+          target: z.object({
+            role: z.string().optional(), name: z.string().optional(), label: z.string().optional(), placeholder: z.string().optional(),
+            text: z.string().optional(), testId: z.string().optional(), css: z.string().optional(), exact: z.boolean().optional(), nth: z.number().int().optional(),
+          }).optional(),
+          x: z.number().optional(), y: z.number().optional(), width: z.number().optional(), height: z.number().optional(),
+          shape: z.enum(['rect', 'circle']).optional(),
+          label: z.string().max(80).optional().describe('What is wrong with THIS element, in a few words'),
+        })).max(5).optional().describe('1–5 elements to box on the screenshot, each with a short label — e.g. the two duplicate list rows "\'Grade A - premium\'" and "…and a separate \'Grade A\'". Box the exact element, not the whole screen.'),
         video: z.string().optional().describe('artifact id from stop_recording'),
         attachments: z.array(z.string()).optional().describe('extra artifact ids (more screenshots)'),
         ...ON,
@@ -418,6 +431,53 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
           if (typeof a.x !== 'number' || typeof a.y !== 'number') throw new Error('Pass selector or x and y');
           await api.call('POST', `${await d()}/input`, { action: 'tap', x: a.x, y: a.y });
           return text(`Tapped ${a.x},${a.y}`);
+        },
+      },
+      {
+        name: 'long_press',
+        description: 'Press and hold an element (selector) or point (x,y), then release. Returns a screenshot taken WHILE the finger is still down, so you can see pressed-state problems: stray shadows/outlines, ripple drawn outside the button, wrong pressed colour, text shifting, a context menu or tooltip. Look at it closely and compare with the normal state. Pass the returned artifactId to report_bug as `screenshot` (with `highlights`) to report what it shows.',
+        inputShape: {
+          selector: z.string().optional(), index: z.number().int().optional(), x: z.number().optional(), y: z.number().optional(),
+          durationMs: z.number().int().min(300).max(10000).optional().describe('How long to hold (default 2000)'),
+        },
+        handler: async (a) => {
+          const r = await api.call<{ pressed: { x: number; y: number }; artifact?: { id: string }; base64?: string }>('POST', `${await d()}/long-press`, {
+            selector: a.selector, index: a.index, x: a.x, y: a.y, durationMs: a.durationMs, projectId: scope.projectId,
+          });
+          const note = `Held at ${r.pressed.x},${r.pressed.y} and released.${r.artifact ? ` Screenshot while held: artifactId ${r.artifact.id}` : ' (no screenshot)'}`;
+          return r.base64
+            ? { content: [{ type: 'image', data: r.base64, mimeType: 'image/png' }, { type: 'text', text: note }] }
+            : text(note);
+        },
+      },
+      {
+        name: 'list_permissions',
+        description: 'The app\'s permissions and whether each is granted right now. Runtime permissions (camera, location, photos/media, notifications, microphone, contacts…) are the ones to test allowed AND denied.',
+        inputShape: { packageName: z.string().optional() },
+        handler: async (a) => {
+          const ctx = await api.call<{ project: { appPackage?: string } }>('GET', `/mcp/context?projectId=${enc(scope.projectId)}`);
+          const pkg = String(a.packageName ?? ctx.project.appPackage ?? '');
+          if (!pkg) throw new Error('No package given and the project has none.');
+          const list = await api.call<{ name: string; runtime: boolean; granted?: boolean }[]>('GET', `${await d()}/apps/${enc(pkg)}/permissions`);
+          const runtime = list.filter((p) => p.runtime);
+          const lines = [
+            `Runtime permissions (${runtime.length}):`,
+            ...runtime.map((p) => `- ${p.name}: ${p.granted ? 'GRANTED' : 'denied'}`),
+            `Install-time permissions (always granted, not testable): ${list.filter((p) => !p.runtime).map((p) => p.name.split('.').pop()).join(', ') || 'none'}`,
+          ];
+          return text(lines.join('\n'));
+        },
+      },
+      {
+        name: 'set_permission',
+        description: 'Grant or revoke one runtime permission of the app (e.g. android.permission.CAMERA) to test the app with and without it. Revoking makes Android stop the app: relaunch it afterwards and check how it handles the missing permission (explains why it needs it, offers a way to enable it, does not crash or hang). To test the app\'s own permission prompt, revoke first, then trigger the feature and answer the system dialog with tap.',
+        inputShape: { permission: z.string().describe('Full name, e.g. android.permission.ACCESS_FINE_LOCATION'), grant: z.boolean(), packageName: z.string().optional() },
+        handler: async (a) => {
+          const ctx = await api.call<{ project: { appPackage?: string } }>('GET', `/mcp/context?projectId=${enc(scope.projectId)}`);
+          const pkg = String(a.packageName ?? ctx.project.appPackage ?? '');
+          if (!pkg) throw new Error('No package given and the project has none.');
+          const r = await api.call<{ granted: boolean }>('POST', `${await d()}/apps/${enc(pkg)}/permissions`, { permission: a.permission, grant: a.grant });
+          return text(`${a.permission} is now ${r.granted ? 'GRANTED' : 'DENIED'} for ${pkg}.${a.grant ? '' : ' Android stopped the app — relaunch it with launch_app.'}`);
         },
       },
       {
