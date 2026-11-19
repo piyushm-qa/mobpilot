@@ -81,6 +81,8 @@ async function boot(): Promise<void> {
       mcpRuntimeEnv: nodeEnv,
       // Desktop launches often lack ~/.local/bin or %APPDATA%\npm on PATH: look where installers put it.
       defaultClaudeBin: process.env['MOBPILOT_CLAUDE_BIN'] ?? findClaudeBin() ?? (process.platform === 'win32' ? 'claude.cmd' : 'claude'),
+      // General QA skills (repo .claude/skills, shipped as resources/qa-skills).
+      skillsDir: isDev ? resolve(__dirname, '../../../../.claude/skills') : join(process.resourcesPath, 'qa-skills'),
     },
   };
   try {

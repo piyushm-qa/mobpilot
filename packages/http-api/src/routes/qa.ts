@@ -122,7 +122,13 @@ export function registerQaRoutes(app: FastifyInstance, ctx: ServerContext): void
 
   app.get<{ Params: { pid: string } }>('/api/v1/projects/:pid/testcases.csv', async (req, reply) => {
     const rows = await store.testCases.list(req.params.pid);
-    const q = (s: string): string => `"${s.replace(/"/g, '""')}"`;
+    // Quote every cell, and stop spreadsheet apps from running a cell as a formula: test-case text
+    // often contains text copied from the app under test, so a leading = + - @ (or tab/CR) becomes
+    // plain text with an apostrophe in front.
+    const q = (raw: string): string => {
+      const s = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+      return `"${s.replace(/"/g, '""')}"`;
+    };
     const csv = ['Code,Title,Module,Type,Priority,Preconditions,Steps,Expected,Status,Actual',
       ...rows.sort((a, b) => a.code.localeCompare(b.code)).map((c) => [c.code, c.title, c.module, c.type, c.priority, c.preconditions, c.steps.map((s, i) => `${i + 1}. ${s}`).join('\n'), c.expected, c.status, c.actual ?? ''].map(q).join(','))].join('\n');
     return reply.type('text/csv').header('content-disposition', 'attachment; filename="test-cases.csv"').send(csv);

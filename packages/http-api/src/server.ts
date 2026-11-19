@@ -46,6 +46,8 @@ export interface ServerOptions {
     mcpRuntimeCommand: string;
     mcpRuntimeEnv?: Record<string, string>;
     defaultClaudeBin: string;
+    /** Folder of extra (general QA) skills to give the agent. */
+    skillsDir?: string;
   };
   /** The API's own base URL (passed to the MCP server). */
   apiBaseUrl: string;
@@ -109,6 +111,7 @@ export async function createServer(opts: ServerOptions): Promise<MobPilotServer>
       mcpRuntimeCommand: agentOpts.mcpRuntimeCommand,
       mcpEnv: { ...agentOpts.mcpRuntimeEnv, MOBPILOT_API: opts.apiBaseUrl, MOBPILOT_TOKEN: opts.token },
       workspaceDir: join(opts.workspaceRoot, 'agent'),
+      extraSkillsDir: agentOpts.skillsDir,
       model: s.agentModel?.trim() || undefined,
     };
   }, opts.agentRunner);

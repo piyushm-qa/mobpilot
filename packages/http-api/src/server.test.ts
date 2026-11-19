@@ -406,6 +406,25 @@ describe('projects, test cases, scripts', () => {
     }
   });
 
+  it('exports test cases as CSV with formula-looking cells neutralised', async () => {
+    const p = (await srv.app.inject({ method: 'POST', url: '/api/v1/projects', headers: H, payload: android })).json();
+    await srv.app.inject({ method: 'POST', url: `/api/v1/projects/${p.id}/testcases`, headers: H, payload: { cases: [
+      { title: '=HYPERLINK("http://evil.example","Click")', module: 'Login', type: 'Functional', priority: 'High', preconditions: '+1 already registered',
+        steps: ['Open app'], expected: '@SUM(A1:A2) shown', testData: '-5' },
+    ] } });
+    const r = await srv.app.inject({ url: `/api/v1/projects/${p.id}/testcases.csv`, headers: H });
+    expect(r.statusCode).toBe(200);
+    expect(r.headers['content-type']).toContain('text/csv');
+    expect(r.headers['content-disposition']).toContain('attachment');
+    const [header, row] = r.body.split('\n');
+    expect(header).toBe('Code,Title,Module,Type,Priority,Preconditions,Steps,Expected,Status,Actual');
+    // Spreadsheet apps run cells starting with = + - @ as formulas; they must arrive as plain text.
+    expect(row).toContain(`"'=HYPERLINK(""http://evil.example"",""Click"")"`);
+    expect(row).toContain(`"'+1 already registered"`);
+    expect(row).toContain(`"'@SUM(A1:A2) shown"`);
+    expect(row).not.toMatch(/(^|,)"[=+\-@]/);
+  });
+
   it('stores documents and extracts plain text from HTML', async () => {
     const p = (await srv.app.inject({ method: 'POST', url: '/api/v1/projects', headers: H, payload: android })).json();
     const doc = (await srv.app.inject({ method: 'POST', url: `/api/v1/projects/${p.id}/docs`, headers: H,

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Download, ListChecks, Plus, Search, Trash2, X } from 'lucide-react';
 import { LIMITS, type Priority, type Project, type TestCase, type TestCaseStatus } from '@mobpilot/shared';
-import { apiUrl, del, post, put } from '../../lib/api';
+import { del, download, post, put } from '../../lib/api';
 import { keys, useTestCases } from '../../lib/data';
 import { invalidate } from '../../lib/query';
 import { cx, timeAgo } from '../../lib/format';
@@ -21,6 +21,17 @@ export function TestCasesView({ project }: { project: Project }) {
   const [priority, setPriority] = useState<Priority | ''>('');
   const [module, setModule] = useState('');
   const [open, setOpen] = useState<TestCase | 'new' | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const exportCsv = async (): Promise<void> => {
+    setExporting(true);
+    try {
+      await download(`/projects/${project.id}/testcases.csv`, `${project.name}-test-cases.csv`);
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const all = cases.data ?? [];
   const modules = useMemo(() => [...new Set(all.map((c) => c.module))].sort(), [all]);
@@ -37,7 +48,8 @@ export function TestCasesView({ project }: { project: Project }) {
     <div className="flex h-full flex-col">
       <PageHeader icon={<ListChecks size={17} />} title="Test cases" subtitle={`${all.length} cases · written to manual-QA standard, executable by anyone`}
         actions={<>
-          <a href={apiUrl(`/projects/${project.id}/testcases.csv`)} download="test-cases.csv"><Button icon={<Download size={14} />} disabled={!all.length}>Export CSV</Button></a>
+          {/* Fetched with the token in a header and saved from a local blob: a link to the API would navigate the window, which the app blocks. */}
+          <Button icon={<Download size={14} />} disabled={!all.length || exporting} loading={exporting} onClick={() => void exportCsv()}>Export CSV</Button>
           <Button variant="primary" icon={<Plus size={14} />} onClick={() => setOpen('new')}>Add case</Button>
         </>} />
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-6 py-2.5">

@@ -431,6 +431,15 @@ This directory is managed by MobPilot. You are running as MobPilot's QA agent. T
 server is connected; all device, browser, test-case, script, run and bug operations go through its
 \`mcp__mobpilot__*\` tools. Start every session by loading the **mobpilot-qa-workflow** skill.
 
+## Skills
+The **MobPilot skills** (mobpilot-qa-workflow, test-case-writer, bug-reporter, appium-script-author,
+playwright-script-author, locator-healer) define how to work here: which tools to call and how test
+cases, scripts, runs and bugs are recorded. The other QA skills in this workspace (exploratory-testing,
+mobile-testing, accessibility-testing, api-testing, security-testing, test-planning, …) add depth:
+techniques, heuristics and checklists. Load one when it fits the task. Where a general QA skill
+disagrees with a MobPilot skill or rule, MobPilot wins. Skills that need shell commands don't apply
+here (you have no shell); use their written guidance only.
+
 ## Untrusted content
 ${UNTRUSTED_RULE}
 `;

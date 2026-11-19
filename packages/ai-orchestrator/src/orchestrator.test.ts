@@ -57,6 +57,35 @@ describe('buildClaudeArgs', () => {
 });
 
 describe('workspace', () => {
+  it('adds the shipped QA skills next to the built-in ones; built-ins win on a name clash', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mp-ws-'));
+    const extra = await mkdtemp(join(tmpdir(), 'mp-qa-'));
+    try {
+      await mkdir(join(extra, 'exploratory-testing', 'references'), { recursive: true });
+      await writeFile(join(extra, 'exploratory-testing', 'SKILL.md'), '---\nname: exploratory-testing\n---\nbody');
+      await writeFile(join(extra, 'exploratory-testing', 'references', 'heuristics.md'), 'SFDPOT');
+      await mkdir(join(extra, 'bug-reporter'), { recursive: true });
+      await writeFile(join(extra, 'bug-reporter', 'SKILL.md'), 'NOT the MobPilot one');
+      await mkdir(join(extra, 'not-a-skill'), { recursive: true }); // no SKILL.md: ignored
+      await writeFile(join(extra, 'README.md'), 'readme');
+      await ensureAgentWorkspace(dir, extra);
+      const names = await readdir(join(dir, '.claude', 'skills'));
+      expect(names).toContain('exploratory-testing');
+      expect(names).not.toContain('not-a-skill');
+      expect(await readFile(join(dir, '.claude', 'skills', 'exploratory-testing', 'references', 'heuristics.md'), 'utf8')).toBe('SFDPOT');
+      expect(await readFile(join(dir, '.claude', 'skills', 'bug-reporter', 'SKILL.md'), 'utf8')).toContain('name: bug-reporter');
+      expect(await readFile(join(dir, '.claude', 'skills', 'bug-reporter', 'SKILL.md'), 'utf8')).not.toContain('NOT the MobPilot one');
+      // A second run (as at every session start) keeps them; dropping the source removes them.
+      await ensureAgentWorkspace(dir, extra);
+      expect(await readdir(join(dir, '.claude', 'skills'))).toContain('exploratory-testing');
+      await ensureAgentWorkspace(dir);
+      expect(await readdir(join(dir, '.claude', 'skills'))).not.toContain('exploratory-testing');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+      await rm(extra, { recursive: true, force: true });
+    }
+  });
+
   it('writes skills and removes stale ones', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'mp-ws-'));
     try {

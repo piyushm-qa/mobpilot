@@ -17,6 +17,8 @@ export interface AgentConfig {
   mcpEnv: Record<string, string>;
   /** Agent cwd; bundled skills are provisioned here. */
   workspaceDir: string;
+  /** General QA skills shipped with the app, copied into the workspace next to the built-in ones. */
+  extraSkillsDir?: string;
   model?: string;
 }
 
@@ -46,7 +48,7 @@ export async function startAgent(
   opts: StartOptions,
   runner: ProcessRunner = spawnClaude,
 ): Promise<AgentSession> {
-  await ensureAgentWorkspace(config.workspaceDir);
+  await ensureAgentWorkspace(config.workspaceDir, config.extraSkillsDir);
   const dir = await mkdtemp(join(tmpdir(), 'mobpilot-agent-'));
   const mcpConfigPath = join(dir, 'mcp.json');
   await writeFile(mcpConfigPath, JSON.stringify(buildMcpConfig(
