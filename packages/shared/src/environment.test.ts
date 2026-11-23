@@ -20,4 +20,11 @@ describe('isEnvironmentError', () => {
       'App crashed: java.lang.NullPointerException in CheckoutActivity',
     ]) expect(isEnvironmentError(t), t).toBe(false);
   });
+  it('does not treat rate-limit text as tooling, so a real bug about a 429 can still be filed', () => {
+    for (const t of [
+      'App shows no message when the server returns 429 Too Many Requests',
+      'OTP resend has no limit: 20 requests in a minute, no 429 returned',
+      'Rate limited (429): POST /auth/refresh, retry after 15 minutes',
+    ]) expect(isEnvironmentError(t), t).toBe(false);
+  });
 });

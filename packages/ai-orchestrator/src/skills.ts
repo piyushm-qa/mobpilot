@@ -136,6 +136,23 @@ Pass \`on: "web"\` to \`screenshot\`, \`get_logs\`, \`start_recording\`/\`stop_r
 - Ask for admin credentials and roles if get_context/documents don't give them.
 - When data does not sync, check both logs before deciding it is a bug; report it on the side that is wrong.
 
+### Rate limits — use few requests, and a 429 blocks the case
+The backend may limit requests per IP or per account (login, OTP, token refresh, reports). An office can
+share one IP, so your requests can use up the limit for the whole team.
+- **Log in once per role** and keep that session for all its cases. Group cases by role. Log out, clear
+  app data or reinstall only when the case itself needs it.
+- **Don't reload** a page or relaunch the app between cases unless the case needs it; move through the UI.
+- **Cases that test a limit on purpose** (OTP, wrong password, password reset) go last in the module, with
+  the account the team set aside for it if there is one. There a 429 can be the expected result.
+- **On an unexpected 429** ("Too many requests", or everything failing after many page loads), confirm it
+  with \`${T}get_logs\` (\`on: "web"\` for the web side), then:
+  1. Stop sending requests. Don't retry in a loop, switch accounts, or change headers or IP to get round it.
+  2. Mark the case **blocked** with \`actual\`: "Rate limited (429): <request>, retry after <time or unknown>".
+  3. Tell the user which request was limited and for how long, then use \`${T}ask_user\` to ask whether to wait
+     or stop. Re-run the blocked cases after the wait.
+- **Still a bug:** when the app is blocked and shows no message, a wrong message, crashes or logs the user
+  out, report that behaviour. The 429 itself is not the bug.
+
 ## Phase 4 — Automate
 - Android → load the **appium-script-author** skill. Web (or the web panel) → **playwright-script-author**.
 - Save with \`${T}write_script\`, execute with \`${T}run_script\`.
@@ -390,7 +407,8 @@ After execution call \`${T}update_test_case\`:
 - **failed** — the APP behaved differently from expected (a product defect). Put the observed
   behaviour in \`actual\`, and file a bug.
 - **blocked** — the case could not be executed: device offline, Appium/ADB/Playwright error, app not
-  installed, missing credentials, a broken script or locator. This is **not** a failure of the app.
+  installed, missing credentials, a broken script or locator, a server rate limit (429) during normal
+  testing. This is **not** a failure of the app.
 Never mark a case failed because of the tool, environment or your own script.
 
 ## Regenerating test cases
@@ -423,6 +441,8 @@ NEVER report these as bugs (MobPilot rejects them anyway):
 - Playwright browser launch or install problems, network to localhost, timeouts of the harness
 - Compile, syntax or reference errors, "element not found" caused by **your** locator, script bugs
 - Missing configuration: SDK paths, JAVA_HOME, credentials not provided, Claude CLI not logged in
+- A server rate limit (429) hit during normal testing. How the app **behaves** when blocked (no message,
+  wrong message, crash) is a real bug, and so is a limit that does not work.
 For those: mark affected test cases **blocked**, fix your script if it is yours, otherwise tell the user
 in chat exactly what is wrong and how to fix it (or ask with \`${T}ask_user\`).
 

@@ -43,6 +43,10 @@ export const QA_LEARNINGS: QaLearning[] = [
     id: 'L007', added: '2026-11-20', area: 'Security',
     rule: 'Cover security in every module with the security-tester skill and the security-audit (Cloudflare) skill in guidance mode: login and sessions, access between roles and users, data in screens and logs, input handling, the APK and HTTPS. File a security bug only with proof seen twice; list anything unproven as a candidate.',
   },
+  {
+    id: 'L008', added: '2026-11-23', area: 'Bugs',
+    rule: 'A 429 or "Too many requests" during normal testing is an environment block, not an app bug: stop sending requests, do not retry in a loop or try to get around the limit, mark the case blocked with the request and the wait time, and tell the user. Log in once per role and avoid needless reloads so the limits are not hit. The app showing no message, a wrong message or a crash when it is blocked is still a bug.',
+  },
 ];
 
 /** The lessons as a CLAUDE.md section. */
