@@ -5,3 +5,4 @@ export { spawnClaude, type ProcessRunner, type SpawnHandle } from './process';
 export { buildRunPrompt, type PromptContext } from './prompt';
 export { ensureAgentWorkspace } from './workspace';
 export { SKILLS } from './skills';
+export { QA_LEARNINGS, learningsSection, type QaLearning } from './learnings';

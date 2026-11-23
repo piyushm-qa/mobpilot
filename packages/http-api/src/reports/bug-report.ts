@@ -1,4 +1,4 @@
-import { redactSecrets, type Artifact, type Bug, type Project } from '@mobpilot/shared';
+import { bugSurface, projectUrls, redactSecrets, type Artifact, type Bug, type Project, type Surface } from '@mobpilot/shared';
 import type { Store } from '@mobpilot/store';
 
 /**
@@ -19,19 +19,22 @@ export interface BugReportData {
   artifacts: Map<string, Artifact>;
   app?: { packageName?: string; versionName?: string; versionCode?: number };
   generatedAt: Date;
+  /** Only the app's or only the web side's bugs (Android project with a web side). */
+  surface?: Surface;
 }
 
 /** Turns a screenshot artifact into an <img src> (a data URI). */
 export type ImageSource = (artifact: Artifact) => Promise<string | undefined>;
 
-export async function collectBugReportData(store: Store, projectId: string, generatedAt = new Date()): Promise<BugReportData> {
+export async function collectBugReportData(store: Store, projectId: string, generatedAt = new Date(), surface?: Surface): Promise<BugReportData> {
   const [project, bugs, artifacts, audits] = await Promise.all([
     store.getProject(projectId), store.bugs.list(projectId), store.artifacts.list(projectId), store.audits.list(projectId),
   ]);
   const app = audits[0]?.app;
   return {
     project,
-    bugs,
+    bugs: surface ? bugs.filter((b) => bugSurface(b, project) === surface) : bugs,
+    ...(surface ? { surface } : {}),
     artifacts: new Map(artifacts.map((a) => [a.id, a])),
     app: app ? { packageName: app.packageName, versionName: app.versionName, versionCode: app.versionCode } : undefined,
     generatedAt,
@@ -152,7 +155,10 @@ async function evidenceCell(bug: Bug, artifacts: Map<string, Artifact>, imageSrc
 const version = (d: BugReportData): string =>
   d.app?.versionName ? `${d.app.versionName}${d.app.versionCode !== undefined ? ` (${d.app.versionCode})` : ''}` : 'Not recorded';
 const target = (d: BugReportData): string =>
-  d.project.platform === 'android' ? (d.project.appPackage ?? d.app?.packageName ?? '') : (d.project.startUrl ?? '');
+  d.surface === 'web' ? projectUrls(d.project).map((u) => u.url).join(', ')
+    : d.project.platform === 'android' ? (d.project.appPackage ?? d.app?.packageName ?? '') : (d.project.startUrl ?? '');
+/** "Web bugs" / "App bugs" for a report limited to one side. */
+export const surfaceLabel = (s?: Surface): string => (s === 'web' ? 'Web' : s === 'app' ? 'App' : '');
 const priorities = (bugs: Bug[]): (typeof PRIORITY_ORDER)[number][] =>
   PRIORITY_ORDER.filter((p) => p !== 'Critical' || bugs.some((b) => b.priority === 'Critical'));
 
@@ -214,10 +220,10 @@ export async function renderBugReportHtml(input: BugReportData | BugReportData[]
     const d = groups[0]!.data;
     const devices = [...new Set(d.bugs.map((b) => b.environment).filter(Boolean))];
     cover = `
-  <div class="kicker">Bug report</div>
+  <div class="kicker">${d.surface ? `${surfaceLabel(d.surface)} bug report` : 'Bug report'}</div>
   <h1>${esc(d.project.name)}</h1>
   <dl class="facts">
-    <dt>${d.project.platform === 'android' ? 'App' : 'Website'}</dt><dd>${esc(target(d) || '—')}</dd>
+    <dt>${d.project.platform === 'android' && d.surface !== 'web' ? 'App' : 'Website'}</dt><dd>${esc(target(d) || '—')}</dd>
     <dt>Version</dt><dd>${esc(version(d))}</dd>
     <dt>Environment</dt><dd>${esc(d.project.env)}</dd>
     <dt>Tested on</dt><dd>${devices.length ? devices.map((e) => esc(e)).join('<br>') : '<span class="muted">Not recorded</span>'}</dd>
@@ -248,7 +254,8 @@ export async function renderBugReportHtml(input: BugReportData | BugReportData[]
     : '<p class="muted">No bugs have been reported in any project.</p>'}`;
   }
 
-  const title = many ? 'All projects — Bug report' : `${groups[0]!.data.project.name} — Bug report`;
+  const one = groups[0]!.data;
+  const title = many ? 'All projects — Bug report' : `${one.project.name} — ${one.surface ? `${surfaceLabel(one.surface)} bug report` : 'Bug report'}`;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: file:; style-src 'unsafe-inline'">

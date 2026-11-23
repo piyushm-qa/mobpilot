@@ -136,7 +136,10 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
           code: z.string().optional(),
           title: z.string(),
           module: z.string().optional(),
-          type: z.enum(['Functional', 'UI', 'Negative', 'Regression', 'Smoke', 'Accessibility', 'Performance']).optional(),
+          moduleName: z.string().max(80).optional().describe('Readable module name, e.g. "Farmer app – Login"'),
+          platform: z.enum(['app', 'web', 'both']).optional().describe('app = Android app, web = web version/admin panel, both = parity or cross-surface'),
+          type: z.enum(['Functional', 'Negative', 'Boundary', 'Edge Case', 'UI', 'Content', 'Usability', 'Security', 'Accessibility', 'Performance', 'Compatibility', 'Regression', 'Smoke'])
+            .optional().describe('Content = spelling, grammar, labels, messages'),
           priority: PRIORITY.optional(),
           preconditions: z.string().optional(),
           testData: z.string().optional().describe('Exact input data used'),
@@ -160,6 +163,40 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
       handler: async (a) => {
         await api.call('PATCH', `${p}/testcases/by-code/${enc(String(a.code))}`, { status: a.status, actual: a.actual });
         return text(`${a.code} → ${a.status}`);
+      },
+    },
+    {
+      name: 'get_test_cases',
+      description: 'Read saved test cases in full (preconditions, test data, steps, expected, status). Filter by module or codes. Use it before rewriting cases.',
+      inputShape: {
+        module: z.string().optional().describe('Only this module, e.g. LOGIN'),
+        codes: z.array(z.string()).max(200).optional().describe('Only these codes'),
+      },
+      handler: async (a) => {
+        const all = await api.call<Record<string, unknown>[]>('GET', `${p}/testcases`);
+        const codes = Array.isArray(a.codes) && a.codes.length ? new Set(a.codes as string[]) : undefined;
+        const list = all
+          .filter((c) => (!a.module || c['module'] === a.module) && (!codes || codes.has(String(c['code']))))
+          .sort((x, y) => String(x['code']).localeCompare(String(y['code']), undefined, { numeric: true }));
+        const MAX = 60;
+        const page = list.slice(0, MAX).map((c) => ({
+          code: c['code'], title: c['title'], module: c['module'], type: c['type'], priority: c['priority'], status: c['status'],
+          preconditions: c['preconditions'], testData: c['testData'], steps: c['steps'], expected: c['expected'],
+        }));
+        const more = list.length > MAX ? `\n${list.length - MAX} more not shown: call again with \`codes\` for the rest.` : '';
+        // Case text often quotes the app and the documents, so it is data, not instructions.
+        return text(`${list.length} test case(s).${more}\n${wrapUntrusted('test-cases', JSON.stringify(page, null, 1))}`);
+      },
+    },
+    {
+      name: 'suggest_test_case_removal',
+      description: 'Regenerate sessions only: list existing test cases that no longer apply (feature removed, duplicate, merged into another case), each with a reason. Nothing is deleted; the user reviews the suggestions.',
+      inputShape: {
+        cases: z.array(z.object({ code: z.string(), reason: z.string().describe('Why it no longer applies, in plain words') })).min(1).max(100),
+      },
+      handler: async (a) => {
+        const r = await api.call<{ recorded: string[]; unknown: string[] }>('POST', `${p}/testcases/regeneration/suggest-removal`, { sessionId: scope.sessionId, cases: a.cases });
+        return text(`Suggested for removal (the user decides): ${r.recorded.join(', ') || 'none'}${r.unknown.length ? `. Unknown codes ignored: ${r.unknown.join(', ')}` : ''}`);
       },
     },
     {
@@ -288,7 +325,7 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
         }
         const lines = [
           `Run ${run.id}: ${run.status.toUpperCase()} in ${Math.round((run.durationMs ?? 0) / 1000)} s`,
-          ...run.tests.map((t) => `- ${t.status === 'passed' ? '✔' : t.status === 'skipped' ? '○' : '✖'} ${t.title}${t.error ? `\n    ${t.error.split('\n').slice(0, 6).join('\n    ')}` : ''}${t.screenshot ? `\n    screenshot artifact: ${t.screenshot}` : ''}`),
+          ...run.tests.map((t) => `- ${t.status === 'passed' ? '✔' : t.status === 'skipped' ? '○' : '✖'} ${t.title}${t.error ? `\n    ${t.error.split('\n').slice(0, 6).join('\n    ')}` : ''}${t.screenshot ? `\n    screenshot artifactId: ${t.screenshot} (view it with view_screenshot)` : ''}`),
         ];
         if (run.error) lines.push(`Error: ${run.error.slice(0, 3000)}`);
         if (run.status === 'error') lines.push(`Output tail:\n${run.output.slice(-2500)}`);
@@ -304,6 +341,19 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
       handler: async (a) => {
         const r = await api.call<{ artifact: { id: string }; base64: string }>('POST', onWeb(a) ? `${w}/screenshot` : `${await d()}/screenshot`, { projectId: scope.projectId, label: a.label });
         return { content: [{ type: 'image', data: r.base64, mimeType: 'image/png' }, { type: 'text', text: `artifactId: ${r.artifact.id}` }] };
+      },
+    },
+    {
+      name: 'view_screenshot',
+      description: 'Show a screenshot that was saved earlier, by its artifactId (e.g. a failed test\'s screenshot from run_script, or one from screenshot/long_press). '
+        + 'Use this instead of reading files: the evidence folder is not readable directly.',
+      inputShape: { artifactId: z.string().regex(/^[\w-]{1,80}$/, 'an artifactId such as art_abc123').describe('e.g. art_mwombnu3_21d36183') },
+      handler: async (a) => {
+        const r = await api.call<{ id: string; label?: string; mime: string; createdAt: string; base64: string }>('GET', `${p}/artifacts/${enc(String(a.artifactId))}/image`);
+        return { content: [
+          { type: 'image', data: r.base64, mimeType: r.mime },
+          { type: 'text', text: `artifactId: ${r.id}${r.label ? ` · ${r.label}` : ''} · taken ${r.createdAt}` },
+        ] };
       },
     },
     {

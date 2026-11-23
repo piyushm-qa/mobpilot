@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { auditBrief } from '@mobpilot/build-audit';
 import { z } from 'zod';
-import { BUG_ACTIONS, BUG_CATEGORIES, LIMITS, type AgentQuestion, type BugCategory, type StoredEvent } from '@mobpilot/shared';
+import { BUG_ACTIONS, BUG_CATEGORIES, LIMITS, canTestOnWeb, testCaseCoverage, type AgentQuestion, type BugCategory, type StoredEvent } from '@mobpilot/shared';
 import type { ServerContext } from '../context';
 import { answerText } from '../services/questions';
 import { agentViewPaths, syncAgentView } from '../services/agent-view';
@@ -19,14 +19,26 @@ export function registerAgentRoutes(app: FastifyInstance, ctx: ServerContext): v
 
   app.post<{ Params: { pid: string } }>('/api/v1/projects/:pid/sessions', async (req) => {
     const b = parse(z.object({
-      mode: z.enum(['kickoff', 'explore', 'generate', 'heal', 'chat']),
+      // 'regenerate' starts from the Test cases page (POST …/testcases/regenerate), which keeps a copy first.
+      mode: z.enum(['kickoff', 'explore', 'generate', 'heal', 'chat', 'security']),
       goal: z.string().max(LIMITS.sessionGoal).default(''),
       deviceId: z.string().optional(),
       title: z.string().max(120).optional(),
       scriptId: z.string().optional(),
       runId: z.string().optional(),
+      /** 'web': test an Android project's web URLs only, without a device. */
+      target: z.enum(['app', 'web']).optional(),
     }), req.body);
-    return agents.start({ projectId: req.params.pid, ...b });
+    const { target, ...rest } = b;
+    if (target === 'web') {
+      const project = await store.getProject(req.params.pid);
+      if (project.platform === 'android' && !canTestOnWeb(project)) {
+        throw new HttpError(400, 'Add a web URL to the project first (Projects → Edit project → Web URLs)');
+      }
+      // Web only: no device for this session.
+      return agents.start({ projectId: req.params.pid, ...rest, deviceId: undefined, target: project.platform === 'android' ? 'web' : undefined });
+    }
+    return agents.start({ projectId: req.params.pid, ...rest });
   });
 
   app.get<{ Params: { pid: string; sid: string } }>('/api/v1/projects/:pid/sessions/:sid', async (req) => {
@@ -127,7 +139,11 @@ export function registerAgentRoutes(app: FastifyInstance, ctx: ServerContext): v
       selectedDevice: req.query.deviceId ?? null,
       devices,
       documents: docs.map((d) => ({ name: d.name, kind: d.kind, ...agentViewPaths(store, d), sizeKb: Math.round(d.size / 1024) })),
-      testCases: cases.map((c) => ({ code: c.code, title: c.title, priority: c.priority, status: c.status })),
+      // Count per module and type, so thin areas (e.g. no Security or Boundary cases in PAYMENT) are visible.
+      testCaseCoverage: testCaseCoverage(cases),
+      testCases: cases.length <= 200
+        ? cases.map((c) => ({ code: c.code, module: c.module, type: c.type, title: c.title, priority: c.priority, status: c.status }))
+        : `${cases.length} cases: read them with get_test_cases (by module or codes); counts are in testCaseCoverage.`,
       scripts: scripts.map((s) => ({ scriptId: s.id, name: s.name, version: s.version, entry: s.entry, files: Object.keys(s.files), covers: s.covers })),
       recentRuns: runs.slice(0, 5).map((r) => ({ runId: r.id, script: r.scriptName, status: r.status, passed: r.tests.filter((t) => t.status === 'passed').length, total: r.tests.length })),
       openBugs: bugs.filter((b) => b.status !== 'closed').map((b) => ({ title: b.title, severity: b.severity })),

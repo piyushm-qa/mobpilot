@@ -2,7 +2,7 @@
 import { useEffect } from 'react';
 import type {
   Artifact,
-  AppSettings, Avd, Bug, Device, DeviceDetail, DoctorCheck, Project, ProjectDoc, Run, Script, Session, TestCase, WebhookSubscription,
+  AppSettings, Avd, Bug, Device, DeviceDetail, DoctorCheck, Project, ProjectDoc, RegenerationView, Run, Script, Session, TestCase, WebhookSubscription,
 } from '@mobpilot/shared';
 import { get, subscribe } from './api';
 import { invalidate, useQuery } from './query';
@@ -19,6 +19,8 @@ export const keys = {
   summary: (id: string) => `p/${id}/summary`,
   docs: (id: string) => `p/${id}/docs`,
   testCases: (id: string) => `p/${id}/testcases`,
+  regeneration: (id: string) => `p/${id}/regeneration`,
+  generation: (id: string) => `p/${id}/generation`,
   bugs: (id: string) => `p/${id}/bugs`,
   scripts: (id: string) => `p/${id}/scripts`,
   runs: (id: string) => `p/${id}/runs`,
@@ -38,6 +40,13 @@ export const useProject = (id: string | null) => useQuery(opt(id, keys.project),
 export const useSummary = (id: string | null) => useQuery(opt(id, keys.summary), () => get<ProjectSummary>(`/projects/${id}/summary`));
 export const useDocs = (id: string | null) => useQuery(opt(id, keys.docs), () => get<ProjectDoc[]>(`/projects/${id}/docs`));
 export const useTestCases = (id: string | null) => useQuery(opt(id, keys.testCases), () => get<TestCase[]>(`/projects/${id}/testcases`));
+/** The test-case regeneration in progress or awaiting review (null when there is none). Polled while shown. */
+export const useRegeneration = (id: string | null, pollMs?: number) =>
+  useQuery(opt(id, keys.regeneration), () => get<RegenerationView | null>(`/projects/${id}/testcases/regeneration`), { pollMs });
+export interface GenerationView { session: { id: string; status: Session['status']; live: boolean }; saved: number }
+/** The live "generate test cases" session (null when none). Polled while shown. */
+export const useGeneration = (id: string | null, pollMs?: number) =>
+  useQuery(opt(id, keys.generation), () => get<GenerationView | null>(`/projects/${id}/testcases/generation`), { pollMs });
 export const useBugs = (id: string | null) => useQuery(opt(id, keys.bugs), () => get<Bug[]>(`/projects/${id}/bugs`));
 export const useArtifacts = (id: string | null) => useQuery(opt(id, keys.artifacts), () => get<Artifact[]>(`/projects/${id}/artifacts`));
 export const useScripts = (id: string | null) => useQuery(opt(id, keys.scripts), () => get<Script[]>(`/projects/${id}/scripts`));
@@ -58,7 +67,7 @@ export function useServerEvents(): void {
     if (e.type.startsWith('device.')) { invalidate(keys.devices); invalidate(keys.doctor); return; }
     if (!pid) return;
     invalidate(keys.summary(pid));
-    if (e.type === 'testcases.changed') invalidate(keys.testCases(pid));
+    if (e.type === 'testcases.changed') { invalidate(keys.testCases(pid)); invalidate(keys.regeneration(pid)); invalidate(keys.generation(pid)); invalidate(keys.project(pid)); }
     else if (e.type === 'bug.created') { invalidate(keys.bugs(pid)); invalidate(keys.artifacts(pid)); }
     else if (e.type === 'script.saved') invalidate(keys.scripts(pid));
     else if (e.type.startsWith('run.')) { invalidate(keys.runs(pid)); invalidate(keys.testCases(pid)); }

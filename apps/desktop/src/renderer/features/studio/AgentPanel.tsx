@@ -3,7 +3,7 @@ import {
   ArrowUp, Bot, Brain, Bug, Camera, Check, CheckCircle2, ChevronRight, Circle, ClipboardList, Code2, Compass, FileText, Hand, Keyboard, ListChecks,
   Loader2, MessageSquare, MousePointerClick, Play, Plus, ScanSearch, Smartphone, Sparkles, Square, Trash2, Wand2, XCircle, Globe, HelpCircle, ShieldCheck,
 } from 'lucide-react';
-import { BUG_ACTIONS, LIMITS, type AgentQuestion, type Project, type QuestionAnswer, type SessionMode, type SessionStatus } from '@mobpilot/shared';
+import { BUG_ACTIONS, LIMITS, canTestOnWeb, projectUrlName, projectUrls, type AgentQuestion, type Project, type QuestionAnswer, type SessionMode, type SessionStatus } from '@mobpilot/shared';
 import { del, post } from '../../lib/api';
 import { keys, useDocs, useSessions, useTestCases, type SessionRow } from '../../lib/data';
 import { invalidate } from '../../lib/query';
@@ -14,6 +14,7 @@ import { Markdown } from '../../ui/Markdown';
 import { DocsPanel } from '../projects/DocsPanel';
 import { EvidenceStrip, HighlightedShot, ShotLightbox } from '../qa/Evidence';
 import { useSession, type Item } from './useSession';
+import { useStudio } from './state';
 
 const STATUS_TONE: Record<SessionStatus, Tone> = { running: 'accent', waiting: 'warning', done: 'success', error: 'danger', stopped: 'neutral' };
 const STATUS_LABEL: Record<SessionStatus, string> = { running: 'Working', waiting: 'Needs your input', done: 'Done', error: 'Error', stopped: 'Stopped' };
@@ -58,7 +59,7 @@ function SessionList({ project, sessions, loading, activeId, onNew, onPick }: { 
             <span className="mt-1.5"><StatusDot tone={STATUS_TONE[s.status]} pulse={s.status === 'running' || s.status === 'waiting'} /></span>
             <div className="min-w-0 flex-1">
               <div className="truncate text-[12.5px] font-medium">{s.title}</div>
-              <div className="text-[11.5px] text-fg-3">{MODES.find((m) => m.mode === s.mode)?.short} · {timeAgo(s.updatedAt)}</div>
+              <div className="text-[11.5px] text-fg-3">{MODES.find((m) => m.mode === s.mode)?.short ?? OTHER_MODES[s.mode]}{s.target === 'web' ? ' · Web only' : ''} · {timeAgo(s.updatedAt)}</div>
             </div>
             <button type="button" className="invisible mt-0.5 text-fg-3 hover:text-danger group-hover:visible" onClick={(e) => { e.stopPropagation(); void remove(s); }}><Trash2 size={13} /></button>
           </div>
@@ -70,10 +71,13 @@ function SessionList({ project, sessions, loading, activeId, onNew, onPick }: { 
 
 // ─── New session ────────────────────────────────────────────────────────────
 
+/** Sessions started from other pages (Test cases), not offered in the new-session picker. */
+const OTHER_MODES: Partial<Record<SessionMode, string>> = { testcases: 'Test cases', regenerate: 'Regenerate' };
 const MODES: { mode: SessionMode; title: string; short: string; body: string; icon: ReactNode }[] = [
   { mode: 'kickoff', title: 'Kickoff & test plan', short: 'Kickoff', icon: <ClipboardList size={17} />, body: 'Reads your documents, asks clarifying questions, proposes a test plan for approval, then executes it.' },
   { mode: 'explore', title: 'Explore & generate', short: 'Explore', icon: <Compass size={17} />, body: 'Explores the app, records test cases, generates and runs automation scripts and reports bugs.' },
   { mode: 'generate', title: 'Automate test cases', short: 'Automate', icon: <Code2 size={17} />, body: 'Turns existing test cases into Appium/Playwright scripts and runs them.' },
+  { mode: 'security', title: 'Security testing', short: 'Security', icon: <ShieldCheck size={17} />, body: 'Checks login, sessions, access between roles, data in screens and logs, input handling and the APK. Proof before every bug.' },
   { mode: 'chat', title: 'Ask the agent', short: 'Chat', icon: <MessageSquare size={17} />, body: 'Free-form: check one flow, reproduce a bug, write a specific script…' },
 ];
 
@@ -88,6 +92,10 @@ function NewSession({ project, hasSessions, onCancel, onStarted }: { project: Pr
   const [skipDocs, setSkipDocs] = useState(false);
 
   const needDevice = project.platform === 'android' && !deviceId;
+  // Android project with web URLs: it can be tested on the web without a device.
+  const webOk = canTestOnWeb(project);
+  const setSurface = useStudio((st) => st.setSurface);
+  const [busyWeb, setBusyWeb] = useState(false);
   const askDocs = mode === 'kickoff' && docs.data && docCount === 0 && !skipDocs;
 
   const goalError = mode === 'chat' && !goal.trim() ? 'Tell the agent what to do' : goal.length > LIMITS.sessionGoal ? `Too long: max ${LIMITS.sessionGoal.toLocaleString()} characters. Upload long specs under Documents instead.` : undefined;
@@ -101,6 +109,17 @@ function NewSession({ project, hasSessions, onCancel, onStarted }: { project: Pr
       onStarted(s.id);
     } catch (e) { toast.error(e, 'Could not start the agent'); } finally { setBusy(false); }
   };
+  /** Same session, on the project's web URLs only: no device needed. */
+  const startWeb = async () => {
+    setTried(true);
+    if (goalError) return;
+    setBusyWeb(true);
+    try {
+      const s = await post<{ id: string }>(`/projects/${project.id}/sessions`, { mode, goal, target: 'web' });
+      setSurface('web');
+      onStarted(s.id);
+    } catch (e) { toast.error(e, 'Could not start the agent'); } finally { setBusyWeb(false); }
+  };
 
   return (
     <div className="h-full overflow-y-auto">
@@ -109,7 +128,7 @@ function NewSession({ project, hasSessions, onCancel, onStarted }: { project: Pr
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent-soft text-accent"><Sparkles size={19} /></div>
           <div className="flex-1">
             <h2 className="text-[17px] font-semibold tracking-tight">{hasSessions ? 'Start a new session' : 'Start testing with the agent'}</h2>
-            <p className="text-[12.5px] text-fg-3">The agent works on {project.platform === 'web' ? project.startUrl : `${project.appPackage}${deviceId ? ` on ${deviceId}` : ''}${project.startUrl ? ` and the web panel ${project.startUrl}` : ''}`} and asks you whenever something is unclear.</p>
+            <p className="text-[12.5px] text-fg-3">The agent works on {project.platform === 'web' ? project.startUrl : `${project.appPackage}${deviceId ? ` on ${deviceId}` : ''}${projectUrls(project).length ? ` and ${projectUrls(project).map((u) => projectUrlName(u).toLowerCase()).join(', ')}` : ''}`} and asks you whenever something is unclear.</p>
           </div>
           {onCancel && <Button variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>}
         </div>
@@ -160,10 +179,25 @@ function NewSession({ project, hasSessions, onCancel, onStarted }: { project: Pr
                 placeholder={mode === 'chat' ? 'e.g. Reproduce the crash when applying a coupon at checkout' : 'e.g. Only the login and sign-up modules; smoke depth'} />
               {tried && goalError && <FieldError>{goalError}</FieldError>}
             </div>
-            {needDevice && <div className="mt-3 flex items-center gap-2 text-[12.5px] text-warning"><Smartphone size={14} /> No Android device selected. Connect one or start an emulator first.</div>}
-            <div className="mt-5 flex items-center justify-end gap-2">
+            {needDevice && (
+              <div className="mt-3 flex items-center gap-2 text-[12.5px] text-warning">
+                <Smartphone size={14} className="shrink-0" />
+                {webOk
+                  ? 'No Android device connected. Connect one to test the app, or test the web now.'
+                  : 'No Android device selected. Connect one or start an emulator first.'}
+              </div>
+            )}
+            <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
               <span className="text-[12px] text-fg-3">Ctrl+Enter</span>
-              <Button variant="primary" size="lg" loading={busy} disabled={needDevice} icon={<Play size={14} />} onClick={() => void start()}>Start session</Button>
+              {webOk && (
+                <Button variant={needDevice ? 'primary' : 'secondary'} size="lg" loading={busyWeb} disabled={busy} icon={<Globe size={14} />} onClick={() => void startWeb()}
+                  title={`Test ${projectUrls(project).map((u) => projectUrlName(u).toLowerCase()).join(', ')} in the browser, without a device`}>
+                  Start testing on web
+                </Button>
+              )}
+              <Button variant={needDevice && webOk ? 'secondary' : 'primary'} size="lg" loading={busy} disabled={needDevice || busyWeb} icon={<Play size={14} />} onClick={() => void start()}>
+                {webOk ? 'Start on device' : 'Start session'}
+              </Button>
             </div>
           </>
         )}
@@ -276,12 +310,15 @@ const TOOL_META: Record<string, { label: string; icon: ReactNode }> = {
   request_approval: { label: 'Requested approval', icon: <ShieldCheck size={13} /> },
   save_test_cases: { label: 'Saved test cases', icon: <ListChecks size={13} /> },
   update_test_case: { label: 'Updated test case', icon: <ListChecks size={13} /> },
+  get_test_cases: { label: 'Read test cases', icon: <ListChecks size={13} /> },
+  suggest_test_case_removal: { label: 'Suggested removing test cases', icon: <ListChecks size={13} /> },
   report_bug: { label: 'Reported bug', icon: <Bug size={13} /> },
   start_recording: { label: 'Started screen recording', icon: <Circle size={12} className="fill-danger text-danger" /> },
   stop_recording: { label: 'Saved screen recording', icon: <Square size={11} /> },
   write_script: { label: 'Wrote script', icon: <Code2 size={13} /> },
   run_script: { label: 'Ran script', icon: <Play size={13} /> },
   screenshot: { label: 'Screenshot', icon: <Camera size={13} /> },
+  view_screenshot: { label: 'Viewed a saved screenshot', icon: <Camera size={13} /> },
   get_logs: { label: 'Read logs', icon: <FileText size={13} /> },
   get_ui_tree: { label: 'Read UI hierarchy', icon: <ScanSearch size={13} /> },
   check_locator: { label: 'Checked locator', icon: <ScanSearch size={13} /> },
@@ -317,6 +354,8 @@ function summarizeInput(name: string, input: unknown): string {
     case 'swipe': return s(a['direction']);
     case 'save_test_cases': return `${(a['cases'] as unknown[] | undefined)?.length ?? 0} cases`;
     case 'update_test_case': return `${s(a['code'])} → ${s(a['status'])}`;
+    case 'get_test_cases': return s(a['module'] ?? (a['codes'] as unknown[] | undefined)?.length ?? '');
+    case 'suggest_test_case_removal': return ((a['cases'] as { code?: string }[] | undefined) ?? []).map((c) => c.code).join(', ');
     case 'report_bug': return s(a['title']);
     case 'write_script': return s(a['name']);
     case 'check_locator': return s(a['selector']);

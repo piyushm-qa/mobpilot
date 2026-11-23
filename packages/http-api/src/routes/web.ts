@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { projectUrls } from '@mobpilot/shared';
 import { closeLiveBrowser, liveBrowser } from '@mobpilot/web-runner';
 import type { ServerContext } from '../context';
 import { parse } from '../util';
@@ -41,9 +42,10 @@ export function registerWebRoutes(app: FastifyInstance, ctx: ServerContext): voi
   app.post<{ Params: { pid: string } }>('/api/v1/web/:pid/goto', async (req) => {
     const { url } = parse(z.object({ url: z.string().min(1) }), req.body);
     const b = await browser(req.params.pid);
-    const base = (await ctx.store.getProject(req.params.pid)).startUrl;
+    const project = await ctx.store.getProject(req.params.pid);
+    const base = project.startUrl;
     const absolute = /^[a-z][a-z0-9+.-]*:/i.test(url) || !base ? url : new URL(url, base).toString();
-    await b.goto(checkNavigationUrl(absolute, base));
+    await b.goto(checkNavigationUrl(absolute, projectUrls(project).map((u) => u.url)));
     return state(req.params.pid);
   });
 

@@ -48,7 +48,7 @@ function hostKind(hostname: string): 'loopback' | 'private' | 'link-local' | 'me
  * (a dev or staging server on the LAN). Public sites stay reachable because real
  * flows pass through third-party login and payment pages.
  */
-export function checkNavigationUrl(url: string, projectStartUrl?: string): string {
+export function checkNavigationUrl(url: string, projectUrls?: string | string[]): string {
   let u: URL;
   try { u = new URL(url); } catch { throw new HttpError(400, `Not a valid URL: ${url}`); }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') {
@@ -59,10 +59,11 @@ export function checkNavigationUrl(url: string, projectStartUrl?: string): strin
     throw new HttpError(400, `${u.hostname} is not allowed (cloud metadata / link-local addresses are blocked).`);
   }
   if (kind === 'loopback' || kind === 'private') {
-    let projectHost: string | undefined;
-    try { projectHost = projectStartUrl ? new URL(projectStartUrl).hostname : undefined; } catch { projectHost = undefined; }
-    const projectKind = projectHost ? hostKind(projectHost) : 'public';
-    if (projectKind !== 'loopback' && projectKind !== 'private') {
+    // Local hosts are allowed when one of the project's own URLs is local (e.g. a dev server).
+    const hosts = (Array.isArray(projectUrls) ? projectUrls : projectUrls ? [projectUrls] : []).flatMap((p) => {
+      try { return [new URL(p).hostname]; } catch { return []; }
+    });
+    if (!hosts.some((h) => { const k = hostKind(h); return k === 'loopback' || k === 'private'; })) {
       throw new HttpError(400, `${u.hostname} is a local/private address and this project's URL is public; local hosts are only allowed for projects served from one.`);
     }
   }

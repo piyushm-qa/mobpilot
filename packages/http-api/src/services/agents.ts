@@ -18,10 +18,12 @@ export interface StartSessionInput {
   title?: string;
   scriptId?: string;
   runId?: string;
+  /** 'web': an Android project tested on its web URLs only. */
+  target?: 'web';
 }
 
 const TITLES: Record<SessionMode, string> = {
-  kickoff: 'Kickoff', explore: 'Explore & generate', generate: 'Generate scripts', heal: 'Heal failing run', chat: 'Chat',
+  kickoff: 'Kickoff', explore: 'Explore & generate', generate: 'Generate scripts', heal: 'Heal failing run', chat: 'Chat', regenerate: 'Regenerate test cases', testcases: 'Generate test cases', security: 'Security testing',
 };
 
 /**
@@ -82,9 +84,10 @@ export class AgentManager {
       mode: input.mode,
       status: 'running',
       deviceId: input.deviceId,
+      ...(input.target ? { target: input.target } : {}),
     });
     this.sessionProject.set(session.id, input.projectId);
-    const prompt = buildRunPrompt({ project, docs, mode: input.mode, goal: input.goal, deviceId: input.deviceId, scriptId: input.scriptId, runId: input.runId });
+    const prompt = buildRunPrompt({ project, docs, mode: input.mode, goal: input.goal, deviceId: input.deviceId, scriptId: input.scriptId, runId: input.runId, target: input.target });
     await this.emit(input.projectId, session.id, { kind: 'user', text: input.goal.trim() || `Start ${TITLES[input.mode].toLowerCase()}` });
     await this.spawn(session, prompt, config);
     return session;

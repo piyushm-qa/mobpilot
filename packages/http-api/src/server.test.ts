@@ -181,6 +181,24 @@ describe('auth & safety', () => {
     }
   });
 
+  it('gives the agent the exact full-size screenshot that is saved as the artifact (no downscaling: accuracy)', async () => {
+    const full = Buffer.from('full-size-png');
+    const dev = await createServer({
+      workspaceRoot: join(dir, 'ws-shot'), token: TOKEN, apiBaseUrl: 'http://127.0.0.1:0', watchIntervalMs: 60_000,
+      engine: new DeviceEngine(new AdbClient(async (args) => (args.join(' ').includes('screencap') ? full : Buffer.from('')))),
+      runtime: { runtimeDir: join(dir, 'rt'), nodeBin: process.execPath },
+    });
+    try {
+      const p = (await dev.app.inject({ method: 'POST', url: '/api/v1/projects', headers: H, payload: android })).json();
+      const r = (await dev.app.inject({ method: 'POST', url: '/api/v1/devices/EMU1/screenshot', headers: H, payload: { projectId: p.id } })).json();
+      expect(r.base64).toBe(full.toString('base64'));
+      expect(r.artifact).toMatchObject({ mime: 'image/png' });
+      expect(await readFile(dev.ctx.store.artifactPath(r.artifact))).toEqual(full);
+    } finally {
+      await dev.app.close();
+    }
+  });
+
   it('rejects device-shell injection in package names and device ids with 400', async () => {
     const pkg = encodeURIComponent('com.shop;reboot');
     for (const [method, url] of [
@@ -417,7 +435,7 @@ describe('projects, test cases, scripts', () => {
     expect(r.headers['content-type']).toContain('text/csv');
     expect(r.headers['content-disposition']).toContain('attachment');
     const [header, row] = r.body.split('\n');
-    expect(header).toBe('Code,Title,Module,Type,Priority,Preconditions,Steps,Expected,Status,Actual');
+    expect(header).toBe('Code,Title,Module,Module name,Platform,Type,Priority,Preconditions,Steps,Expected,Status,Actual');
     // Spreadsheet apps run cells starting with = + - @ as formulas; they must arrive as plain text.
     expect(row).toContain(`"'=HYPERLINK(""http://evil.example"",""Click"")"`);
     expect(row).toContain(`"'+1 already registered"`);

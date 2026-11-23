@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from 
 import {
   ArrowLeft, ArrowRight, Circle, Crosshair, Hand, Keyboard, Pause, Play, Power, RotateCw, Smartphone, Square, Triangle, Camera,
 } from 'lucide-react';
-import type { Bounds, InspectedNode, Project } from '@mobpilot/shared';
+import { projectUrlName, projectUrls, type Bounds, type InspectedNode, type Project } from '@mobpilot/shared';
 import { del, get, post } from '../../lib/api';
 import { useDevices } from '../../lib/data';
 import { useQuery } from '../../lib/query';
@@ -179,6 +179,7 @@ export function WebMirror({ project }: { project: Project }) {
   const { nudge, poke } = useStudio();
   const [paused, setPaused] = useState(false);
   const [addr, setAddr] = useState(project.startUrl ?? '');
+  const urls = projectUrls(project);
   const [typing, setTyping] = useState('');
   const img = useRef<HTMLImageElement>(null);
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
@@ -206,7 +207,15 @@ export function WebMirror({ project }: { project: Project }) {
         <IconButton size="sm" label="Back" onClick={() => void act('/nav/back')}><ArrowLeft size={14} /></IconButton>
         <IconButton size="sm" label="Forward" onClick={() => void act('/nav/forward')}><ArrowRight size={14} /></IconButton>
         <IconButton size="sm" label="Reload" onClick={() => void act('/nav/reload')}><RotateCw size={13} /></IconButton>
-        <Input value={addr} onChange={(e) => setAddr(e.target.value)} className="h-7 flex-1 font-mono text-[12px]" />
+        <Input value={addr} onChange={(e) => setAddr(e.target.value)} className="h-7 min-w-0 flex-1 font-mono text-[12px]" />
+        {urls.length > 1 && (
+          // Jump between the project's URLs (web version, admin panel, other portals).
+          <Select value="" aria-label="Open a project URL" className="h-7 w-40 shrink-0 text-[12px]"
+            onChange={(e) => { const u = e.target.value; if (u) { setAddr(u); void act('/goto', { url: u }); } }}>
+            <option value="">Open…</option>
+            {urls.map((u) => <option key={u.url} value={u.url}>{projectUrlName(u)}</option>)}
+          </Select>
+        )}
       </form>
       <div className="relative flex min-h-0 flex-1 items-center justify-center bg-[radial-gradient(circle_at_50%_30%,var(--surface-2),var(--bg))] p-3">
         {!frames.src ? (

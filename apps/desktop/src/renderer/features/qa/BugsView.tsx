@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bug as BugIcon, CheckCircle2, ExternalLink, FileDown, Pencil, Plus, RotateCcw, Send, Trash2, X } from 'lucide-react';
-import { LIMITS, type Bug, type BugStatus, type Priority, type Project } from '@mobpilot/shared';
+import { Bug as BugIcon, CheckCircle2, ExternalLink, FileDown, Globe, Pencil, Plus, RotateCcw, Send, Smartphone, Trash2, X } from 'lucide-react';
+import { LIMITS, bugSurface, hasAppAndWeb, type Bug, type BugStatus, type Priority, type Project, type Surface } from '@mobpilot/shared';
 import { apiUrl, del, download, post, put } from '../../lib/api';
 import { keys, useBugs, useSettings } from '../../lib/data';
 import { invalidate } from '../../lib/query';
 import { cx, timeAgo } from '../../lib/format';
 import { first, rules, useValidation } from '../../lib/validate';
-import { Badge, Button, Dialog, EmptyState, ErrorNote, Field, IconButton, Input, PageHeader, SectionTitle, Select, Skeleton, Textarea, confirmDialog, toast, type Tone } from '../../ui';
+import { Badge, Button, Dialog, EmptyState, ErrorNote, Field, IconButton, Input, PageHeader, SectionTitle, Select, Skeleton, Tabs, Textarea, confirmDialog, toast, type Tone } from '../../ui';
 import { PRIORITY_TONE } from './TestCasesView';
 import { EvidenceStrip } from './Evidence';
 
@@ -18,17 +18,25 @@ export function BugsView({ project }: { project: Project }) {
   const [filter, setFilter] = useState<BugStatus | 'all'>('all');
   const [sel, setSel] = useState<string | null>(null);
   const [editing, setEditing] = useState<Bug | 'new' | null>(null);
-  const all = bugs.data ?? [];
+  const everything = bugs.data ?? [];
+  // Android projects with a web side split their bugs into App and Web.
+  const split = hasAppAndWeb(project);
+  const [tab, setTab] = useState<'all' | Surface>('all');
+  const onTab = (b: Bug, t: 'all' | Surface): boolean => !split || t === 'all' || bugSurface(b, project) === t;
+  const all = useMemo(() => everything.filter((b) => onTab(b, tab)), [everything, tab, split, project.platform]); // eslint-disable-line react-hooks/exhaustive-deps -- onTab only reads these
   const list = useMemo(() => all.filter((b) => filter === 'all' || b.status === filter), [all, filter]);
   const current = all.find((b) => b.id === sel) ?? list[0];
 
   useEffect(() => { if (sel && !all.some((b) => b.id === sel)) setSel(null); }, [all, sel]);
+  const tabCount = (t: Surface): number => everything.filter((b) => bugSurface(b, project) === t).length;
 
   const [exporting, setExporting] = useState<'project' | 'all' | null>(null);
   const exportPdf = async (scope: 'project' | 'all'): Promise<void> => {
     setExporting(scope);
     try {
       if (scope === 'all') await download('/reports/bugs.pdf', 'All-projects-bug-report.pdf');
+      // On the App or Web tab, only that side's bugs go into the report.
+      else if (split && tab !== 'all') await download(`/projects/${project.id}/reports/bugs.pdf?surface=${tab}`, `${project.name}-${tab === 'web' ? 'Web' : 'App'}-bug-report.pdf`);
       else await download(`/projects/${project.id}/reports/bugs.pdf`, `${project.name}-bug-report.pdf`);
     } catch (e) {
       toast.error((e as Error).message);
@@ -41,18 +49,28 @@ export function BugsView({ project }: { project: Project }) {
     <div className="flex h-full flex-col">
       <PageHeader icon={<BugIcon size={17} />} title="Bugs" subtitle="Product defects only. Environment and tooling failures are kept out of this list."
         actions={<>
-          <Button icon={<FileDown size={14} />} loading={exporting === 'project'} disabled={all.length === 0 || exporting !== null} onClick={() => void exportPdf('project')}>Export PDF report</Button>
+          <Button icon={<FileDown size={14} />} loading={exporting === 'project'} disabled={all.length === 0 || exporting !== null} onClick={() => void exportPdf('project')}
+            title={split && tab !== 'all' ? `Only the ${tab} bugs (${all.length})` : undefined}>{split && tab !== 'all' ? `Export ${tab === 'web' ? 'Web' : 'App'} PDF report` : 'Export PDF report'}</Button>
           <Button icon={<FileDown size={14} />} loading={exporting === 'all'} disabled={exporting !== null} onClick={() => void exportPdf('all')}
             title="One PDF with the bugs of every project, grouped by project">Export all projects (PDF)</Button>
           <Button variant="primary" icon={<Plus size={14} />} onClick={() => setEditing('new')}>Report bug</Button>
         </>} />
       {bugs.loading && !bugs.data ? <div className="space-y-2 p-6">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-14" />)}</div>
-        : all.length === 0 ? (
+        : everything.length === 0 ? (
           <EmptyState icon={<BugIcon size={20} />} title="No bugs reported" body="When the agent finds a real product defect it files a reproducible report here, with screenshots and the environment."
             action={<Button icon={<Plus size={14} />} onClick={() => setEditing('new')}>Report one manually</Button>} />
         ) : (
           <div className="grid min-h-0 flex-1 grid-cols-[360px_1fr]">
             <div className="flex min-h-0 flex-col border-r border-line">
+              {split && (
+                <div className="border-b border-line px-3 py-2">
+                  <Tabs<'all' | Surface> value={tab} onChange={(t) => { setTab(t); setSel(null); }} items={[
+                    { value: 'all', label: 'All', count: everything.length },
+                    { value: 'app', label: 'App', icon: <Smartphone size={13} />, count: tabCount('app') },
+                    { value: 'web', label: 'Web', icon: <Globe size={13} />, count: tabCount('web') },
+                  ]} />
+                </div>
+              )}
               <div className="flex gap-1 border-b border-line px-3 py-2">
                 {(['all', 'open', 'filed', 'closed'] as const).map((f) => (
                   <button key={f} type="button" onClick={() => setFilter(f)} className={cx('rounded-md px-2 py-1 text-[12px] capitalize', filter === f ? 'bg-surface-3 text-fg' : 'text-fg-3 hover:text-fg-2')}>
@@ -61,6 +79,7 @@ export function BugsView({ project }: { project: Project }) {
                 ))}
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto">
+                {list.length === 0 && <p className="px-4 py-6 text-center text-[12.5px] text-fg-3">{all.length === 0 ? `No ${tab === 'web' ? 'web' : 'app'} bugs reported.` : `No ${filter} bugs here.`}</p>}
                 {list.map((b) => (
                   <button key={b.id} type="button" onClick={() => setSel(b.id)}
                     className={cx('block w-full border-b border-line px-4 py-3 text-left', current?.id === b.id ? 'bg-surface-2' : 'hover:bg-surface-1')}>
@@ -68,6 +87,7 @@ export function BugsView({ project }: { project: Project }) {
                     <div className="mt-1.5 flex items-center gap-1.5">
                       <Badge tone={PRIORITY_TONE[b.severity]}>{b.severity}</Badge>
                       <Badge tone={STATUS_TONE[b.status]} className="capitalize">{b.status}</Badge>
+                      {split && tab === 'all' && <Badge>{bugSurface(b, project) === 'web' ? 'Web' : 'App'}</Badge>}
                       {b.testCaseCode && <span className="font-mono text-[11.5px] text-fg-3">{b.testCaseCode}</span>}
                       <span className="ml-auto text-[11.5px] text-fg-3">{timeAgo(b.createdAt)}</span>
                     </div>
@@ -75,11 +95,11 @@ export function BugsView({ project }: { project: Project }) {
                 ))}
               </div>
             </div>
-            <div className="min-h-0 overflow-y-auto">{current && <BugDetail key={current.id} project={project} bug={current} onEdit={() => setEditing(current)} />}</div>
+            <div className="min-h-0 overflow-y-auto">{current && list.length > 0 && <BugDetail key={current.id} project={project} bug={current} onEdit={() => setEditing(current)} />}</div>
           </div>
         )}
       <Dialog open={!!editing} onClose={() => setEditing(null)} width={680} title={editing === 'new' ? 'Report a bug' : 'Edit bug'}>
-        {editing && <BugForm project={project} bug={editing === 'new' ? undefined : editing} onDone={(id) => { setEditing(null); if (id) setSel(id); }} />}
+        {editing && <BugForm project={project} bug={editing === 'new' ? undefined : editing} surface={tab === 'all' ? undefined : tab} onDone={(id) => { setEditing(null); if (id) setSel(id); }} />}
       </Dialog>
     </div>
   );
@@ -168,8 +188,10 @@ function BugDetail({ project, bug, onEdit }: { project: Project; bug: Bug; onEdi
   );
 }
 
-function BugForm({ project, bug, onDone }: { project: Project; bug?: Bug; onDone: (id?: string) => void }) {
+function BugForm({ project, bug, surface, onDone }: { project: Project; bug?: Bug; surface?: Surface; onDone: (id?: string) => void }) {
+  const split = hasAppAndWeb(project);
   const [d, setD] = useState(() => ({
+    surface: bug ? bugSurface(bug, project) : surface ?? 'app' as Surface,
     title: bug?.title ?? '', severity: bug?.severity ?? 'Medium', priority: bug?.priority ?? bug?.severity ?? 'Medium',
     reproducibility: bug?.reproducibility ?? 'Always', preconditions: bug?.preconditions ?? '', testData: bug?.testData ?? '',
     steps: (bug?.steps ?? []).join('\n'), expected: bug?.expected ?? '', actual: bug?.actual ?? '', testCaseCode: bug?.testCaseCode ?? '',
@@ -193,7 +215,7 @@ function BugForm({ project, bug, onDone }: { project: Project; bug?: Bug; onDone
     if (!v.check()) return;
     setBusy(true); setError(null);
     try {
-      const body = { ...d, steps: d.steps.split('\n').map((s) => s.replace(/^\s*\d+[.)]\s*/, '').trim()).filter(Boolean), testCaseCode: d.testCaseCode || undefined, preconditions: d.preconditions || undefined, testData: d.testData || undefined };
+      const body = { ...d, surface: split ? d.surface : undefined, steps: d.steps.split('\n').map((s) => s.replace(/^\s*\d+[.)]\s*/, '').trim()).filter(Boolean), testCaseCode: d.testCaseCode || undefined, preconditions: d.preconditions || undefined, testData: d.testData || undefined };
       const saved = bug ? await put<Bug>(`/projects/${project.id}/bugs/${bug.id}`, body) : await post<Bug>(`/projects/${project.id}/bugs`, body);
       invalidate(keys.bugs(project.id)); invalidate(keys.summary(project.id));
       onDone(saved.id);
@@ -202,6 +224,14 @@ function BugForm({ project, bug, onDone }: { project: Project; bug?: Bug; onDone
   return (
     <div className="space-y-4">
       <Field label="Title" required error={v.err('title')} hint='"[Module] what is wrong, when", e.g. "[Checkout] Total ignores discount code after changing quantity"'><Input value={d.title} onChange={(e) => set('title', e.target.value)} /></Field>
+      {split && (
+        <Field label="Where is the bug?" required>
+          <Select value={d.surface} onChange={(e) => set('surface', e.target.value as Surface)} aria-label="Where is the bug?">
+            <option value="app">App (Android)</option>
+            <option value="web">Web (web version or admin panel)</option>
+          </Select>
+        </Field>
+      )}
       <div className="grid grid-cols-4 gap-3">
         <Field label="Severity" required><Select value={d.severity} onChange={(e) => set('severity', e.target.value as Priority)}>{PRIORITIES.map((p) => <option key={p}>{p}</option>)}</Select></Field>
         <Field label="Priority" required><Select value={d.priority} onChange={(e) => set('priority', e.target.value as Priority)}>{PRIORITIES.map((p) => <option key={p}>{p}</option>)}</Select></Field>

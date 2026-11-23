@@ -1,8 +1,12 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { readFile } from 'node:fs/promises';
 import type { ServerContext } from '../context';
-import { collectAllBugReportData, collectBugReportData, renderBugReportHtml, type BugReportData, type ImageSource } from '../reports/bug-report';
-import { HttpError } from '../util';
+import { z } from 'zod';
+import { collectAllBugReportData, collectBugReportData, renderBugReportHtml, surfaceLabel, type BugReportData, type ImageSource } from '../reports/bug-report';
+import { HttpError, parse } from '../util';
+
+/** `?surface=app|web`: only that side's bugs of an Android project with a web side. */
+const ReportQuery = z.object({ surface: z.enum(['app', 'web']).optional() });
 
 /** Desktop-provided PDF rendering (Electron printToPDF); absent in tests and headless runs. */
 export interface PdfRenderer {
@@ -34,7 +38,8 @@ export function registerReportRoutes(app: FastifyInstance, ctx: ServerContext): 
     if (!ctx.pdf) throw new HttpError(503, 'PDF export is available in the MobPilot desktop app.');
     const pdf = ctx.pdf;
     const html = await renderBugReportHtml(data, (a) => pdf.image(store.artifactPath(a)));
-    const out = await pdf.render(html, { footer: `${name} · Bug report` });
+    const side = Array.isArray(data) ? '' : surfaceLabel(data.surface);
+    const out = await pdf.render(html, { footer: `${name} · ${side ? `${side} bug report` : 'Bug report'}` });
     return reply
       .header('content-type', 'application/pdf')
       .header('content-disposition', `attachment; filename="${fileName(name, 'pdf', at)}"`)
@@ -42,13 +47,18 @@ export function registerReportRoutes(app: FastifyInstance, ctx: ServerContext): 
   };
 
   // ─── One project ──────────────────────────────────────────────────────────
+  const oneProject = async (pid: string, query: unknown): Promise<{ data: BugReportData; name: string }> => {
+    const { surface } = parse(ReportQuery, query ?? {});
+    const data = await collectBugReportData(store, pid, new Date(), surface);
+    return { data, name: surface ? `${data.project.name} ${surfaceLabel(surface)}` : data.project.name };
+  };
   app.get<{ Params: { pid: string } }>('/api/v1/projects/:pid/reports/bugs.html', async (req, reply) => {
-    const data = await collectBugReportData(store, req.params.pid);
-    return sendHtml(reply, data, data.project.name, data.generatedAt);
+    const { data, name } = await oneProject(req.params.pid, req.query);
+    return sendHtml(reply, data, name, data.generatedAt);
   });
   app.get<{ Params: { pid: string } }>('/api/v1/projects/:pid/reports/bugs.pdf', async (req, reply) => {
-    const data = await collectBugReportData(store, req.params.pid);
-    return sendPdf(reply, data, data.project.name, data.generatedAt);
+    const { data, name } = await oneProject(req.params.pid, req.query);
+    return sendPdf(reply, data, name, data.generatedAt);
   });
 
   // ─── Every project, grouped by project ────────────────────────────────────

@@ -38,9 +38,10 @@ export async function createBug(ctx: ServerContext, projectId: string, b: BugFie
       environment = d ? `${d.manufacturer} ${d.model} · Android ${d.androidVersion} (API ${d.apiLevel}) · ${project.appPackage ?? ''} · ${project.env}` : `${b.deviceId} · ${project.env}`;
     } else environment = `${project.appPackage ?? ''} · ${project.env}`;
   }
-  const { deviceId: _d, surface: _s, ...rest } = b;
+  const { deviceId: _d, surface, ...rest } = b;
   const ts = now();
-  const bug: Bug = { ...rest, priority: rest.priority ?? rest.severity, environment, id: newId('bug'), projectId, createdAt: ts, updatedAt: ts };
+  // Kept for the App / Web tabs of an Android project; a web project's bugs are all web.
+  const bug: Bug = { ...rest, ...(project.platform === 'android' ? { surface: surface ?? 'app' } : {}), priority: rest.priority ?? rest.severity, environment, id: newId('bug'), projectId, createdAt: ts, updatedAt: ts };
   await ctx.store.bugs.put(bug);
   ctx.bus.publish({ type: 'bug.created', timestamp: ts, projectId, bugId: bug.id, title: bug.title, severity: bug.severity });
   return bug;

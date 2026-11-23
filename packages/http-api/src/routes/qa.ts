@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { createReadStream } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
-import { BUG_CATEGORIES, LIMITS, hasCompanionWeb, isEnvironmentError, type BugCategory, type Run, type TestCase } from '@mobpilot/shared';
+import { BUG_CATEGORIES, LIMITS, TEST_CASE_TYPES, hasCompanionWeb, invalidatesResult, isEnvironmentError, modulePlatforms, type BugCategory, type CasePlatform, type ProjectModule, type Run, type TestCase } from '@mobpilot/shared';
 import { exportAppiumProject } from '@mobpilot/appium-runner';
 import { exportPlaywrightProject } from '@mobpilot/web-runner';
 import { fileClickUpTask, fileJiraIssue } from '@mobpilot/integrations';
@@ -13,7 +13,7 @@ import { sendSse } from '../sse';
 import { HttpError, parse } from '../util';
 
 const PRIORITY = z.enum(['Critical', 'High', 'Medium', 'Low']);
-const TC_TYPE = z.enum(['Functional', 'UI', 'Negative', 'Regression', 'Smoke', 'Accessibility', 'Performance']);
+const TC_TYPE = z.enum(TEST_CASE_TYPES);
 
 export const TestCaseInput = z.object({
   code: z.string().trim().regex(/^TC_[A-Z0-9]+_\d{2,4}$/, 'format TC_<MODULE>_<NNN>').optional(),
@@ -25,9 +25,41 @@ export const TestCaseInput = z.object({
   testData: z.string().max(LIMITS.longText).optional(),
   steps: z.array(z.string().max(LIMITS.step)).min(1).max(LIMITS.steps),
   expected: z.string().trim().min(1).max(LIMITS.longText),
-  status: z.enum(['draft', 'pending', 'passed', 'failed', 'blocked']).default('pending'),
+  /** No default: on an update a missing status means "keep it" (see the batch route). New cases start pending. */
+  status: z.enum(['draft', 'pending', 'passed', 'failed', 'blocked']).optional(),
   actual: z.string().max(LIMITS.longText).optional(),
+  /** About the module, not the case: recorded on the project the first time (see `recordModules`). */
+  moduleName: z.string().trim().max(80).optional(),
+  platform: z.enum(['app', 'web', 'both']).optional(),
 });
+
+// Same codes test cases use (up to 60 characters). Starting with a letter or digit keeps keys like __proto__ out.
+const MODULE_CODE = z.string().regex(/^[A-Za-z0-9][\w .&-]{0,59}$/, 'a module code such as WFAUTH');
+export const ModulesInput = z.object({
+  modules: z.record(MODULE_CODE, z.object({
+    name: z.string().trim().max(80).optional(),
+    platform: z.enum(['app', 'web', 'both']).nullable().optional(),
+  })).refine((m) => Object.keys(m).length <= 300, 'at most 300 modules'),
+});
+
+/**
+ * Names and platforms the agent gave while saving cases. Only fills what is still unset, so a name
+ * or platform the user chose is never overwritten by a later batch.
+ */
+export function recordModules(current: Record<string, ProjectModule> | undefined, given: { module: string; moduleName?: string; platform?: CasePlatform }[]): Record<string, ProjectModule> | null {
+  const next: Record<string, ProjectModule> = { ...(current ?? {}) };
+  let changed = false;
+  for (const g of given) {
+    const cur = next[g.module] ?? {};
+    const name = cur.name || g.moduleName || undefined;
+    const platform = cur.platform ?? g.platform;
+    if (name !== cur.name || platform !== cur.platform) {
+      next[g.module] = { ...(name ? { name } : {}), ...(platform ? { platform } : {}) };
+      changed = true;
+    }
+  }
+  return changed ? next : null;
+}
 
 export const BugInput = z.object({
   title: z.string().trim().min(1).max(LIMITS.title),
@@ -49,6 +81,8 @@ export const BugInput = z.object({
   testCaseCode: z.string().max(40).optional(),
   attachments: z.array(z.string()).max(20).default([]),
   status: z.enum(['open', 'filed', 'closed']).default('open'),
+  /** Android projects with a web side: whether the bug is in the app or on the web. */
+  surface: z.enum(['app', 'web']).optional(),
 });
 
 export const ScriptInput = z.object({
@@ -83,25 +117,51 @@ export function registerQaRoutes(app: FastifyInstance, ctx: ServerContext): void
     const project = await store.getProject(req.params.pid);
     const existing = await store.testCases.list(req.params.pid);
     const out: TestCase[] = [];
-    for (const c of cases) {
+    const meta: { module: string; moduleName?: string; platform?: CasePlatform }[] = [];
+    for (const { moduleName, platform, ...c } of cases) {
       const module = c.module || project.module || 'GEN';
+      if (moduleName || platform) meta.push({ module, moduleName, platform });
       const dup = c.code ? existing.find((e) => e.code === c.code) : undefined;
       if (dup) {
-        out.push(await store.testCases.update(req.params.pid, dup.id, (cur) => ({ ...cur, ...c, code: cur.code, module })));
+        out.push(await store.testCases.update(req.params.pid, dup.id, (cur) => {
+          const next = { ...cur, ...c, code: cur.code, module };
+          // New steps or expectations: the earlier pass/fail was for the old case, so it has to be run again.
+          if (!c.status && invalidatesResult(cur, next)) return { ...next, status: 'pending', actual: c.actual };
+          return { ...next, status: c.status ?? cur.status };
+        }));
         continue;
       }
       const ts = now();
-      const tc: TestCase = { ...c, id: newId('tc'), projectId: req.params.pid, sessionId, module, code: c.code ?? nextCode(existing, module), createdAt: ts, updatedAt: ts };
+      const tc: TestCase = { ...c, status: c.status ?? 'pending', id: newId('tc'), projectId: req.params.pid, sessionId, module, code: c.code ?? nextCode(existing, module), createdAt: ts, updatedAt: ts };
       existing.push(tc);
       out.push(await store.testCases.put(tc));
     }
+    const modules = recordModules(project.modules, meta);
+    if (modules) await store.updateProject(req.params.pid, { modules });
     ctx.bus.publish({ type: 'testcases.changed', timestamp: now(), projectId: req.params.pid });
     return out;
   });
 
   app.put<{ Params: { pid: string; id: string } }>('/api/v1/projects/:pid/testcases/:id', async (req) => {
-    const patch = parse(TestCaseInput.partial(), req.body);
+    const { moduleName: _n, platform: _p, ...patch } = parse(TestCaseInput.partial(), req.body);
     return store.testCases.update(req.params.pid, req.params.id, (c) => ({ ...c, ...patch, code: c.code }));
+  });
+
+  /** Name modules and say whether they test the app, the web or both (the App / Web tabs). An empty name or a null platform clears it. */
+  app.put<{ Params: { pid: string } }>('/api/v1/projects/:pid/modules', async (req) => {
+    const { modules } = parse(ModulesInput, req.body);
+    const project = await store.getProject(req.params.pid);
+    const next: Record<string, ProjectModule> = { ...(project.modules ?? {}) };
+    for (const [code, m] of Object.entries(modules)) {
+      const cur = next[code] ?? {};
+      const name = m.name === undefined ? cur.name : m.name || undefined;
+      const platform = m.platform === undefined ? cur.platform : m.platform ?? undefined;
+      if (name || platform) next[code] = { ...(name ? { name } : {}), ...(platform ? { platform } : {}) };
+      else delete next[code];
+    }
+    const saved = await store.updateProject(req.params.pid, { modules: next });
+    ctx.bus.publish({ type: 'testcases.changed', timestamp: now(), projectId: req.params.pid });
+    return saved;
   });
 
   /** Update by code (agent `update_test_case`). */
@@ -121,7 +181,9 @@ export function registerQaRoutes(app: FastifyInstance, ctx: ServerContext): void
   });
 
   app.get<{ Params: { pid: string } }>('/api/v1/projects/:pid/testcases.csv', async (req, reply) => {
-    const rows = await store.testCases.list(req.params.pid);
+    const [rows, project] = await Promise.all([store.testCases.list(req.params.pid), store.getProject(req.params.pid)]);
+    const platforms = modulePlatforms(project, rows);
+    const PLATFORM: Record<CasePlatform, string> = { app: 'App', web: 'Web', both: 'App + web' };
     // Quote every cell, and stop spreadsheet apps from running a cell as a formula: test-case text
     // often contains text copied from the app under test, so a leading = + - @ (or tab/CR) becomes
     // plain text with an apostrophe in front.
@@ -129,8 +191,8 @@ export function registerQaRoutes(app: FastifyInstance, ctx: ServerContext): void
       const s = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
       return `"${s.replace(/"/g, '""')}"`;
     };
-    const csv = ['Code,Title,Module,Type,Priority,Preconditions,Steps,Expected,Status,Actual',
-      ...rows.sort((a, b) => a.code.localeCompare(b.code)).map((c) => [c.code, c.title, c.module, c.type, c.priority, c.preconditions, c.steps.map((s, i) => `${i + 1}. ${s}`).join('\n'), c.expected, c.status, c.actual ?? ''].map(q).join(','))].join('\n');
+    const csv = ['Code,Title,Module,Module name,Platform,Type,Priority,Preconditions,Steps,Expected,Status,Actual',
+      ...rows.sort((a, b) => a.code.localeCompare(b.code)).map((c) => [c.code, c.title, c.module, project.modules?.[c.module]?.name ?? '', PLATFORM[platforms.get(c.module)?.platform ?? 'app'], c.type, c.priority, c.preconditions, c.steps.map((s, i) => `${i + 1}. ${s}`).join('\n'), c.expected, c.status, c.actual ?? ''].map(q).join(','))].join('\n');
     return reply.type('text/csv').header('content-disposition', 'attachment; filename="test-cases.csv"').send(csv);
   });
 
@@ -283,6 +345,18 @@ ${run.error ? `<pre>${esc(run.error)}</pre>` : ''}
   app.get<{ Params: { pid: string; id: string } }>('/api/v1/projects/:pid/artifacts/:id/file', async (req, reply) => {
     const a = await store.artifacts.get(req.params.pid, req.params.id);
     return reply.type(a.mime).header('cache-control', 'private, max-age=31536000, immutable').send(createReadStream(store.artifactPath(a)));
+  });
+
+  /**
+   * Agent tool `view_screenshot`: an image artifact as base64 (the agent cannot read the evidence
+   * folder itself). Images only, and only of this project.
+   */
+  app.get<{ Params: { pid: string; id: string } }>('/api/v1/projects/:pid/artifacts/:id/image', async (req) => {
+    const a = await store.artifacts.get(req.params.pid, req.params.id);
+    if (!/^image\/(png|jpeg|webp)$/.test(a.mime)) throw new HttpError(400, `${a.id} is a ${a.kind} (${a.mime}), not a screenshot`);
+    const data = await readFile(store.artifactPath(a));
+    if (data.length > 8 * 1024 * 1024) throw new HttpError(413, `${a.id} is too large to show (${Math.round(data.length / 1048576)} MB)`);
+    return { id: a.id, kind: a.kind, label: a.label, mime: a.mime, createdAt: a.createdAt, base64: data.toString('base64') };
   });
 
   /** Absolute path of an artifact (renderer uses it for "show in folder" / trace viewer). */

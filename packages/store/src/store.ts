@@ -2,7 +2,7 @@ import { appendFile, mkdir, readFile, copyFile, writeFile, stat } from 'node:fs/
 import { basename, extname, join } from 'node:path';
 import type {
   Artifact, ArtifactKind, Bug, BuildAudit, DocKind, Project, ProjectDoc, ProjectInput, Run, Script,
-  Session, StoredEvent, AgentEvent, TestCase,
+  Session, StoredEvent, AgentEvent, TestCase, TestCaseRegeneration,
 } from '@mobpilot/shared';
 import { newId, NotFoundError, safeSegment } from './ids';
 import { KeyedLock, readAllJson, readJson, removePath, writeJson } from './json-file';
@@ -84,6 +84,8 @@ export class Store {
   readonly sessions: Collection<Session>;
   readonly docs: Collection<ProjectDoc & { createdAt: string }>;
   readonly audits: Collection<BuildAudit>;
+  /** Test-case regenerations, each with a copy of the cases it started from. */
+  readonly regenerations: Collection<TestCaseRegeneration>;
   private readonly seqs = new Map<string, number>();
 
   constructor(readonly root: string) {
@@ -95,6 +97,7 @@ export class Store {
     this.sessions = new Collection(this, 'sessions', 'session');
     this.docs = new Collection(this, 'docs', 'document');
     this.audits = new Collection(this, 'audits', 'build audit');
+    this.regenerations = new Collection(this, 'regenerations', 'test-case regeneration');
   }
 
   projectDir(projectId: string): string {

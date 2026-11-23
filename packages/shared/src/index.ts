@@ -148,29 +148,121 @@ export interface Project {
   appPackage?: string;
   /** Android: launch activity; optional, Appium resolves it when omitted. */
   appActivity?: string;
-  /** Web: base URL under test. Android: optional companion web app (e.g. admin panel) tested alongside the app. */
+  /**
+   * The main URL: always the first of `webUrls`. Web: the site under test (scripts start here).
+   * Android: the web side opened first (e.g. the web version of the app or the admin panel).
+   */
   startUrl?: string;
+  /** Every web URL of the product: web version of the app, admin panel, other portals. First = `startUrl`. */
+  webUrls?: ProjectUrl[];
   env: ProjectEnv;
   /** Short module code used for test-case ids, e.g. LOGIN → TC_LOGIN_001. */
   module: string;
   description: string;
   /** Free-form instructions appended to every agent run. */
   agentInstructions: string;
+  /** Test-case modules by code (e.g. WFAUTH): a readable name and whether they test the app, the web or both. */
+  modules?: Record<string, ProjectModule>;
   createdAt: string;
   updatedAt: string;
 }
 
 export type ProjectInput = Omit<Project, 'id' | 'createdAt' | 'updatedAt'>;
 
+export type ProjectUrlKind = 'web' | 'admin' | 'other';
+export interface ProjectUrl {
+  kind: ProjectUrlKind;
+  url: string;
+  /** Name for an "other" URL, e.g. "Vendor portal". */
+  label?: string;
+}
+export const PROJECT_URL_KINDS: { kind: ProjectUrlKind; label: string }[] = [
+  { kind: 'web', label: 'Web version of the app' },
+  { kind: 'admin', label: 'Admin panel' },
+  { kind: 'other', label: 'Other' },
+];
+export const MAX_PROJECT_URLS = 10;
+
+/** What a project URL is, in words: its own name, else its kind. */
+export function projectUrlName(u: ProjectUrl): string {
+  return u.label?.trim() || PROJECT_URL_KINDS.find((k) => k.kind === u.kind)!.label;
+}
+
+/** A project's web URLs; projects saved before the list existed have only `startUrl`. */
+export function projectUrls(p: Pick<Project, 'platform' | 'startUrl' | 'webUrls'>): ProjectUrl[] {
+  if (p.webUrls?.length) return p.webUrls;
+  return p.startUrl ? [{ kind: p.platform === 'web' ? 'web' : 'admin', url: p.startUrl }] : [];
+}
+
 /** Which screen an agent action targets: the Android app or the browser. */
 export type Surface = 'app' | 'web';
 
-/** True for an Android project that also has a web app (admin panel) under test. */
+/** True for an Android project that also has a web side (web version, admin panel…) under test. */
 export function hasCompanionWeb(p: Pick<Project, 'platform' | 'startUrl'>): boolean {
   return p.platform === 'android' && !!p.startUrl;
 }
 
+/** An Android project can also be tested on the web alone (no device) once it has a web URL. */
+export function canTestOnWeb(p: Pick<Project, 'platform' | 'startUrl' | 'webUrls'>): boolean {
+  return p.platform === 'android' && projectUrls(p).length > 0;
+}
+
+/** Where a test-case module's cases run: the Android app, the web side, or across both (parity, end-to-end flows). */
+export type CasePlatform = 'app' | 'web' | 'both';
+export const CASE_PLATFORMS: { value: CasePlatform; label: string }[] = [
+  { value: 'app', label: 'App' }, { value: 'web', label: 'Web' }, { value: 'both', label: 'App + web' },
+];
+export interface ProjectModule {
+  /** e.g. "Farmer web – Login" for WFAUTH. */
+  name?: string;
+  platform?: CasePlatform;
+}
+
+/** An Android project with a web side: its test cases split into App and Web. */
+export function hasAppAndWeb(p: Pick<Project, 'platform' | 'startUrl' | 'webUrls'>): boolean {
+  return canTestOnWeb(p);
+}
+
+const WEB_SIGNS = /\b(web|browser|admin panel|admin web|web panel|portal|url|click(s|ed)?|https?:\/\/|tab key|page reload|refresh the page)\b/i;
+const APP_SIGNS = /\b(the app|app (is )?(installed|launched|opened)|mobile app|tap(s|ped)?|device|android|phone|swipe|airplane|install(ed)?|permission|push notification|long[- ]press|back button|keyboard)\b/i;
+
+/**
+ * Best guess for a module nobody labelled yet (cases written before modules had a platform):
+ * reads the wording of its cases, e.g. "tap", "app installed" vs "click", "browser", "admin panel".
+ */
+export function guessModulePlatform(cases: Pick<TestCase, 'title' | 'preconditions' | 'steps' | 'expected'>[]): CasePlatform {
+  let app = 0, web = 0, mixed = 0;
+  for (const c of cases) {
+    const t = [c.title, c.preconditions, ...c.steps, c.expected].join(' ');
+    const a = APP_SIGNS.test(t), w = WEB_SIGNS.test(t);
+    if (a && w) mixed++; else if (a) app++; else if (w) web++;
+  }
+  const n = cases.length || 1;
+  if ((app / n >= 0.2 && web / n >= 0.2) || mixed / n >= 0.4) return 'both';
+  return web > app ? 'web' : 'app';
+}
+
+/** Platform of every module: what the project says, else a guess from the cases. Web projects are all web. */
+export function modulePlatforms(project: Pick<Project, 'platform' | 'modules'>, cases: Pick<TestCase, 'module' | 'title' | 'preconditions' | 'steps' | 'expected'>[]): Map<string, { platform: CasePlatform; guessed: boolean }> {
+  const byModule = new Map<string, typeof cases>();
+  for (const c of cases) byModule.set(c.module, [...(byModule.get(c.module) ?? []), c]);
+  const out = new Map<string, { platform: CasePlatform; guessed: boolean }>();
+  for (const [m, cs] of byModule) {
+    const set = project.modules?.[m]?.platform;
+    if (project.platform === 'web') out.set(m, { platform: 'web', guessed: false });
+    else if (set) out.set(m, { platform: set, guessed: false });
+    else out.set(m, { platform: guessModulePlatform(cs), guessed: true });
+  }
+  return out;
+}
+
+/** True when a case of this platform belongs on the App or Web tab ("both" shows on each). */
+export const onPlatformTab = (platform: CasePlatform, tab: 'app' | 'web'): boolean => platform === 'both' || platform === tab;
+
 export type DocKind = 'sow' | 'prd' | 'spec' | 'test-plan' | 'credentials' | 'other';
+
+/** Documents that describe what to build or test (a SOW, PRD, spec…): test cases can be generated from these. */
+export const isScopeDoc = (d: Pick<ProjectDoc, 'kind'>): boolean => d.kind !== 'credentials';
 
 export interface ProjectDoc {
   id: string;
@@ -188,7 +280,7 @@ export interface ProjectDoc {
 
 // ─── Agent sessions ─────────────────────────────────────────────────────────
 
-export type SessionMode = 'kickoff' | 'explore' | 'generate' | 'heal' | 'chat';
+export type SessionMode = 'kickoff' | 'explore' | 'generate' | 'heal' | 'chat' | 'regenerate' | 'testcases' | 'security';
 export type SessionStatus = 'running' | 'waiting' | 'done' | 'error' | 'stopped';
 
 export interface Session {
@@ -198,6 +290,8 @@ export interface Session {
   mode: SessionMode;
   status: SessionStatus;
   deviceId?: string;
+  /** 'web': an Android project tested on its web URLs only, without a device. */
+  target?: 'web';
   /** Claude CLI session id — lets a finished session be resumed with --resume. */
   claudeSessionId?: string;
   createdAt: string;
@@ -222,6 +316,18 @@ export interface BugRegion {
   shape: 'rect' | 'circle';
   /** Short text drawn next to the box, saying what is wrong there (e.g. "…and a separate 'Grade A'"). */
   label?: string;
+}
+
+/**
+ * The screen a bug is on. Bugs saved before `surface` existed are read from their title
+ * ("Module – Web – Dev – …") or environment line ("Web · https://…").
+ */
+export function bugSurface(b: Pick<Bug, 'surface' | 'title' | 'environment'>, p: Pick<Project, 'platform'>): Surface {
+  if (p.platform === 'web') return 'web';
+  if (b.surface) return b.surface;
+  const inTitle = /(?:^|– )(Mobile|Web) – (?:Dev|UAT|Prod) – /.exec(b.title)?.[1];
+  if (inTitle) return inTitle === 'Web' ? 'web' : 'app';
+  return /^Web ·/.test(b.environment ?? '') ? 'web' : 'app';
 }
 
 /** Android app → "Mobile", web → "Web": the platform part of a bug title. */
@@ -333,6 +439,38 @@ export type StoredEvent = AgentEvent & { seq: number; ts: string };
 export type Priority = 'Critical' | 'High' | 'Medium' | 'Low';
 export type TestCaseStatus = 'draft' | 'pending' | 'passed' | 'failed' | 'blocked';
 
+/**
+ * Test-case categories. Every module is covered across all of them that apply, so the counts per
+ * module and type show where coverage is thin. (Content = spelling, grammar, labels and messages.)
+ */
+export const TEST_CASE_TYPES = [
+  'Functional', 'Negative', 'Boundary', 'Edge Case', 'UI', 'Content', 'Usability', 'Security',
+  'Accessibility', 'Performance', 'Compatibility', 'Regression', 'Smoke',
+] as const;
+export type TestCaseType = (typeof TEST_CASE_TYPES)[number];
+
+export interface ModuleCoverage {
+  module: string;
+  total: number;
+  byType: Partial<Record<TestCaseType, number>>;
+  /** Categories with no case yet in this module. */
+  missing: TestCaseType[];
+}
+
+/** Test cases counted per module and type (modules sorted by name). */
+export function testCaseCoverage(cases: Pick<TestCase, 'module' | 'type'>[]): ModuleCoverage[] {
+  const by = new Map<string, ModuleCoverage>();
+  for (const c of cases) {
+    const m = by.get(c.module) ?? { module: c.module, total: 0, byType: {}, missing: [] };
+    m.total += 1;
+    m.byType[c.type] = (m.byType[c.type] ?? 0) + 1;
+    by.set(c.module, m);
+  }
+  return [...by.values()]
+    .map((m) => ({ ...m, missing: TEST_CASE_TYPES.filter((t) => !m.byType[t]) }))
+    .sort((a, b) => a.module.localeCompare(b.module));
+}
+
 export interface TestCase {
   id: string;
   projectId: string;
@@ -341,7 +479,7 @@ export interface TestCase {
   code: string;
   title: string;
   module: string;
-  type: 'Functional' | 'UI' | 'Negative' | 'Regression' | 'Smoke' | 'Accessibility' | 'Performance';
+  type: TestCaseType;
   priority: Priority;
   preconditions: string;
   /** Concrete input data, e.g. "email: qa+1@example.com / password: Secret123". */
@@ -353,6 +491,63 @@ export interface TestCase {
   actual?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+/** Fields a tester follows: when one of these changes, an earlier result no longer applies to the case. */
+export const TESTCASE_RESULT_FIELDS = ['title', 'preconditions', 'testData', 'steps', 'expected'] as const;
+/** Everything that makes up a case's content (what a regeneration can change). */
+export const TESTCASE_CONTENT_FIELDS = ['title', 'module', 'type', 'priority', 'preconditions', 'testData', 'steps', 'expected'] as const;
+export type TestCaseContentField = (typeof TESTCASE_CONTENT_FIELDS)[number];
+
+const sameValue = (a: unknown, b: unknown): boolean =>
+  Array.isArray(a) || Array.isArray(b) ? JSON.stringify(a ?? []) === JSON.stringify(b ?? []) : (a ?? '') === (b ?? '');
+
+/** The content fields that differ between two versions of a case. */
+export function changedTestCaseFields(before: Partial<TestCase>, after: Partial<TestCase>): TestCaseContentField[] {
+  return TESTCASE_CONTENT_FIELDS.filter((f) => f in after && !sameValue(before[f], after[f]));
+}
+
+/** True when an edit changes what a tester does or checks, so the old pass/fail must be re-run. */
+export function invalidatesResult(before: Partial<TestCase>, after: Partial<TestCase>): boolean {
+  return changedTestCaseFields(before, after).some((f) => (TESTCASE_RESULT_FIELDS as readonly string[]).includes(f));
+}
+
+/**
+ * "Regenerate test cases": the agent rewrites the cases in scope. A copy of them is kept so the
+ * user can review what changed and restore the copy. The agent never deletes; it only suggests.
+ */
+export type RegenerationState = 'running' | 'review' | 'kept' | 'restored';
+
+export interface TestCaseRegeneration {
+  id: string;
+  projectId: string;
+  sessionId: string;
+  /** Only this module; all modules when unset. */
+  module?: string;
+  /** What the user said changed, passed to the agent. */
+  instructions?: string;
+  state: RegenerationState;
+  /** The cases in scope exactly as they were when the regeneration started. */
+  snapshot: TestCase[];
+  /** Cases the agent thinks no longer apply. Nothing is deleted unless the user picks it. */
+  obsolete: { code: string; reason: string }[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RegenerationDiff {
+  added: TestCase[];
+  updated: { before: TestCase; after: TestCase; fields: TestCaseContentField[] }[];
+  /** In the copy but deleted since (by hand); restore brings them back. */
+  removed: TestCase[];
+  obsolete: { testCase: TestCase; reason: string }[];
+  unchanged: number;
+}
+
+export interface RegenerationView {
+  regeneration: Omit<TestCaseRegeneration, 'snapshot'> & { total: number };
+  session: { id: string; status: SessionStatus; live: boolean };
+  diff: RegenerationDiff;
 }
 
 export type BugStatus = 'open' | 'filed' | 'closed';
@@ -388,6 +583,8 @@ export interface Bug {
   attachments: string[];
   status: BugStatus;
   external?: { system: 'clickup' | 'jira'; id: string; url: string };
+  /** Android project with a web side: the screen the bug is on. Older bugs: see `bugSurface`. */
+  surface?: Surface;
   createdAt: string;
   updatedAt: string;
 }

@@ -15,5 +15,9 @@ They are used in two places:
 `exploratory-testing` is a locally extended version (adds `references/output-formats.md`),
 not the upstream copy.
 
+`security-audit` is from [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill)
+(MIT license, Cloudflare: [security-audit/LICENSE](security-audit/LICENSE)). It is shipped the same
+way. Its `validate-*.cjs` scripts are only for the full audit workflow and are not run by the agent.
+
 To update: copy the newer skill folders over these, keep `exploratory-testing` unless you mean to
 replace it, and commit.

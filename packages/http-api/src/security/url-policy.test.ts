@@ -28,6 +28,9 @@ describe('checkNavigationUrl', () => {
     expect(() => checkNavigationUrl('http://localhost:8686/', undefined)).toThrow(/local\/private/);
     expect(checkNavigationUrl('http://192.168.1.20:3000/login', LAN)).toBe('http://192.168.1.20:3000/login');
     expect(checkNavigationUrl('http://localhost:5173/', 'http://localhost:5173')).toBe('http://localhost:5173/');
+    // With several project URLs (web version + admin panel), any local one allows local hosts.
+    expect(checkNavigationUrl('http://localhost:4000/admin', [PUBLIC, 'http://localhost:4000'])).toBe('http://localhost:4000/admin');
+    expect(() => checkNavigationUrl('http://localhost:4000/admin', [PUBLIC, 'https://admin.example.com'])).toThrow(/local\/private/);
   });
 
   it('rejects malformed URLs', () => {

@@ -15,6 +15,7 @@ import { registerDeviceRoutes } from './routes/devices';
 import { registerMirrorRoutes } from './routes/mirror';
 import { registerProjectRoutes } from './routes/projects';
 import { registerQaRoutes } from './routes/qa';
+import { registerRegenerateRoutes } from './routes/regenerate';
 import { registerSystemRoutes } from './routes/system';
 import { registerWebRoutes } from './routes/web';
 import { registerReportRoutes, type PdfRenderer } from './routes/reports';
@@ -178,6 +179,7 @@ export async function createServer(opts: ServerOptions): Promise<MobPilotServer>
   registerMirrorRoutes(app);
   registerProjectRoutes(app, ctx);
   registerQaRoutes(app, ctx);
+  registerRegenerateRoutes(app, ctx);
   registerReportRoutes(app, ctx);
   registerWebRoutes(app, ctx);
   registerAgentRoutes(app, ctx);

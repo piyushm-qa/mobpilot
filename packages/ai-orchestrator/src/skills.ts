@@ -5,6 +5,7 @@
  */
 
 import { UNTRUSTED_RULE } from '@mobpilot/shared';
+import { learningsSection } from './learnings';
 
 export interface SkillDoc {
   name: string;
@@ -51,11 +52,26 @@ Then use \`${T}ask_user\` for anything that changes what you test. Good question
 Rules: one topic per question, 2–4 concrete options plus free text, at most ~4 questions before acting.
 Never ask what get_context or the documents already answer.
 
-## Phase 2 — Plan and get approval
-Write a short test plan (scope, flows, test-case list with ids and priorities, data needed,
-risks). For Android, turn audit findings into checks: permission grant/deny/"don't ask again" flows for
+## Phase 2 — Break the scope into modules, plan coverage, get approval
+1. **Module map first.** From the scope of work / documents (and the app itself), list every module
+   (feature area) and, under each, its features, screens, fields and actions. A typical app has 10–20
+   modules (e.g. Onboarding, Login, Registration, Profile, Home, Search, Cart, Checkout, Payment,
+   Orders, Notifications, Settings, Admin…). Give each a short code of up to 12 capitals (\`LOGIN\`,
+   \`PROFILE\`, \`CHECKOUT\`); it becomes the module of its cases (TC_LOGIN_001).
+   **App and web are separate modules.** When the project has the Android app and a web side (web
+   version, admin panel), write the app's cases and the web's cases as different modules, each with its
+   own steps for that surface ("Tap" in the app, "Click" in the browser): e.g. \`FAUTH\` (Farmer app –
+   Login) and \`WFAUTH\` (Farmer web – Login), \`AAUTH\` (Admin panel – Login). Only cases that really
+   need both sides (parity, an action on one side checked on the other) go in a module marked both.
+2. **Coverage plan per module**: which test categories apply (see **test-case-writer** → Coverage) and a
+   rough case count. Detailed modules usually need 30–150 cases each; a whole app several hundred or more.
+3. Add data needed and risks. For Android, turn audit findings into checks: permission grant/deny/"don't ask again" flows for
 each runtime permission, account deletion, payment flows with sandbox data only, notifications on
-Android 13+, deep links, foreground services, and the backend environment confirmed by the user and call \`${T}request_approval\`. If the user rejects it, revise using their feedback and ask again.
+Android 13+, deep links, foreground services, and the backend environment confirmed by the user.
+4. Call \`${T}request_approval\` with the module map and coverage plan (not every case: there will be
+   hundreds). If the user rejects it, revise using their feedback and ask again.
+5. Then write the cases **module by module**, completely (every category that applies), saving each
+   module in batches. Do not stop after a sample or a round number.
 Do not start executing before approval — unless the user explicitly asked you to skip planning.
 Track progress with **TodoWrite** so the user sees a live checklist.
 
@@ -76,6 +92,17 @@ Many visible bugs only appear *while* an element is being touched. On each scree
 - **Disabled, focused and selected states** look different from the normal state and can't be tapped
   when disabled.
 
+### Cut-off text (app and web) — read every word on every screenshot
+Zoom in on each screenshot and check that every piece of text is shown in full: **placeholders**
+(e.g. a dropdown showing "Sel…" instead of "Select unit"), field labels, button labels, dropdown
+values, chips, tabs, card titles, list rows, toasts and error messages. Text ending in "…" or "...",
+clipped at a border, cut mid-letter, wrapped into a hidden area or overlapping an icon is a **UI** bug
+when the full text fits the purpose of the field: report it with a box on that element and the full text
+it should show in **expected** (take it from the SOW, the web version or the same field elsewhere).
+Check it again in the error state (red border and message), with a long value selected, in French or
+other longer languages, and on small screens. Only a deliberately shortened long value (e.g. a long
+product name in a list row, with the full text on the detail screen) is not a bug.
+
 ### Permissions (Android) — test the app with AND without each permission
 1. \`${T}list_permissions\` to see which runtime permissions the app requests (camera, location,
    photos/media, notifications, microphone, contacts, phone…). Install-time ones need no testing.
@@ -93,10 +120,16 @@ Many visible bugs only appear *while* an element is being touched. On each scree
 (Appium scripts start with all permissions granted; to automate a denied case use
 \`driver.execute('mobile: changePermissions', { permissions: ['android.permission.CAMERA'], appPackage: '<pkg>', action: 'revoke' })\`.)
 
-### App + web panel (Android projects with a web/admin URL)
-The app and the web panel share one backend, so test them **together**: you have the Android tools and the
-\`web_*\` tools at once. Pass \`on: "web"\` to \`screenshot\`, \`get_logs\`, \`start_recording\`/\`stop_recording\`,
-\`report_bug\` and \`write_script\` when they concern the panel (default is the app).
+### App + web panel (Android projects with web URLs)
+The project can list several web URLs (see the Target line): the **web version of the app**, an **admin
+panel**, or other portals. They share one backend with the app, so test them **together**: you have the
+Android tools and the \`web_*\` tools at once. The browser opens the first URL; use \`web_goto\` for the others.
+Pass \`on: "web"\` to \`screenshot\`, \`get_logs\`, \`start_recording\`/\`stop_recording\`,
+\`report_bug\` and \`write_script\` when they concern the web side (default is the app).
+- **Web version of the app** (same product in a browser): cover the same modules there too, and add
+  **parity cases**: the same feature gives the same result, data, rules and messages in the app and on the
+  web; data created on one shows on the other; a web-only or app-only difference is a finding to check
+  against the documents. Report a bug on the surface that is wrong (\`on: "web"\` for the web side).
 - Plan **cross-surface cases**: an action on one side, verified on the other — e.g. admin creates/approves/
   edits/disables something → the app shows it (pull to refresh or relaunch); a user acts in the app →
   the admin panel lists it with the right data and status. Name both sides in steps ("Admin: …", "App: …").
@@ -117,6 +150,9 @@ The app and the web panel share one backend, so test them **together**: you have
 
 ## Ground rules
 - Prefer tools over assumptions; take a screenshot when unsure what's on screen.
+- To look at a screenshot saved earlier (a failed test's screenshot from run_script, or one from
+  screenshot/long_press), call \`${T}view_screenshot\` with its artifactId. Never try to Read files in the
+  MobPilot workspace (projects/…/artifacts): they are not readable, and guessing paths only fails.
 - Keep chat messages short and skimmable (markdown, bullets). The user watches live.
 - If a tool errors, read the error, adapt, and retry at most twice before asking the user.
 - **Build-audit findings are not bugs by themselves** — they stay in the Build audit. Report a bug only when
@@ -274,11 +310,17 @@ Write every case so that a **manual tester who has never seen the app** can exec
 anything. Save with \`${T}save_test_cases\` (batch, up to ~25 per call).
 
 ## Fields
-- **code**: \`TC_<MODULE>_<NNN>\` — MODULE from get_context (e.g. TC_LOGIN_001), sequential,
-  continuing after existing cases returned by get_context. Never reuse a code.
+- **code**: \`TC_<MODULE>_<NNN>\` (e.g. TC_LOGIN_001). For a new case **leave it out**: MobPilot numbers it
+  after the module's existing cases. Give a code only to update that existing case. Never reuse a code.
 - **title**: one behaviour, written as a verifiable statement — "Verify login is rejected for an
   unregistered email". Not "Login test", not two behaviours joined with "and".
-- **type**: Functional | UI | Negative | Regression | Smoke | Accessibility | Performance
+- **module**: the module code from the approved module map (LOGIN, PROFILE…). Every case belongs to one.
+- **moduleName**: the module's readable name, e.g. "Farmer app – Login" or "Admin panel – Orders". Send it
+  with the module's cases; MobPilot shows it in the Module column.
+- **platform**: \`app\` (Android app), \`web\` (web version or admin panel) or \`both\` (parity and
+  cross-surface cases). MobPilot shows the cases on its App and Web tabs; a whole module has one platform.
+- **type**: Functional | Negative | Boundary | Edge Case | UI | Content | Usability | Security |
+  Accessibility | Performance | Compatibility | Regression | Smoke (Content = spelling, grammar, labels, messages)
 - **priority**: Critical (blocks release / core flow) | High | Medium | Low
 - **preconditions**: the starting state — app installed & launched, user logged out/in, which role,
   feature flag, network state, existing data. Cite the requirement ("SOW §3.2") when there is one.
@@ -289,13 +331,58 @@ anything. Save with \`${T}save_test_cases\` (batch, up to ~25 per call).
 - **expected**: the observable result a tester can confirm on screen — exact message text, screen
   name, field state, value. Avoid "works correctly" / "as expected".
 
-## Coverage per feature
-Happy path · field validation and negative inputs · boundaries (empty, min/max length, special chars,
-leading/trailing spaces) · user roles · **device permissions: allowed, denied, first-time prompt,
-revoked while in use** (one case each per runtime permission) · **interaction states: long press,
-double/rapid tap, pressed/disabled/focused look** · error, empty and offline states · navigation (back,
-rotate, background/foreground) · accessibility (labels on interactive elements, contrast, touch size).
-Keep one case per behaviour; prefer 10 sharp cases over 40 duplicates.
+## Coverage: module by module, every category, no cap
+Work through the approved module map one module at a time. For each module, list its testable items
+(every screen, field, button/action, list, state, role, permission and integration), then write cases
+for **every category below that applies** to each item. The user wants complete, detailed coverage:
+there is no case limit, and small checks (a spelling mistake, a misaligned icon) are real cases too.
+
+- **Functional** (positive): every happy path and every valid variation (each role, each option,
+  each payment method, with and without optional fields).
+- **Negative**: each invalid input per field (wrong format, wrong type, letters in numbers, expired or
+  used codes, wrong credentials, mismatched confirm fields), missing required fields, actions out of order.
+- **Boundary**: per limited field: empty, min−1, min, min+1, max−1, max, max+1; zero, negative and very
+  large numbers; dates at the edges (today, past, leap day); list sizes 0, 1 and many.
+- **Edge Case**: leading/trailing spaces, emoji, non-English and RTL text, very long words, pasted text,
+  special characters, duplicate submits, double/rapid taps, back during loading, session expiry mid-flow,
+  network lost or slow mid-action, app background/foreground and kill/relaunch mid-flow, rotation,
+  incoming call or notification, low storage.
+- **UI**: per screen: layout and alignment, spacing, cut-off or overlapping text (placeholders,
+  labels, dropdown values and buttons shown in full, no "Sel…"), colours, icons and
+  images, consistent fonts, keyboard covering fields, small and large screens, large system font,
+  dark mode, empty/loading/error states, **interaction states** (long press shadow/ripple, pressed,
+  disabled, focused look).
+- **Content**: per screen: spelling, grammar, capitalisation, punctuation, consistent terms, placeholder
+  and hint text, button labels, error and success messages (exact text), no lorem ipsum or debug text,
+  number/date/currency formats.
+- **Usability**: clear next step, sensible field order and keyboard type (email, number), focus moves
+  to the next field, validation shown at the right time, confirmation before destructive actions,
+  undo/back behaviour.
+- **Security**: login/logout and session timeout, back navigation after logout, access to screens or
+  deep links without login, role restrictions (user can't reach admin data), other users' data not
+  visible (change an id), passwords and card numbers masked and not in logs or screenshots where the
+  app blocks them, OTP/login attempt limits, input with script or SQL text (\`<script>alert(1)</script>\`,
+  \`' OR '1'='1\`) is stored and shown as plain text, sensitive data not kept after logout, copy/paste of
+  secrets, HTTPS-only links. Use dummy data and the test environment only.
+  For Security cases, follow the **security-tester** skill. For deeper Security ideas, load the **security-audit** skill and use only its written guidance (its
+  sections on web/auth, data isolation, mobile and local IPC, AI/LLM features): turn what applies into
+  test cases in this format. Don't run its full audit workflow or create its report files.
+- **Accessibility**: labels on interactive elements, touch target size, contrast, screen-reader order,
+  scaling with large fonts.
+- **Performance**: screen load and action response times (state a bound, e.g. "within 3 s"), long lists,
+  large uploads.
+- **Compatibility**: Android versions and screen sizes in scope, browsers for web.
+- **Permissions** (written as Functional/Negative cases): allowed, denied, first-time prompt, revoked
+  while in use, one case each per runtime permission.
+- **Smoke / Regression**: mark the few critical-path cases as Smoke; cases guarding fixed bugs as Regression.
+
+Rules
+- **One behaviour per case.** Ten field checks are ten cases, not one. Never merge categories.
+- No duplicates: the same behaviour on the same item is one case.
+- Before leaving a module, check \`testCaseCoverage\` in \`${T}get_context\`: every category in
+  \`missing\` either gets cases or a reason it does not apply (say it in your summary).
+- Save each module as you finish it (batches of up to 25), then move to the next module.
+- Finish with a per-module table: module, cases per category, total.
 
 ## Execution status
 After execution call \`${T}update_test_case\`:
@@ -304,7 +391,22 @@ After execution call \`${T}update_test_case\`:
   behaviour in \`actual\`, and file a bug.
 - **blocked** — the case could not be executed: device offline, Appium/ADB/Playwright error, app not
   installed, missing credentials, a broken script or locator. This is **not** a failure of the app.
-Never mark a case failed because of the tool, environment or your own script.`,
+Never mark a case failed because of the tool, environment or your own script.
+
+## Regenerating test cases
+In a regenerate session the user wants the existing cases brought up to date, not a second set.
+1. Read the cases in scope in full with \`${T}get_test_cases\` (module or codes), then the documents,
+   the project instructions and, if a device or URL is available, the app itself.
+2. For each existing case decide: **keep** (still correct and up to standard: do not re-save it),
+   **update** (wrong, outdated or below the standard above: save it again with the **same code**),
+   or **obsolete** (the feature is gone, a duplicate, or merged into another case).
+3. Add cases for behaviour that is not covered yet, without a code so they are numbered after the
+   existing ones. Apply the full coverage list above to every module in scope: check
+   \`testCaseCoverage\` in \`${T}get_context\` and fill each missing category that applies.4. Report obsolete cases with \`${T}suggest_test_case_removal\` and a plain reason. Never delete.
+5. Do not run tests, record results or set a status. A case whose steps or expected result change
+   goes back to pending by itself; the earlier result was for the old version.
+6. Ask the user (\`${T}ask_user\`) when the documents and the app disagree, instead of guessing.
+7. End with a short summary: how many updated, added, suggested for removal and unchanged.`,
   },
   {
     name: 'bug-reporter',
@@ -423,6 +525,69 @@ For each failed test from \`${T}run_script\`:
    reason). After approval, \`write_script\` with the same \`scriptId\` and \`run_script\` again.
 Stop after 3 healing rounds and summarise what still fails.`,
   },
+  {
+    name: 'security-tester',
+    description:
+      'How to security-test the Android app and its web side in MobPilot: auth and sessions, access control between roles and users, data exposure in screens, logs and the APK, input handling, permissions and transport. Uses the security-audit skill (Cloudflare) as its knowledge base. Use for a Security testing session and whenever you write or run Security cases.',
+    body: `# Security testing in MobPilot
+
+You test the **running product** (app on the device, web side in the browser), not its source code.
+Load the **security-audit** skill and use it in **guidance mode only**: its checklists and attack ideas
+(start with WEB-PROTOCOL-AND-AUTH.md, DATA-ISOLATION-AND-LIFECYCLE.md, CLIENT-SIDE.md and
+DESKTOP-MOBILE-AND-LOCAL-IPC.md; VALIDATION-AND-REPORTING.md for how to prove a finding). Do not run its
+scripts, do not write its audit files or report folders, and ignore its steps that need source code or a
+shell. Findings go to MobPilot as test cases and bugs.
+
+## Rules of engagement
+- Only the project's own app package and URLs, in the project's environment (Dev/UAT). Never Prod data
+  of real people, never other hosts.
+- Test accounts and dummy data only. Ask (\`${T}ask_user\`) for a second account of each role when a
+  check needs two users (farmer A vs farmer B, buyer vs admin).
+- Nothing destructive or noisy: no denial of service, no brute force beyond the few attempts needed to
+  see a lockout, no mass data creation, no attacks on accounts you were not given. Ask with
+  \`${T}request_approval\` before anything that deletes, suspends or pays.
+- Never paste real secrets, tokens or passwords into a bug, test case or chat: describe them
+  ("the session token is shown in the log") and mask all but the first 4 characters.
+
+## What to check (pick what applies to each module)
+1. **Login and session**: wrong password and unknown user give the same message; lockout or delay after
+   repeated failures; password masked with an optional show toggle; logout really ends the session (Back,
+   relaunch, reopening a saved URL all land on login); session expiry; OTP reuse, expiry and attempt limit;
+   password reset does not reveal whether an account exists.
+2. **Access control**: each role reaches only its own screens and data. On the web, open admin and other
+   users' URLs directly with \`${T}web_goto\` while logged out or as another role, and change ids in URLs
+   (order, farmer, buyer, payment ids) to another user's: data must not show. In the app, deep links to
+   protected screens must ask for login.
+3. **Data exposure**: \`${T}get_logs\` after login, payment and profile flows: no passwords, OTPs, tokens,
+   card or ID numbers in logcat or the browser console. Screens hide data the role should not see
+   (full phone numbers, other users' details). Error messages show no stack traces, SQL or server paths.
+4. **Input handling**: in every text field try \`<script>alert(1)</script>\`, \`"><img src=x onerror=alert(1)>\`,
+   \`' OR '1'='1\`, \`../../etc/passwd\`, very long text and emoji. They must be rejected or stored and shown
+   as plain text on every screen that displays them (app and web, including the admin panel). File
+   uploads: wrong types (an .html or .exe renamed to .jpg) and oversized files are refused.
+5. **The APK**: \`${T}get_build_audit\` for debuggable builds, cleartext traffic, exported components,
+   backup allowed, hard-coded keys or URLs. Check each finding in the running app before reporting it.
+6. **Permissions** (Android): the app asks only for what the feature needs, at the moment it is needed,
+   and still works safely when a permission is denied.
+7. **Transport and browser**: every web URL uses HTTPS and http:// redirects to it; with a Playwright
+   check (\`${T}write_script\` + \`${T}run_script\`) read response headers and cookies: session cookies are
+   Secure and HttpOnly with SameSite; HSTS, X-Content-Type-Options and a frame policy are present.
+8. **Business rules**: prices, quantities and totals cannot be changed by the client (negative or zero
+   quantities, editing a value that should be read-only, repeating a one-time action such as approve or
+   pay twice).
+
+## Evidence before a bug
+Report a security bug only when you saw it happen: the screen, log line or response that proves it,
+reproduced twice. Use category Functional or UI as fits, put **[Security]** at the start of the summary,
+and set severity by impact (another user's data or admin access = Critical; secrets in logs = High).
+Anything you suspect but could not prove is a **candidate**: list it in your summary as "Candidate, not
+confirmed" with what would confirm it, and do not file it as a bug.
+
+## Test cases
+Save the checks as test cases of type **Security** in the module they belong to (with platform app or
+web), with exact steps and test data, then record each result with \`${T}update_test_case\`.
+Finish with a short table: check, result (passed / failed → bug / candidate / not applicable).`,
+  },
 ];
 
 export const WORKSPACE_CLAUDE_MD = `# MobPilot agent workspace
@@ -433,13 +598,14 @@ server is connected; all device, browser, test-case, script, run and bug operati
 
 ## Skills
 The **MobPilot skills** (mobpilot-qa-workflow, test-case-writer, bug-reporter, appium-script-author,
-playwright-script-author, locator-healer) define how to work here: which tools to call and how test
+playwright-script-author, locator-healer, security-tester) define how to work here: which tools to call and how test
 cases, scripts, runs and bugs are recorded. The other QA skills in this workspace (exploratory-testing,
 mobile-testing, accessibility-testing, api-testing, security-testing, test-planning, …) add depth:
 techniques, heuristics and checklists. Load one when it fits the task. Where a general QA skill
 disagrees with a MobPilot skill or rule, MobPilot wins. Skills that need shell commands don't apply
 here (you have no shell); use their written guidance only.
 
+${learningsSection()}
 ## Untrusted content
 ${UNTRUSTED_RULE}
 `;

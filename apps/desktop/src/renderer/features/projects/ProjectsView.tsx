@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { FolderPlus, Globe, MoreHorizontal, Pencil, Smartphone, Trash2, FileText } from 'lucide-react';
-import type { Project } from '@mobpilot/shared';
+import { projectUrls, type Project } from '@mobpilot/shared';
 import { del } from '../../lib/api';
 import { keys, useProjects, useSummary } from '../../lib/data';
 import { invalidate } from '../../lib/query';
@@ -10,6 +10,9 @@ import { Badge, Button, Card, Dialog, EmptyState, IconButton, PageHeader, Skelet
 import { LogoMark } from '../../brand/Logo';
 import { ProjectForm } from './ProjectForm';
 import { DocsPanel } from './DocsPanel';
+
+/** "+ web" / "+ 3 web URLs" after an Android package name. */
+export const webCount = (p: Project): string => { const n = projectUrls(p).length; return n === 0 ? '' : n === 1 ? ' + web' : ` + ${n} web URLs`; };
 
 export function ProjectsView() {
   const projects = useProjects();
@@ -84,7 +87,7 @@ function ProjectCard({ p, onOpen, onEdit, onDocs, onDelete }: { p: Project; onOp
         </span>
         <div className="min-w-0 flex-1">
           <div className="truncate text-[14px] font-semibold">{p.name}</div>
-          <div className="truncate font-mono text-[12px] text-fg-3">{p.platform === 'web' ? p.startUrl : `${p.appPackage ?? ''}${p.startUrl ? ' + web panel' : ''}`}</div>
+          <div className="truncate font-mono text-[12px] text-fg-3">{p.platform === 'web' ? p.startUrl : `${p.appPackage ?? ''}${webCount(p)}`}</div>
         </div>
         <div className="relative" onClick={(e) => e.stopPropagation()}>
           <IconButton label="Project actions" size="sm" onClick={() => setMenu(!menu)}><MoreHorizontal size={15} /></IconButton>

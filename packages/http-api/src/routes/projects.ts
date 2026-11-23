@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { createReadStream } from 'node:fs';
 import { z } from 'zod';
-import { DOC_EXTENSIONS, LIMITS, type DocKind } from '@mobpilot/shared';
+import { DOC_EXTENSIONS, LIMITS, MAX_PROJECT_URLS, projectUrls, type DocKind, type Project, type ProjectUrl } from '@mobpilot/shared';
 import { closeLiveBrowser } from '@mobpilot/web-runner';
 import type { ServerContext } from '../context';
 import { HttpError, parse } from '../util';
@@ -13,6 +13,11 @@ const ProjectBody = z.object({
   appPackage: z.string().trim().regex(/^[A-Za-z][\w]*(\.[A-Za-z_][\w]*)+$/, 'must look like com.example.app').optional().or(z.literal('').transform(() => undefined)),
   appActivity: z.string().trim().max(200).optional().or(z.literal('').transform(() => undefined)),
   startUrl: z.string().trim().url().optional().or(z.literal('').transform(() => undefined)),
+  webUrls: z.array(z.object({
+    kind: z.enum(['web', 'admin', 'other']),
+    url: z.string().trim().url().refine((u) => /^https?:\/\//i.test(u), 'must start with http:// or https://'),
+    label: z.string().trim().max(60).optional().or(z.literal('').transform(() => undefined)),
+  })).max(MAX_PROJECT_URLS).optional(),
   env: z.enum(['Dev', 'UAT', 'Prod']).default('Dev'),
   module: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{1,12}$/, 'use 1–12 capital letters or digits').default('GEN'),
   description: z.string().max(LIMITS.projectDescription).default(''),
@@ -47,6 +52,32 @@ function guessKind(name: string): DocKind {
   return 'other';
 }
 
+/** Same URL twice (ignoring a trailing slash) keeps the first entry. */
+function dedupeUrls(list: ProjectUrl[]): ProjectUrl[] {
+  const seen = new Set<string>();
+  return list.filter((u) => { const k = u.url.replace(/\/+$/, '').toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+}
+
+/**
+ * Keeps `startUrl` = the first of `webUrls`. A body with `webUrls` sets the list; an older client
+ * (or the agent) that sends only `startUrl` replaces the first URL and keeps the others.
+ */
+function withUrls<T extends Partial<Project>>(body: T, raw: unknown, current?: Project): T {
+  const sent = (raw ?? {}) as Record<string, unknown>;
+  if ('webUrls' in sent && body.webUrls) {
+    const webUrls = dedupeUrls(body.webUrls);
+    return { ...body, webUrls, startUrl: webUrls[0]?.url };
+  }
+  if ('startUrl' in sent) {
+    const list = current ? [...projectUrls(current)] : [];
+    const platform = body.platform ?? current?.platform ?? 'android';
+    if (body.startUrl) list.splice(0, list.length ? 1 : 0, { ...(list[0] ?? { kind: platform === 'web' ? 'web' : 'admin' }), url: body.startUrl });
+    else list.splice(0, 1);
+    return { ...body, webUrls: list, startUrl: list[0]?.url };
+  }
+  return body;
+}
+
 export function registerProjectRoutes(app: FastifyInstance, ctx: ServerContext): void {
   const { store } = ctx;
 
@@ -54,14 +85,18 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ServerContext):
   app.get<{ Params: { id: string } }>('/api/v1/projects/:id', (req) => store.getProject(req.params.id));
 
   app.post('/api/v1/projects', async (req) => {
-    const body = parse(ProjectBody, req.body);
+    const body = withUrls(parse(ProjectBody, req.body), req.body);
     if (body.platform === 'android' && !body.appPackage) throw new HttpError(400, 'appPackage: required for Android projects');
     if (body.platform === 'web' && !body.startUrl) throw new HttpError(400, 'startUrl: required for web projects');
     return store.createProject(body);
   });
 
   app.put<{ Params: { id: string } }>('/api/v1/projects/:id', async (req) => {
-    const patch = parse(ProjectBody.partial(), req.body);
+    const current = await store.getProject(req.params.id);
+    const patch = withUrls(parse(ProjectBody.partial(), req.body), req.body, current);
+    if (current.platform === 'web' && ('webUrls' in patch || 'startUrl' in patch) && !patch.startUrl) {
+      throw new HttpError(400, 'startUrl: a web project needs the URL of the site under test');
+    }
     return store.updateProject(req.params.id, patch);
   });
 
