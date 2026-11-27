@@ -1,5 +1,10 @@
+<!doctype html>
+<html lang="en">
+<head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MobPilot</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%235b4bf0'/%3E%3Cpath d='M9 22 23 9l-4 15-4-5z' fill='%23fff'/%3E%3C/svg%3E">
 <meta name="description" content="MobPilot is an AI QA agent that reads your requirements, tests your Android app or website on your own devices and hands back test cases, scripts and bugs with evidence.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -640,7 +645,68 @@ footer.foot h4 { font: 600 14.5px var(--font-body); letter-spacing: 0; color: va
   .marquee .belt { flex-wrap: wrap; width: auto; justify-content: center; }
   .marquee .belt [aria-hidden="true"] { display: none; }
 }
+/* Responsive: phones and small tablets */
+.mk-main { grid-template-columns: minmax(0, 1fr); }
+.feed div { white-space: normal; align-items: baseline; }
+.feed b { flex: none; }
+@media (max-width: 1000px) {
+  /* Tablet: hide the mock's sidebar so it renders at 860px and scales to ~0.85 */
+  .mock { width: 860px; }
+  .mk-body { grid-template-columns: minmax(0, 1fr); height: 460px; }
+  .mk-side { display: none; }
+  .mk-main { padding-left: 24px; }
+  .mk-ask { width: calc(100% - 24px); }
+}
+@media (max-width: 700px) {
+  .hero-panel { padding-top: 112px; }
+  /* Hero mock: drop the sidebar and render narrower, so it scales to ~0.65 instead of ~0.26 */
+  .mock { width: 520px; }
+  .mk-sync { font-size: 0; gap: 0; }
+  .mk-sync .mk-avatar { font-size: 11px; }
+  .mk-body { grid-template-columns: minmax(0, 1fr); height: auto; }
+  .mk-side { display: none; }
+  .mk-main { padding: 20px 0 22px 20px; gap: 16px; }
+  .mk-ask { width: calc(100% - 20px); font-size: 20px; min-height: 0; padding: 16px 18px; }
+  .mk-status { font-size: 16px; padding-right: 20px; }
+  .mk-title b { font-size: 22px; } .mk-title span { font-size: 15px; }
+  .bug { flex-basis: 270px; }
+  .bug-t { font-size: 18px; } .bug-n { font-size: 15px; }
+  .bug-top { font-size: 14px; } .bug-top span:first-child { font-size: 13px; }
+}
+/* Narrow cards: tablets, small laptops (3-column grids get tight) and phones */
+.cov-top { gap: 12px; } .cov-top b { white-space: nowrap; }
+@media (max-width: 1180px) {
+  .cov-top b { font-size: 30px; }
+  /* Security card: smaller shield so the checklist has room */
+  .scan { grid-template-columns: 56px minmax(0, 1fr); gap: 12px; }
+  .shield { width: 56px; height: 66px; }
+  /* Journey: four stops fit the card width, nothing cropped */
+  .path .st { width: 54px; font-size: 11px; flex: 0 1 54px; }
+  .path .ln { min-width: 6px; }
+  .journey, .journey > *, .reco { min-width: 0; }
+  .reco { overflow-wrap: anywhere; }
+  /* Code sample fits the card; a long line wraps instead of being cut */
+  .code { font-size: 11px; }
+  .code div { white-space: pre-wrap; }
+  /* Platform cards: sync rows keep their "synced" label */
+  .zone { padding: 24px; }
+  .syncq .track div { white-space: normal; font-size: 11.5px; }
+  .syncq .track b { flex: none; }
+  .dev em { flex: none; }
+}
+@media (max-width: 380px) {
+  /* Smallest phones: header button and coverage label keep their full text */
+  .nav { padding-left: 14px; gap: 10px; }
+  .nav-links .btn { padding-inline: 14px; }
+  .nav-links .btn svg { display: none; }
+  .cov-top { flex-wrap: wrap; row-gap: 4px; }
+  .code div { padding: 0 12px; }
+  .hero h1 { font-size: 2.3rem; }
+  .h2 { font-size: 1.9rem; }
+}
 </style>
+</head>
+<body>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
@@ -1182,7 +1248,7 @@ footer.foot h4 { font: 600 14.5px var(--font-body); letter-spacing: 0; color: va
 
   /* Scale the 1300px app mock to fit its column */
   const mock = document.getElementById("mock"), mockScale = document.getElementById("mock-scale");
-  const fitMock = () => { const s = Math.min(1.15, mockScale.clientWidth / 1300); mock.style.transform = `scale(${s})`; mockScale.style.height = mock.offsetHeight * s + "px"; };
+  const fitMock = () => { const s = Math.min(1.15, mockScale.clientWidth / mock.offsetWidth); mock.style.transform = `scale(${s})`; mockScale.style.height = mock.offsetHeight * s + "px"; };
   addEventListener("resize", fitMock); fitMock();
 
   /* Count-up numbers */
@@ -1399,3 +1465,5 @@ footer.foot h4 { font: 600 14.5px var(--font-body); letter-spacing: 0; color: va
   drawNotch();
 })();
 </script>
+</body>
+</html>

@@ -329,6 +329,8 @@ Phases 1–4 take about 5–6 months after Phase 0. This assumes 3–4 developer
 - `lenis@1.1.13` (smooth scrolling) from jsDelivr;
 - `matter-js@0.20.0` (physics animation) from jsDelivr.
 
+**Responsive:** the page has a proper `<!doctype html>` and viewport meta tag and was checked at 320, 375, 768, 1024 and 1440px wide. At every width there is no sideways scrolling and no cut-off text. On tablets and phones the hero app mock drops its sidebar and renders narrower, so it stays readable instead of shrinking to about a quarter of its size.
+
 To view it, open the file in a browser. Alternatively, run `python -m http.server` in `apps/website` and open `http://localhost:8000`.
 
 **Sections in order**
