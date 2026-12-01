@@ -48,3 +48,19 @@ describe('desktop IPC policy', () => {
     expect(canNavigate('https://evil.example/', undefined)).toBe(false);
   });
 });
+
+describe('allowPermission', () => {
+  const app = 'http://localhost:5173';
+  it('lets the app page use the microphone (voice input), and nothing more', async () => {
+    const { allowPermission } = await import('./policy');
+    expect(allowPermission('media', { mediaTypes: ['audio'], requestingUrl: `${app}/` }, app)).toBe(true);
+    expect(allowPermission('media', { mediaTypes: ['audio', 'video'], requestingUrl: `${app}/` }, app)).toBe(false);
+    expect(allowPermission('media', { mediaTypes: ['video'], requestingUrl: `${app}/` }, app)).toBe(false);
+    expect(allowPermission('media', { mediaTypes: [], requestingUrl: `${app}/` }, app)).toBe(false);
+    expect(allowPermission('media', { mediaTypes: ['audio'], requestingUrl: 'https://evil.example/' }, app)).toBe(false);
+    expect(allowPermission('media', { mediaTypes: ['audio'], requestingUrl: 'file:///C:/app/index.html' }, undefined)).toBe(true);
+    expect(allowPermission('geolocation', { requestingUrl: `${app}/` }, app)).toBe(false);
+    expect(allowPermission('display-capture', { requestingUrl: `${app}/` }, app)).toBe(false);
+    expect(allowPermission('fullscreen', {}, app)).toBe(true);
+  });
+});

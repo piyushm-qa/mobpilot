@@ -6,11 +6,11 @@ import { useShowsWeb, useStudio, type StudioTab } from './state';
 import { AndroidMirror, WebMirror } from './Mirror';
 import { Inspector } from './Inspector';
 import { LogsPanel } from './LogsPanel';
-import { AgentPanel } from './AgentPanel';
+import { AgentPanel, type SessionChoice } from './AgentPanel';
 
 const MIRROR_KEY = 'mobpilot.mirrorWidth';
 
-export function StudioView({ project }: { project: Project }) {
+export function StudioView({ project, session }: { project: Project; session?: SessionChoice }) {
   const { tab, setTab, inspect, setHover, surface, setSurface } = useStudio();
   const dual = hasCompanionWeb(project);
   const web = useShowsWeb(project);
@@ -66,7 +66,7 @@ export function StudioView({ project }: { project: Project }) {
         </div>
         <div className="min-h-0 flex-1">
           {/* Agent stays mounted so its live stream survives tab switches. */}
-          <div className={tab === 'agent' ? 'h-full' : 'hidden'}><AgentPanel project={project} /></div>
+          <div className={tab === 'agent' ? 'h-full' : 'hidden'}><AgentPanel project={project} session={session} /></div>
           {tab === 'inspector' && <Inspector project={project} />}
           {tab === 'logs' && <LogsPanel project={project} />}
         </div>

@@ -9,7 +9,7 @@ export interface SecretCodec {
 
 export const plainCodec: SecretCodec = { encrypt: (s) => s, decrypt: (s) => s };
 
-export type SecretName = 'clickupToken' | 'jiraToken';
+export type SecretName = 'clickupToken' | 'jiraToken' | 'groqApiKey';
 
 interface Persisted {
   settings: Partial<AppSettings>;
@@ -37,6 +37,7 @@ export class SettingsService {
     const s: AppSettings = { ...DEFAULTS, ...p.settings };
     if (s.clickup) s.clickup = { ...s.clickup, hasToken: Boolean(p.secrets.clickupToken) };
     if (s.jira) s.jira = { ...s.jira, hasToken: Boolean(p.secrets.jiraToken) };
+    s.voice = { hasGroqKey: Boolean(p.secrets.groqApiKey) };
     return s;
   }
 

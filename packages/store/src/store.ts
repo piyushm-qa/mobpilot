@@ -2,7 +2,7 @@ import { appendFile, mkdir, readFile, copyFile, writeFile, stat } from 'node:fs/
 import { basename, extname, join } from 'node:path';
 import type {
   Artifact, ArtifactKind, Bug, BuildAudit, DocKind, Project, ProjectDoc, ProjectInput, Run, Script,
-  Session, StoredEvent, AgentEvent, TestCase, TestCaseRegeneration,
+  Session, StoredEvent, AgentEvent, TestCase, TestCaseRegeneration, Insight, InsightReport,
 } from '@mobpilot/shared';
 import { newId, NotFoundError, safeSegment } from './ids';
 import { KeyedLock, readAllJson, readJson, removePath, writeJson } from './json-file';
@@ -86,6 +86,9 @@ export class Store {
   readonly audits: Collection<BuildAudit>;
   /** Test-case regenerations, each with a copy of the cases it started from. */
   readonly regenerations: Collection<TestCaseRegeneration>;
+  /** Product insights reviews: the findings, and the report around them (one document, id "report"). */
+  readonly insights: Collection<Insight>;
+  readonly insightReports: Collection<InsightReport>;
   private readonly seqs = new Map<string, number>();
 
   constructor(readonly root: string) {
@@ -98,6 +101,8 @@ export class Store {
     this.docs = new Collection(this, 'docs', 'document');
     this.audits = new Collection(this, 'audits', 'build audit');
     this.regenerations = new Collection(this, 'regenerations', 'test-case regeneration');
+    this.insights = new Collection(this, 'insights', 'finding');
+    this.insightReports = new Collection(this, 'insight-report', 'insights report');
   }
 
   projectDir(projectId: string): string {

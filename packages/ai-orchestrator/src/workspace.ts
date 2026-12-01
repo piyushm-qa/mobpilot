@@ -1,6 +1,6 @@
-import { cp, mkdir, writeFile, readFile, rm, readdir, stat } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { SKILLS, WORKSPACE_CLAUDE_MD, skillFile } from './skills';
+import { GUIDES_DIR, MOBPILOT_GUIDE, QA_PLAYBOOK, WORKSPACE_CLAUDE_MD, guideIndex, mobpilotGuide } from './skills';
 
 async function writeIfChanged(path: string, content: string): Promise<void> {
   try {
@@ -9,40 +9,26 @@ async function writeIfChanged(path: string, content: string): Promise<void> {
   await writeFile(path, content, 'utf8');
 }
 
-/** Skill folders (those with a SKILL.md) inside `dir`; missing dir → none. */
-async function skillFolders(dir: string | undefined): Promise<string[]> {
-  if (!dir) return [];
-  const names = await readdir(dir).catch(() => [] as string[]);
-  const out: string[] = [];
-  for (const n of names) {
-    if (await stat(join(dir, n, 'SKILL.md')).then((s) => s.isFile(), () => false)) out.push(n);
-  }
-  return out.sort();
+/** The shipped QA playbook without its skill frontmatter; undefined when it is not shipped. */
+async function readPlaybook(skillsDir: string | undefined): Promise<string | undefined> {
+  if (!skillsDir) return undefined;
+  const raw = await readFile(join(skillsDir, 'qa-playbook', 'SKILL.md'), 'utf8').catch(() => undefined);
+  return raw?.replace(/\r\n/g, '\n').replace(/^---\n[\s\S]*?\n---\n+/, '');
 }
 
 /**
- * Provisions the agent's working directory with MobPilot's bundled skills, plus the
- * general QA skills shipped with the app (`extraSkillsDir`). Idempotent; removes skills
- * that are no longer shipped so stale guidance never lingers after an upgrade.
- * MobPilot's own skills win over an extra skill with the same name.
+ * Provisions the agent's working directory: the MobPilot guide, the QA playbook shipped with
+ * the app (`extraSkillsDir`) and a CLAUDE.md that indexes both by line number. Idempotent.
+ * Skill folders from older versions are removed so their descriptions are no longer loaded.
  */
 export async function ensureAgentWorkspace(dir: string, extraSkillsDir?: string): Promise<void> {
-  const skillsDir = join(dir, '.claude', 'skills');
-  await mkdir(skillsDir, { recursive: true });
-  await writeIfChanged(join(dir, 'CLAUDE.md'), WORKSPACE_CLAUDE_MD);
-  const builtIn = new Set(SKILLS.map((s) => s.name));
-  const extras = (await skillFolders(extraSkillsDir)).filter((n) => !builtIn.has(n));
-  const shipped = new Set([...builtIn, ...extras]);
-  for (const name of await readdir(skillsDir).catch(() => [] as string[])) {
-    if (!shipped.has(name)) await rm(join(skillsDir, name), { recursive: true, force: true });
-  }
-  for (const s of SKILLS) {
-    await mkdir(join(skillsDir, s.name), { recursive: true });
-    await writeIfChanged(join(skillsDir, s.name, 'SKILL.md'), skillFile(s));
-  }
-  for (const name of extras) {
-    // Replace whole folders so files removed upstream don't linger.
-    await rm(join(skillsDir, name), { recursive: true, force: true });
-    await cp(join(extraSkillsDir!, name), join(skillsDir, name), { recursive: true });
-  }
+  const guides = join(dir, GUIDES_DIR);
+  await mkdir(guides, { recursive: true });
+  await rm(join(dir, '.claude', 'skills'), { recursive: true, force: true });
+  const mobpilot = mobpilotGuide();
+  await writeIfChanged(join(guides, MOBPILOT_GUIDE), mobpilot);
+  const playbook = await readPlaybook(extraSkillsDir);
+  if (playbook) await writeIfChanged(join(guides, QA_PLAYBOOK), playbook);
+  else await rm(join(guides, QA_PLAYBOOK), { force: true });
+  await writeIfChanged(join(dir, 'CLAUDE.md'), `${WORKSPACE_CLAUDE_MD}\n${guideIndex(mobpilot, playbook)}`);
 }

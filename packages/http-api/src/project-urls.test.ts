@@ -170,8 +170,41 @@ describe('test-case modules: names and App / Web platform', () => {
 
     const csv = await srv.app.inject({ url: `/api/v1/projects/${p.id}/testcases.csv`, headers: H });
     const lines = csv.body.split('\n');
-    expect(lines[0]).toContain('Module,Module name,Platform,');
-    expect(lines.find((l) => l.includes('Verify farmer login'))).toContain('"FAUTH","Farmer – Sign in","App"');
+    expect(lines[0]).toContain('Module,Module name,Submodule,Role,Platform,');
+    expect(lines.find((l) => l.includes('Verify farmer login'))).toContain('"FAUTH","Farmer – Sign in","","","Mobile"');
+    // The OTP case was sent as web inside the app module: it keeps its own platform.
+    expect(lines.find((l) => l.includes('Verify OTP'))).toContain('"FAUTH","Farmer – Sign in","","","Web"');
+  });
+
+  it('keeps mobile modules of a web project as Mobile, and saves the traceability fields', async () => {
+    const p = (await call('POST', '/projects', { name: 'Leaders', platform: 'web', webUrls: [{ kind: 'web', url: 'https://portal.example.com' }] })).body;
+    const trace = { submodule: 'Email registration', role: 'Young Entrepreneur', phase: 'Phase 1', release: 'Phase 1', sowRef: '§4.2.1', basis: 'sow' };
+    const saved = await call<Record<string, unknown>[]>('POST', `/projects/${p.id}/testcases`, { cases: [
+      { title: 'Verify sign up in the app', module: 'YEAUTH', moduleName: 'YE app – Sign in', platform: 'app', ...trace, ...step },
+      { title: 'Verify sign up on the web', module: 'WYEAUTH', moduleName: 'YE web – Sign in', platform: 'web', ...trace, ...step },
+      { title: 'Verify required markers', module: 'GEN', moduleName: 'Global', platform: 'web', basis: 'recommendation', notes: '', ...step },
+      { title: 'Verify the same markers in the app', module: 'GEN', platform: 'both', ...step },
+    ] });
+    expect(saved.status).toBe(200);
+    expect(saved.body[0]).toMatchObject(trace);
+    expect(saved.body[2]).not.toHaveProperty('notes');
+    expect(saved.body[3]).toMatchObject({ platform: 'both' });
+    const project = (await call('GET', `/projects/${p.id}`)).body;
+    expect(project.modules?.YEAUTH).toEqual({ name: 'YE app – Sign in', platform: 'app' });
+
+    const csv = (await srv.app.inject({ url: `/api/v1/projects/${p.id}/testcases.csv`, headers: H })).body.split('\n');
+    expect(csv[0]).toBe('Code,Title,Module,Module name,Submodule,Role,Platform,Phase,Release,SOW Reference,Requirement Classification,Type,Priority,Preconditions,Test Data,Steps,Expected,Status,Actual,Bug ID,Comments');
+    expect(csv.find((l) => l.includes('Verify sign up in the app'))).toContain('"YEAUTH","YE app – Sign in","Email registration","Young Entrepreneur","Mobile","Phase 1","Phase 1","§4.2.1","Confirmed SOW"');
+    expect(csv.find((l) => l.includes('Verify required markers'))).toContain('"Web","","","","QA recommendation"');
+    expect(csv.find((l) => l.includes('Verify the same markers in the app'))).toContain('"Mobile + web"');
+
+    // Editing a case: an empty field clears it, platform null goes back to the module's.
+    const id = String(saved.body[3]!['id']);
+    const edited = await call<Record<string, unknown>>('PUT', `/projects/${p.id}/testcases/${id}`, { platform: null, phase: 'Phase 2', sowRef: '' });
+    expect(edited.body).toMatchObject({ phase: 'Phase 2' });
+    expect(edited.body).not.toHaveProperty('platform');
+    expect(edited.body).not.toHaveProperty('sowRef');
+    expect((await call('POST', `/projects/${p.id}/testcases`, { cases: [{ title: 't', basis: 'maybe', ...step }] })).status).toBe(400);
   });
 
   it('rejects bad module codes, long names and unknown platforms', async () => {
@@ -184,26 +217,30 @@ describe('test-case modules: names and App / Web platform', () => {
 
   it('generates app-only or web-only cases on request, and both as separate modules by default', async () => {
     const sow = { name: 'SOW.html', mime: 'text/html', base64: Buffer.from('<h1>Scope</h1><p>Farmer login</p>').toString('base64') };
+    // Any project can have both: the scope of work decides, not the project type.
     const bare = (await call('POST', '/projects', android)).body;
     await call('POST', `/projects/${bare.id}/docs`, sow);
-    expect((await call('POST', `/projects/${bare.id}/testcases/generate`, { platform: 'web' })).status).toBe(400);
+    expect((await call('POST', `/projects/${bare.id}/testcases/generate`, {})).status).toBe(200);
+    const first = JSON.parse(prompts.at(-1)!).message.content as string;
+    expect(first).toContain('When the documents cover a mobile app and a website or web portal, write each surface\'s cases as separate modules');
+    expect(first).toContain('every case traced to its section, phase and requirement classification');
 
     const p = (await call('POST', '/projects', { ...android, name: 'Farm 2', webUrls: [{ kind: 'admin', url: 'https://admin.farm.example.com' }] })).body;
     await call('POST', `/projects/${p.id}/docs`, sow);
     expect((await call('POST', `/projects/${p.id}/testcases/generate`, { platform: 'web' })).status).toBe(200);
     const goal = JSON.parse(prompts.at(-1)!).message.content as string;
-    expect(goal).toContain('Write cases for the web side only (platform "web"): Admin panel https://admin.farm.example.com');
+    expect(goal).toContain('Write cases for the web side only (platform "web") (Admin panel https://admin.farm.example.com): not for the mobile app.');
   });
 });
 
 describe('security testing sessions', () => {
-  it('starts a Security testing session that follows the security-tester and security-audit skills', async () => {
+  it('starts a Security testing session that follows the security-tester and playbook Security sections', async () => {
     const p = (await call('POST', '/projects', { ...android, webUrls: [{ kind: 'admin', url: 'https://admin.farm.example.com' }] })).body;
     const s = await call<{ mode: string; title: string }>('POST', `/projects/${p.id}/sessions`, { mode: 'security', deviceId: 'emulator-5554' });
     expect(s.status).toBe(200);
     expect(s.body).toMatchObject({ mode: 'security', title: 'Security testing' });
     const prompt = JSON.parse(prompts[0]!).message.content as string;
-    expect(prompt).toContain('SECURITY TESTING. Follow the security-tester skill and load the security-audit skill in guidance mode');
+    expect(prompt).toContain('SECURITY TESTING. Follow the security-tester section and the Security section of the QA playbook');
     expect(prompt).toContain('report a bug only with proof seen twice');
   });
 });

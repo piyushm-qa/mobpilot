@@ -1,16 +1,16 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { hasAppAndWeb, isScopeDoc, projectUrlName, projectUrls, type RegenerationView, type Session, type TestCaseRegeneration } from '@mobpilot/shared';
+import { isScopeDoc, projectUrlName, projectUrls, type RegenerationView, type Session, type TestCaseRegeneration } from '@mobpilot/shared';
 import { newId, now } from '@mobpilot/store';
 import type { ServerContext } from '../context';
 import { diffRegeneration, inRegenerationScope, regenerationGoal } from '../services/regeneration';
 import { HttpError, parse } from '../util';
+import { nextCode } from './qa';
 
 /**
  * "Regenerate test cases" flow:
- *   start → the agent rewrites the cases in scope (codes kept) → review the changes →
- *   keep them (optionally deleting cases the agent marked obsolete) or restore the copy.
- * The agent never deletes a case; only the user does, from the review.
+ *   start → the cases in scope are deleted (a copy is kept) → the agent writes a new set, numbered
+ *   from 001 again → review → keep the new set, or restore the copy (which removes the new set).
  */
 export function registerRegenerateRoutes(app: FastifyInstance, ctx: ServerContext): void {
   const { store, agents } = ctx;
@@ -73,16 +73,27 @@ export function registerRegenerateRoutes(app: FastifyInstance, ctx: ServerContex
       if (!snapshot.length) {
         throw new HttpError(400, b.module ? `There are no test cases in module ${b.module}` : 'There are no test cases to regenerate yet');
       }
-      const session = await agents.start({
-        projectId: pid, mode: 'regenerate', deviceId: b.deviceId,
-        title: b.module ? `Regenerate ${b.module} test cases` : 'Regenerate test cases',
-        goal: regenerationGoal(snapshot, b.module, b.instructions),
-      });
+      // The old cases go first, so the agent writes a new set (numbered from 001 again) instead of
+      // editing them. The copy in `snapshot` is what Restore brings back.
+      for (const tc of snapshot) await store.testCases.remove(pid, tc.id);
+      let session: Session;
+      try {
+        session = await agents.start({
+          projectId: pid, mode: 'regenerate', deviceId: b.deviceId,
+          title: b.module ? `Regenerate ${b.module} test cases` : 'Regenerate test cases',
+          goal: regenerationGoal(snapshot, b.module, b.instructions),
+        });
+      } catch (err) {
+        // No agent, no regeneration: the user keeps the cases they had.
+        for (const tc of snapshot) await store.testCases.put(tc);
+        throw err;
+      }
       const ts = now();
       const r = await store.regenerations.put({
         id: newId('rgn'), projectId: pid, sessionId: session.id, module: b.module, instructions: b.instructions?.trim() || undefined,
-        state: 'running', snapshot, obsolete: [], createdAt: ts, updatedAt: ts,
+        state: 'running', snapshot, createdAt: ts, updatedAt: ts,
       });
+      changed(pid);
       return view(r);
     });
   });
@@ -106,9 +117,8 @@ export function registerRegenerateRoutes(app: FastifyInstance, ctx: ServerContex
     const b = parse(z.object({ instructions: z.string().max(4000).optional(), platform: z.enum(['app', 'web']).optional() }), req.body ?? {});
     const pid = req.params.pid;
     const project = await store.getProject(pid);
-    const split = hasAppAndWeb(project);
-    if (b.platform && !split) throw new HttpError(400, 'This project has no separate app and web side: add a web URL to the Android project first');
-    const web = projectUrls(project).map((u) => `${projectUrlName(u)} ${u.url}`).join('; ');
+    const urls = projectUrls(project).map((u) => `${projectUrlName(u)} ${u.url}`).join('; ');
+    const web = urls ? ` (${urls})` : '';
     return store.lock.run(`regenerate/${pid}`, async () => {
       const docs = (await store.docs.list(pid)).filter(isScopeDoc);
       if (!docs.length) throw new HttpError(400, 'Upload the scope of work (SOW, PRD or a spec) first: test cases are generated from it');
@@ -118,9 +128,10 @@ export function registerRegenerateRoutes(app: FastifyInstance, ctx: ServerContex
       const goal = [
         `Generate test cases from: ${docs.map((d) => d.name).join(', ')}.`,
         existing ? `${existing} test cases already exist: keep them and add only what is missing.` : '',
-        b.platform === 'app' ? 'Write cases for the Android app only (platform "app"): not for the web side.'
-          : b.platform === 'web' ? `Write cases for the web side only (platform "web"): ${web}. Not for the Android app.`
-            : split ? `Write the Android app's cases and the web side's cases (${web}) as separate modules, with platform "app" or "web" and a moduleName on every case; "both" only for parity and cross-surface cases.` : '',
+        b.platform === 'app' ? 'Write cases for the mobile app only (platform "app"): not for the website or web portals.'
+          : b.platform === 'web' ? `Write cases for the web side only (platform "web")${web}: not for the mobile app.`
+            : `When the documents cover a mobile app and a website or web portal${web}, write each surface's cases as separate modules with platform "app" (mobile) or "web" and a moduleName on every case; "both" only for parity and cross-surface cases.`,
+        'Follow test-case-writer: only what the documents ask for, every case traced to its section, phase and requirement classification.',
         b.instructions?.trim() ? `\nFocus / notes:\n${b.instructions.trim()}` : '',
       ].filter(Boolean).join('\n');
       const session = await agents.start({ projectId: pid, mode: 'testcases', goal, title: b.platform ? `Generate ${b.platform} test cases` : 'Generate test cases' });
@@ -128,44 +139,14 @@ export function registerRegenerateRoutes(app: FastifyInstance, ctx: ServerContex
     });
   });
 
-  /** Agent tool `suggest_test_case_removal`: only for the session that runs this project's regeneration. */
-  app.post<{ Params: { pid: string } }>('/api/v1/projects/:pid/testcases/regeneration/suggest-removal', async (req) => {
-    const b = parse(z.object({
-      sessionId: z.string().min(1),
-      cases: z.array(z.object({ code: z.string().trim().min(1).max(40), reason: z.string().trim().min(1).max(1000) })).min(1).max(100),
-    }), req.body);
-    const pid = req.params.pid;
-    const r = (await store.regenerations.list(pid)).find((x) => (x.state === 'running' || x.state === 'review') && x.sessionId === b.sessionId);
-    if (!r) throw new HttpError(409, 'Only a test-case regeneration session can suggest removals');
-    const codes = new Set((await store.testCases.list(pid)).map((c) => c.code));
-    const known = b.cases.filter((c) => codes.has(c.code));
-    const unknown = b.cases.filter((c) => !codes.has(c.code)).map((c) => c.code);
-    await store.regenerations.update(pid, r.id, (cur) => {
-      const merged = new Map(cur.obsolete.map((o) => [o.code, o.reason]));
-      for (const c of known) merged.set(c.code, c.reason);
-      return { ...cur, obsolete: [...merged].map(([code, reason]) => ({ code, reason })) };
-    });
-    return { recorded: known.map((c) => c.code), unknown };
-  });
-
-  /** Keep the regenerated cases; optionally delete some of the cases the agent marked obsolete. */
+  /** Keep the new set. The old cases (deleted at the start) can no longer be restored. */
   app.post<{ Params: { pid: string; id: string } }>('/api/v1/projects/:pid/testcases/regeneration/:id/keep', async (req) => {
-    const b = parse(z.object({ remove: z.array(z.string().max(40)).max(500).default([]) }), req.body ?? {});
     const pid = req.params.pid;
     const r = await getOwn(pid, req.params.id);
     if (await sessionWorking(pid, r.sessionId)) throw new HttpError(409, 'The agent is still working on it. Wait for it to finish or stop it first.');
-    const allowed = new Set(r.obsolete.map((o) => o.code));
-    const notSuggested = b.remove.filter((c) => !allowed.has(c));
-    if (notSuggested.length) throw new HttpError(400, `Not suggested for removal: ${notSuggested.join(', ')}`);
-    const current = await store.testCases.list(pid);
-    let removed = 0;
-    for (const code of new Set(b.remove)) {
-      const tc = current.find((c) => c.code === code);
-      if (tc) { await store.testCases.remove(pid, tc.id); removed += 1; }
-    }
     await store.regenerations.update(pid, r.id, (c) => ({ ...c, state: 'kept' }));
     changed(pid);
-    return { kept: true, removed };
+    return { kept: true };
   });
 
   /** Put the cases back exactly as they were before the regeneration (stops its agent first). */
@@ -175,6 +156,17 @@ export function registerRegenerateRoutes(app: FastifyInstance, ctx: ServerContex
     if (agents.isLive(r.sessionId)) await agents.stop(pid, r.sessionId);
     const diff = diffRegeneration(r, await store.testCases.list(pid));
     for (const tc of diff.added) await store.testCases.remove(pid, tc.id);
+    // A case added by hand during the regeneration may have taken the code of a deleted case
+    // (numbering restarted at 001): it keeps its content and moves to the next free code.
+    const oldCodes = new Set(r.snapshot.map((c) => c.code));
+    const oldIds = new Set(r.snapshot.map((c) => c.id));
+    const others = (await store.testCases.list(pid)).filter((c) => !oldIds.has(c.id));
+    const taken = [...r.snapshot, ...others.filter((c) => !oldCodes.has(c.code))];
+    for (const tc of others.filter((c) => oldCodes.has(c.code))) {
+      const moved = { ...tc, code: nextCode(taken, tc.module), updatedAt: now() };
+      taken.push(moved);
+      await store.testCases.put(moved);
+    }
     for (const tc of r.snapshot) await store.testCases.put(tc);
     await store.regenerations.update(pid, r.id, (c) => ({ ...c, state: 'restored' }));
     changed(pid);

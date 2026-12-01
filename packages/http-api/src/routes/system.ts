@@ -48,7 +48,7 @@ export function registerSystemRoutes(app: FastifyInstance, ctx: ServerContext, v
   });
 
   app.put('/api/v1/settings/secrets/:name', async (req) => {
-    const { name } = parse(z.object({ name: z.enum(['clickupToken', 'jiraToken']) }), req.params);
+    const { name } = parse(z.object({ name: z.enum(['clickupToken', 'jiraToken', 'groqApiKey']) }), req.params);
     const { value } = parse(z.object({ value: z.string().max(500).nullable() }), req.body);
     await ctx.settings.setSecret(name, value);
     return ctx.settings.get();

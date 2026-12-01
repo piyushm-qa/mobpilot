@@ -8,6 +8,7 @@ import { parseAgentEvent } from './stream-json';
 import { buildClaudeArgs } from './config';
 import { startAgent } from './session';
 import { ensureAgentWorkspace } from './workspace';
+import { SKILLS } from './skills';
 import { buildRunPrompt } from './prompt';
 import type { ProcessRunner } from './process';
 
@@ -50,6 +51,8 @@ describe('buildClaudeArgs', () => {
     expect(a[a.indexOf('--setting-sources') + 1]).toBe('project');
     expect(a[a.indexOf('--allowedTools') + 1]).not.toContain('Bash');
     expect(a[a.indexOf('--disallowedTools') + 1]).toContain('AskUserQuestion');
+    expect(a[a.indexOf('--disallowedTools') + 1]).toContain('Skill'); // the guides replace skills
+    expect(a[a.indexOf('--allowedTools') + 1]).toContain('Read');
     expect(a.slice(-6)).toEqual(['--model', 'sonnet', '--add-dir', '/docs', '--resume', 'abc']);
     expect(buildClaudeArgs({ mcpConfigPath: '/m', allowBash: true }).join(' ')).toContain(',Bash');
     expect(a[a.indexOf('--append-system-prompt') + 1]).toContain(UNTRUSTED_RULE);
@@ -57,52 +60,69 @@ describe('buildClaudeArgs', () => {
 });
 
 describe('workspace', () => {
-  it('adds the shipped QA skills next to the built-in ones; built-ins win on a name clash', async () => {
+  /** The line range the CLAUDE.md index gives for a section, read back from the guide file. */
+  const section = async (dir: string, file: string, name: string): Promise<string[]> => {
+    const claude = await readFile(join(dir, 'CLAUDE.md'), 'utf8');
+    const m = new RegExp(`^- ${name}(?: \\(.*\\))?: offset (\\d+), limit (\\d+)$`, 'm').exec(claude);
+    expect(m, name).not.toBeNull();
+    const lines = (await readFile(join(dir, 'guides', file), 'utf8')).split('\n');
+    return lines.slice(Number(m![1]) - 1, Number(m![1]) - 1 + Number(m![2]));
+  };
+
+  it('writes the MobPilot guide with every built-in section, and an index that points at each one', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mp-ws-'));
+    try {
+      await ensureAgentWorkspace(dir);
+      for (const s of SKILLS) {
+        const got = await section(dir, 'mobpilot-guide.md', s.name);
+        // Word for word: consolidating the files must not lose or change any guidance.
+        expect(got.join('\n'), s.name).toBe(`<!-- section: ${s.name} -->\n${s.body}`);
+      }
+      expect(await readFile(join(dir, 'guides', 'mobpilot-guide.md'), 'utf8')).toContain(UNTRUSTED_RULE);
+      expect(await readFile(join(dir, 'CLAUDE.md'), 'utf8')).toContain(UNTRUSTED_RULE);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('adds the shipped QA playbook without its frontmatter, and removes it when no longer shipped', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'mp-ws-'));
     const extra = await mkdtemp(join(tmpdir(), 'mp-qa-'));
     try {
-      await mkdir(join(extra, 'exploratory-testing', 'references'), { recursive: true });
-      await writeFile(join(extra, 'exploratory-testing', 'SKILL.md'), '---\nname: exploratory-testing\n---\nbody');
-      await writeFile(join(extra, 'exploratory-testing', 'references', 'heuristics.md'), 'SFDPOT');
-      await mkdir(join(extra, 'bug-reporter'), { recursive: true });
-      await writeFile(join(extra, 'bug-reporter', 'SKILL.md'), 'NOT the MobPilot one');
-      await mkdir(join(extra, 'not-a-skill'), { recursive: true }); // no SKILL.md: ignored
-      await writeFile(join(extra, 'README.md'), 'readme');
+      await mkdir(join(extra, 'qa-playbook'), { recursive: true });
+      await writeFile(join(extra, 'qa-playbook', 'SKILL.md'), '---\r\nname: qa-playbook\r\ndescription: x\r\n---\r\n\r\n# Playbook\r\n\r\n## Mobile\r\nrotate\r\n\r\n## Web\r\nzoom\r\n');
       await ensureAgentWorkspace(dir, extra);
-      const names = await readdir(join(dir, '.claude', 'skills'));
-      expect(names).toContain('exploratory-testing');
-      expect(names).not.toContain('not-a-skill');
-      expect(await readFile(join(dir, '.claude', 'skills', 'exploratory-testing', 'references', 'heuristics.md'), 'utf8')).toBe('SFDPOT');
-      expect(await readFile(join(dir, '.claude', 'skills', 'bug-reporter', 'SKILL.md'), 'utf8')).toContain('name: bug-reporter');
-      expect(await readFile(join(dir, '.claude', 'skills', 'bug-reporter', 'SKILL.md'), 'utf8')).not.toContain('NOT the MobPilot one');
-      // A second run (as at every session start) keeps them; dropping the source removes them.
-      await ensureAgentWorkspace(dir, extra);
-      expect(await readdir(join(dir, '.claude', 'skills'))).toContain('exploratory-testing');
+      expect(await readFile(join(dir, 'guides', 'qa-playbook.md'), 'utf8')).not.toContain('name: qa-playbook');
+      expect(await section(dir, 'qa-playbook.md', 'Mobile')).toEqual(['## Mobile', 'rotate']);
+      expect(await section(dir, 'qa-playbook.md', 'Web')).toEqual(['## Web', 'zoom']);
       await ensureAgentWorkspace(dir);
-      expect(await readdir(join(dir, '.claude', 'skills'))).not.toContain('exploratory-testing');
+      expect(await readdir(join(dir, 'guides'))).toEqual(['mobpilot-guide.md']);
+      expect(await readFile(join(dir, 'CLAUDE.md'), 'utf8')).not.toContain('qa-playbook.md\n- ');
     } finally {
       await rm(dir, { recursive: true, force: true });
       await rm(extra, { recursive: true, force: true });
     }
   });
 
-  it('writes skills and removes stale ones', async () => {
+  it('removes skill folders from older versions', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'mp-ws-'));
     try {
       await mkdir(join(dir, '.claude', 'skills', 'old-skill'), { recursive: true });
       await writeFile(join(dir, '.claude', 'skills', 'old-skill', 'SKILL.md'), 'x');
       await ensureAgentWorkspace(dir);
-      const names = await readdir(join(dir, '.claude', 'skills'));
-      expect(names).not.toContain('old-skill');
-      expect(names).toContain('appium-script-author');
-      const md = await readFile(join(dir, '.claude', 'skills', 'appium-script-author', 'SKILL.md'), 'utf8');
-      expect(md.startsWith('---\nname: appium-script-author\n')).toBe(true);
-      // Every shipped skill and the workspace CLAUDE.md carry the untrusted-content rule.
-      for (const name of names) {
-        const skill = await readFile(join(dir, '.claude', 'skills', name, 'SKILL.md'), 'utf8');
-        expect(skill, name).toContain(UNTRUSTED_RULE);
+      await expect(readdir(join(dir, '.claude', 'skills'))).rejects.toThrow();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('ships a playbook whose sections are all indexed', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mp-ws-'));
+    try {
+      await ensureAgentWorkspace(dir, join(__dirname, '../../../.claude/skills'));
+      for (const name of ['Exploratory testing', 'Android and mobile', 'Accessibility', 'Security', 'Payments', 'Bugs: reproduce, triage, report']) {
+        expect((await section(dir, 'qa-playbook.md', name))[0]).toBe(`## ${name}`);
       }
-      expect(await readFile(join(dir, 'CLAUDE.md'), 'utf8')).toContain(UNTRUSTED_RULE);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

@@ -1,0 +1,157 @@
+openapi: 3.0.3
+info:
+  title: MobPilot API
+  version: 1.0.0
+  description: MobPilot API - accounts, sessions and organizations (one Postgres schema per organization)
+
+  license:
+    name: ISC
+    url: https://opensource.org/licenses/ISC
+
+components:
+  securitySchemes:
+    Authorization:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT Authorization header using the Bearer scheme
+
+  schemas:
+    ResponseWrapper:
+      type: object
+      properties:
+        meta:
+          type: object
+          properties:
+            message:
+              type: string
+              description: Response message
+            success:
+              type: boolean
+              description: Success status
+            status:
+              type: integer
+              format: int32
+              description: HTTP status code
+            code:
+              type: string
+              description: Stable machine-readable error code (errors only), e.g. VALIDATION_FAILED, UNAUTHENTICATED, NOT_FOUND
+          required:
+            - message
+            - success
+            - status
+        data:
+          type: object
+          description: Response data
+          nullable: true
+      required:
+        - meta
+        - data
+
+    SuccessResponse:
+      allOf:
+        - $ref: "#/components/schemas/ResponseWrapper"
+        - type: object
+          properties:
+            meta:
+              type: object
+              properties:
+                success:
+                  type: boolean
+                  example: true
+                status:
+                  type: integer
+                  example: 200
+
+    ErrorResponse:
+      allOf:
+        - $ref: "#/components/schemas/ResponseWrapper"
+        - type: object
+          properties:
+            meta:
+              type: object
+              properties:
+                success:
+                  type: boolean
+                  example: false
+            data:
+              type: object
+              nullable: true
+              example: null
+
+    ValidationErrorResponse:
+      allOf:
+        - $ref: "#/components/schemas/ErrorResponse"
+        - type: object
+          properties:
+            meta:
+              type: object
+              properties:
+                message:
+                  type: string
+                  example: Validation failed
+                status:
+                  type: integer
+                  example: 400
+
+    PaginationMeta:
+      type: object
+      properties:
+        currentPage:
+          type: integer
+          format: int32
+          description: Current page number
+          example: 1
+        totalPage:
+          type: integer
+          format: int32
+          description: Total number of pages
+          example: 10
+        totalRecords:
+          type: integer
+          format: int32
+          description: Total number of records
+          example: 100
+        perPage:
+          type: integer
+          format: int32
+          description: Records per page
+          example: 10
+
+    Pagination:
+      type: object
+      properties:
+        page:
+          type: integer
+          format: int32
+          description: Current page number
+          example: 1
+        total_pages:
+          type: integer
+          format: int32
+          description: Total number of pages
+          example: 5
+        limit:
+          type: integer
+          format: int32
+          description: Number of items per page
+          example: 10
+      required:
+        - page
+        - total_pages
+        - limit
+
+    PaginatedResponse:
+      allOf:
+        - $ref: "#/components/schemas/SuccessResponse"
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                data:
+                  type: array
+                  items:
+                    type: object
+                pagination:
+                  $ref: "#/components/schemas/PaginationMeta"

@@ -1,0 +1,22 @@
+MobPilot pilot brief
+
+User journey:
+Platform and build:
+Proposed SaaS plan to evaluate:
+QA lead:
+Client reviewer:
+
+Setup
+Choose one release requirement with a clear expected outcome. Attach the requirement and connect an Android device or emulator, or open your test website in Chromium.
+
+Test run
+Agree on the starting conditions. Review the cases in Studio, run the journey, and record what passed, failed, or still needs checking.
+
+Client handover
+Export the test cases and a report with reproduction steps and screenshots for each confirmed bug. Assign fixes and repeat the saved check on the next build.
+
+Pilot decision
+Can the QA team repeat the check? Can a developer reproduce the bug? Does the client have enough evidence to make a release decision?
+
+SaaS evaluation
+Review proposed seats, project access, AI usage, and client reporting needs. Cloud sync, the client portal, and subscriptions are planned.

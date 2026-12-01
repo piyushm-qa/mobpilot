@@ -217,14 +217,10 @@ describe('test-case regeneration tools', () => {
     expect(byCodes).not.toContain('TC_LOGIN');
   });
 
-  it('suggest_test_case_removal sends the session id and never deletes', async () => {
-    const { api, calls } = fakeApi({ 'POST /projects/prj_1/testcases/regeneration/suggest-removal': { recorded: ['TC_LOGIN_002'], unknown: ['TC_X_001'] } });
-    const tool = buildTools(api, scope).find((t) => t.name === 'suggest_test_case_removal')!;
-    const out = (await tool.handler({ cases: [{ code: 'TC_LOGIN_002', reason: 'Feature removed' }, { code: 'TC_X_001', reason: 'x' }] })).content[0]!.text!;
-    expect(calls).toEqual([expect.stringContaining('"sessionId":"ses_1"')]);
-    expect(calls.some((c) => c.startsWith('DELETE'))).toBe(false);
-    expect(out).toContain('TC_LOGIN_002');
-    expect(out).toContain('Unknown codes ignored: TC_X_001');
+  it('has no tool to delete or suggest removing test cases (Regenerate deletes the old set itself)', () => {
+    const names = buildTools(fakeApi({}).api, scope).map((t) => t.name);
+    expect(names).not.toContain('suggest_test_case_removal');
+    expect(names.filter((n) => /delete|remove/i.test(n) && /test_case/i.test(n))).toEqual([]);
   });
 });
 

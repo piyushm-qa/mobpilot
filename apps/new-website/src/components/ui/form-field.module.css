@@ -1,0 +1,19 @@
+/* One look for every form field: label, required marker, hint and error (forms-and-copy.md). */
+@layer components {
+  .field { display: grid; gap: 6px; }
+  .label { font-weight: 600; font-size: 14px; color: var(--color-ink); }
+  .optional { font-weight: 400; color: var(--color-faint); margin-left: 4px; }
+  /* The app's one required marker: after the label text, always the label's last child. */
+  .required { color: var(--color-bad); margin-left: 3px; font-weight: 600; }
+  .hint { display: flex; gap: 6px; align-items: flex-start; font-size: 13px; color: var(--color-faint); }
+  .hint svg { display: none; width: 14px; height: 14px; flex: none; margin-top: 2px; }
+  .met { color: var(--color-ok); }
+  .met svg { display: block; }
+  .error { font-size: 13px; color: var(--color-bad); }
+  .error:empty { display: none; }
+  .check { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; color: var(--color-muted); }
+  .check a { color: var(--color-accent-dark); text-decoration: underline; text-underline-offset: 3px; }
+  .toggle { display: grid; place-items: center; width: 36px; height: 36px; margin-right: -8px; padding: 0; border: 0; border-radius: 10px; background: transparent; color: var(--color-muted); cursor: pointer; }
+  .toggle:hover { color: var(--color-ink); background: var(--color-card); }
+  .toggle svg { width: 20px; height: 20px; }
+}

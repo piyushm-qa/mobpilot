@@ -18,7 +18,10 @@ let prompts: string[];
  * stays alive (waiting for a reply) until it is stopped.
  */
 let finishTurn: () => void = () => {};
+/** Set to make the next agent fail to start (e.g. the Claude CLI is missing). */
+let failNextStart = false;
 const fakeClaude: ProcessRunner = (_cmd, _args, stdin) => {
+  if (failNextStart) { failNextStart = false; throw new Error('claude: command not found'); }
   prompts.push(stdin);
   let killedFlag = false;
   let release: () => void = () => {};
@@ -91,45 +94,45 @@ describe('re-saving a test case with the same code', () => {
 });
 
 describe('regenerate test cases', () => {
-  it('runs the full flow: start, agent updates and suggests, review, keep with a removal', async () => {
+  it('deletes the old cases in scope at once, the agent writes a new set from 001, and keep makes it final', async () => {
     const { pid, cases, byCode } = await setup();
+    const cart = await byCode('TC_CART_001');
 
     const start = await call<RegenerationView>('POST', `/projects/${pid}/testcases/regenerate`, { module: 'LOGIN', instructions: 'Login now uses an OTP' });
     expect(start.status).toBe(200);
     expect(start.body.regeneration).toMatchObject({ module: 'LOGIN', state: 'running', total: 2 });
     expect(start.body.regeneration).not.toHaveProperty('snapshot');
+    // The old LOGIN cases are gone before the agent writes anything; other modules are untouched.
+    expect((await cases()).map((c) => c.code)).toEqual(['TC_CART_001']);
+    expect(await byCode('TC_CART_001')).toEqual(cart);
+    expect(start.body.diff.added).toEqual([]);
+    expect(start.body.diff.deleted.map((c) => c.code)).toEqual(['TC_LOGIN_001', 'TC_LOGIN_002']);
+
     const prompt = JSON.parse(prompts[0]!).message.content as string;
     expect(prompt).toContain('REGENERATE TEST CASES');
-    expect(prompt).toContain('module LOGIN (2: TC_LOGIN_001, TC_LOGIN_002)');
+    expect(prompt).toContain('Its 2 test cases were deleted: write a complete new set for module LOGIN only');
+    expect(prompt).toContain('numbered from 001 again');
     expect(prompt).toContain('Login now uses an OTP');
+    expect(prompt).not.toContain('suggest_test_case_removal');
     const sid = start.body.session.id;
 
     // Only one at a time.
     expect((await call('POST', `/projects/${pid}/testcases/regenerate`, {})).status).toBe(409);
 
-    // The agent rewrites LOGIN_001 (same code) and adds a case.
+    // The agent writes new cases without codes: numbering starts at 001 again.
     await call('POST', `/projects/${pid}/testcases`, { sessionId: sid, cases: [
-      { ...base, code: 'TC_LOGIN_001', module: 'LOGIN', title: 'Login with OTP', steps: ['Enter phone', 'Enter OTP 123456'], expected: 'Home is shown' },
+      { ...base, module: 'LOGIN', title: 'Login with OTP', steps: ['Enter phone', 'Enter OTP 123456'], expected: 'Home is shown' },
       { ...base, module: 'LOGIN', title: 'Wrong OTP is rejected', steps: ['Enter OTP 000000'], expected: 'Error "Invalid code" is shown' },
     ] });
-    expect(await byCode('TC_LOGIN_001')).toMatchObject({ status: 'pending', title: 'Login with OTP' });
-    expect(await byCode('TC_LOGIN_003')).toMatchObject({ title: 'Wrong OTP is rejected', status: 'pending' });
-
-    // Only the regeneration's own session may suggest removals; unknown codes are reported back.
-    expect((await call('POST', `/projects/${pid}/testcases/regeneration/suggest-removal`, { sessionId: 'ses_other', cases: [{ code: 'TC_LOGIN_002', reason: 'x' }] })).status).toBe(409);
-    const sug = await call<{ recorded: string[]; unknown: string[] }>('POST', `/projects/${pid}/testcases/regeneration/suggest-removal`,
-      { sessionId: sid, cases: [{ code: 'TC_LOGIN_002', reason: 'Remember me was removed in v2' }, { code: 'TC_NOPE_009', reason: 'x' }] });
-    expect(sug.body).toEqual({ recorded: ['TC_LOGIN_002'], unknown: ['TC_NOPE_009'] });
+    expect(await byCode('TC_LOGIN_001')).toMatchObject({ title: 'Login with OTP', status: 'pending' });
+    expect((await byCode('TC_LOGIN_001'))?.actual).toBeUndefined(); // the old pass is not carried over
+    expect(await byCode('TC_LOGIN_002')).toMatchObject({ title: 'Wrong OTP is rejected', status: 'pending' });
 
     const running = (await view(pid))!;
     expect(running.regeneration.state).toBe('running');
     expect(running.session.live).toBe(true);
-    expect(running.diff.updated).toHaveLength(1);
-    expect(running.diff.updated[0]!.after.code).toBe('TC_LOGIN_001');
-    expect(running.diff.updated[0]!.fields).toEqual(['title', 'steps']);
-    expect(running.diff.added.map((c) => c.code)).toEqual(['TC_LOGIN_003']);
-    expect(running.diff.obsolete).toEqual([expect.objectContaining({ reason: 'Remember me was removed in v2', testCase: expect.objectContaining({ code: 'TC_LOGIN_002' }) })]);
-    expect(running.diff.unchanged).toBe(1);
+    expect(running.diff.added.map((c) => [c.code, c.title])).toEqual([['TC_LOGIN_001', 'Login with OTP'], ['TC_LOGIN_002', 'Wrong OTP is rejected']]);
+    expect(running.diff.deleted.map((c) => c.title)).toEqual(['Login with password', 'Remember me']);
 
     // Nothing can be kept while the agent is still writing.
     const rid = running.regeneration.id;
@@ -144,50 +147,71 @@ describe('regenerate test cases', () => {
     }, { timeout: 5000, interval: 20 });
     expect(review.session).toMatchObject({ status: 'done', live: false });
 
-    // Only cases the agent suggested can be deleted from the review.
-    expect((await call('POST', `/projects/${pid}/testcases/regeneration/${rid}/keep`, { remove: ['TC_CART_001'] })).status).toBe(400);
-    const kept = await call('POST', `/projects/${pid}/testcases/regeneration/${rid}/keep`, { remove: ['TC_LOGIN_002'] });
-    expect(kept.body).toEqual({ kept: true, removed: 1 });
-    expect((await cases()).map((c) => c.code).sort()).toEqual(['TC_CART_001', 'TC_LOGIN_001', 'TC_LOGIN_003']);
+    const kept = await call('POST', `/projects/${pid}/testcases/regeneration/${rid}/keep`, {});
+    expect(kept.body).toEqual({ kept: true });
+    expect((await cases()).map((c) => [c.code, c.title]).sort()).toEqual([
+      ['TC_CART_001', 'Add to cart'], ['TC_LOGIN_001', 'Login with OTP'], ['TC_LOGIN_002', 'Wrong OTP is rejected'],
+    ]);
     expect(await view(pid)).toBeNull();
     // Finished regenerations cannot be kept or restored again.
     expect((await call('POST', `/projects/${pid}/testcases/regeneration/${rid}/restore`)).status).toBe(409);
+    // There is no endpoint left for suggesting removals.
+    expect((await call('POST', `/projects/${pid}/testcases/regeneration/suggest-removal`, { sessionId: sid, cases: [{ code: 'TC_LOGIN_001', reason: 'x' }] })).status).toBe(404);
   });
 
-  it('restores the exact previous cases, stopping the agent first, and leaves other modules and hand-added cases alone', async () => {
+  it('regenerating all modules deletes every case', async () => {
+    const { pid, cases } = await setup();
+    const start = await call<RegenerationView>('POST', `/projects/${pid}/testcases/regenerate`, {});
+    expect(start.body.regeneration).toMatchObject({ state: 'running', total: 3 });
+    expect(await cases()).toEqual([]);
+    expect(JSON.parse(prompts[0]!).message.content).toContain('Regenerate all test cases. The 3 test cases were deleted');
+  });
+
+  it('restores the exact previous cases, stopping the agent first, and keeps hand-added cases under a free code', async () => {
     const { pid, cases, byCode } = await setup();
     const before = await cases();
     const start = await call<RegenerationView>('POST', `/projects/${pid}/testcases/regenerate`, { module: 'LOGIN' });
     const sid = start.body.session.id;
     await call('POST', `/projects/${pid}/testcases`, { sessionId: sid, cases: [
-      { ...base, code: 'TC_LOGIN_001', module: 'LOGIN', title: 'Login with OTP', steps: ['Enter OTP'], expected: 'Home is shown' },
       { ...base, module: 'LOGIN', title: 'Agent-added case', steps: ['x'], expected: 'y' },
     ] });
-    // The user adds a case by hand meanwhile (no session): a restore must not delete it.
+    // The user adds a case by hand meanwhile (no session). Numbering restarted, so it took TC_LOGIN_002,
+    // a code of a deleted case: a restore must neither delete it nor leave two cases with one code.
     await call('POST', `/projects/${pid}/testcases`, { cases: [{ ...base, module: 'LOGIN', title: 'Hand-added case', steps: ['a'], expected: 'b' }] });
+    expect(await byCode('TC_LOGIN_002')).toMatchObject({ title: 'Hand-added case' });
 
     const restore = await call<{ restored: number; removedAdded: number }>('POST', `/projects/${pid}/testcases/regeneration/${start.body.regeneration.id}/restore`);
     expect(restore.body).toEqual({ restored: 2, removedAdded: 1 });
 
-    const login1 = await byCode('TC_LOGIN_001');
-    expect(login1).toEqual(before.find((c) => c.code === 'TC_LOGIN_001'));
-    expect(login1).toMatchObject({ status: 'passed', actual: 'Home shown', title: 'Login with password' });
-    const titles = (await cases()).map((c) => c.title);
-    expect(titles).not.toContain('Agent-added case');
-    expect(titles).toContain('Hand-added case');
-    expect(await byCode('TC_CART_001')).toEqual(before.find((c) => c.code === 'TC_CART_001'));
+    for (const code of ['TC_LOGIN_001', 'TC_LOGIN_002', 'TC_CART_001']) expect(await byCode(code)).toEqual(before.find((c) => c.code === code));
+    expect(await byCode('TC_LOGIN_001')).toMatchObject({ status: 'passed', actual: 'Home shown', title: 'Login with password' });
+    const after = await cases();
+    expect(after.map((c) => c.title)).not.toContain('Agent-added case');
+    expect(after.find((c) => c.title === 'Hand-added case')?.code).toBe('TC_LOGIN_003');
+    expect(new Set(after.map((c) => c.code)).size).toBe(after.length);
     const session = (await call<{ session: { status: string } }>('GET', `/projects/${pid}/sessions/${sid}`)).body.session;
     expect(session.status).toBe('stopped');
     expect(await view(pid)).toBeNull();
   });
 
-  it('refuses an empty scope and validates input', async () => {
-    const { pid } = await setup();
+  it('puts the old cases back when the agent cannot start', async () => {
+    const { pid, cases } = await setup();
+    const before = await cases();
+    failNextStart = true;
+    const r = await call('POST', `/projects/${pid}/testcases/regenerate`, { module: 'LOGIN' });
+    expect(r.status).toBeGreaterThanOrEqual(400);
+    expect(await cases()).toEqual(before);
+    expect(await view(pid)).toBeNull();
+  });
+
+  it('refuses an empty scope and validates input, deleting nothing', async () => {
+    const { pid, cases } = await setup();
     const empty = await call<{ error?: string; message?: string }>('POST', `/projects/${pid}/testcases/regenerate`, { module: 'PROFILE' });
     expect(empty.status).toBe(400);
     expect(JSON.stringify(empty.body)).toContain('no test cases in module PROFILE');
     expect((await call('POST', `/projects/${pid}/testcases/regenerate`, { instructions: 'x'.repeat(4001) })).status).toBe(400);
     expect(prompts).toHaveLength(0);
+    expect(await cases()).toHaveLength(3);
   });
 });
 
@@ -252,6 +276,20 @@ describe('generate test cases from the scope documents', () => {
       { ...base, module: 'PAYMENT', type: 'Boundary', title: 'Amount 0 is rejected', steps: ['Enter 0'], expected: 'Error "Enter an amount"' },
     ] });
     expect((await call('GET', `/projects/${pid}/testcases/generation`)).body).toEqual({ session: { id: sid, status: 'running', live: true }, saved: 2 });
+
+    // The agent stops to ask something: the page sees "waiting" and can fetch just the open question.
+    const asked = await call<{ questionId: string }>('POST', '/mcp/ask', {
+      projectId: pid, sessionId: sid, kind: 'question', header: 'Mobile phase',
+      question: 'Do the mobile apps ship in Phase 1?', options: [{ label: 'Phase 1' }, { label: 'Phase 3' }],
+    });
+    // The status is set just after the question is stored.
+    await vi.waitFor(async () => expect((await call<{ session: { status: string } }>('GET', `/projects/${pid}/testcases/generation`)).body.session.status).toBe('waiting'), { timeout: 5000, interval: 20 });
+    const open = await call<{ id: string; header: string; question: string; options: { label: string }[] }[]>('GET', `/projects/${pid}/sessions/${sid}/questions`);
+    expect(open.body).toEqual([expect.objectContaining({ id: asked.body.questionId, header: 'Mobile phase', question: 'Do the mobile apps ship in Phase 1?' })]);
+    expect(open.body[0]!.options.map((o) => o.label)).toEqual(['Phase 1', 'Phase 3']);
+    expect((await call('GET', `/projects/${pid}/sessions/ses_nope/questions`)).status).toBe(404);
+    await call('POST', `/questions/${asked.body.questionId}/answer`, { selected: ['Phase 1'] });
+    expect((await call('GET', `/projects/${pid}/sessions/${sid}/questions`)).body).toEqual([]);
 
     // Finished its turn (process still alive for replies): no longer "generating", and a new run may start.
     finishTurn();

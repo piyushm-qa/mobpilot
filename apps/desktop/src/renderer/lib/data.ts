@@ -1,7 +1,7 @@
 // Typed data hooks over the query cache, plus the live server-event bridge.
 import { useEffect } from 'react';
 import type {
-  Artifact,
+  Artifact, Insight, InsightReport,
   AppSettings, Avd, Bug, Device, DeviceDetail, DoctorCheck, Project, ProjectDoc, RegenerationView, Run, Script, Session, TestCase, WebhookSubscription,
 } from '@mobpilot/shared';
 import { get, subscribe } from './api';
@@ -19,6 +19,9 @@ export const keys = {
   summary: (id: string) => `p/${id}/summary`,
   docs: (id: string) => `p/${id}/docs`,
   testCases: (id: string) => `p/${id}/testcases`,
+  reviews: 'insights/reviews',
+  insights: (id: string) => `p/${id}/insights`,
+  insightReport: (id: string) => `p/${id}/insights/report`,
   regeneration: (id: string) => `p/${id}/regeneration`,
   generation: (id: string) => `p/${id}/generation`,
   bugs: (id: string) => `p/${id}/bugs`,
@@ -51,7 +54,23 @@ export const useBugs = (id: string | null) => useQuery(opt(id, keys.bugs), () =>
 export const useArtifacts = (id: string | null) => useQuery(opt(id, keys.artifacts), () => get<Artifact[]>(`/projects/${id}/artifacts`));
 export const useScripts = (id: string | null) => useQuery(opt(id, keys.scripts), () => get<Script[]>(`/projects/${id}/scripts`));
 export const useRuns = (id: string | null) => useQuery(opt(id, keys.runs), () => get<Run[]>(`/projects/${id}/runs`));
-export const useSessions = (id: string | null) => useQuery(opt(id, keys.sessions), () => get<SessionRow[]>(`/projects/${id}/sessions`));
+/** A Product insights review in the list: its project, finding counts and latest session. */
+export interface ReviewRow {
+  project: Project;
+  /** Version the counts are for (the latest). */
+  version?: number;
+  counts: { recommendations: number; byPriority: Record<string, number>; quickWins: number; defects: number; clarifications: number };
+  session: { id: string; status: Session['status']; live: boolean; updatedAt: string } | null;
+}
+export const useReviews = (pollMs?: number) => useQuery(keys.reviews, () => get<ReviewRow[]>('/insights/reviews'), { pollMs });
+export const useInsights = (id: string | null, pollMs?: number) => useQuery(opt(id, keys.insights), () => get<Insight[]>(`/projects/${id}/insights`), { pollMs });
+/** One version's report (`version` missing = the latest). */
+export const useInsightReport = (id: string | null, version?: number, pollMs?: number) =>
+  useQuery(id ? `${keys.insightReport(id)}/v${version ?? 'latest'}` : null, () => get<InsightReport | null>(`/projects/${id}/insights/report${version ? `?version=${version}` : ''}`), { pollMs });
+/** The version being written now and every version with findings, newest first. */
+export const useInsightVersions = (id: string | null, pollMs?: number) =>
+  useQuery(id ? `${keys.insights(id)}/versions` : null, () => get<{ current: number; versions: number[] }>(`/projects/${id}/insights/versions`), { pollMs });
+export const useSessions = (id: string | null, pollMs?: number) => useQuery(opt(id, keys.sessions), () => get<SessionRow[]>(`/projects/${id}/sessions`), { pollMs });
 /** Screens about devices pass a short poll so plugging a phone in shows up within seconds. */
 export const useDevices = (pollMs = 15_000) => useQuery(keys.devices, () => get<Device[]>('/devices'), { pollMs });
 export const useDeviceDetail = (id: string | null) => useQuery(id ? `devices/${id}` : null, () => get<DeviceDetail>(`/devices/${id}`));

@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, safeStorage, shell } from 'electron';
 import { startServer, type MobPilotServer, type SecretCodec } from '@mobpilot/http-api';
 import { findClaudeBin } from '@mobpilot/doctor';
-import { ALLOWED_PERMISSIONS, PathGrants, canNavigate, canOpenExternal, canOpenPath, canOpenTrace, canShowItem } from './policy';
+import { PathGrants, allowPermission, canNavigate, canOpenExternal, canOpenPath, canOpenTrace, canShowItem } from './policy';
 import { electronPdfRenderer } from './pdf';
 import { electronAnnotator } from './annotate';
 import { writeFile } from 'node:fs/promises';
@@ -81,7 +81,7 @@ async function boot(): Promise<void> {
       mcpRuntimeEnv: nodeEnv,
       // Desktop launches often lack ~/.local/bin or %APPDATA%\npm on PATH: look where installers put it.
       defaultClaudeBin: process.env['MOBPILOT_CLAUDE_BIN'] ?? findClaudeBin() ?? (process.platform === 'win32' ? 'claude.cmd' : 'claude'),
-      // General QA skills (repo .claude/skills, shipped as resources/qa-skills).
+      // The QA playbook (repo .claude/skills/qa-playbook, shipped in resources/qa-skills).
       skillsDir: isDev ? resolve(__dirname, '../../../../.claude/skills') : join(process.resourcesPath, 'qa-skills'),
     },
   };
@@ -122,7 +122,8 @@ function createWindow(): void {
   const devUrl = process.env['ELECTRON_RENDERER_URL'];
   // The window only ever shows the app; links never navigate it elsewhere.
   win.webContents.on('will-navigate', (e, url) => { if (!canNavigate(url, devUrl)) e.preventDefault(); });
-  win.webContents.session.setPermissionRequestHandler((_wc, permission, cb) => cb(ALLOWED_PERMISSIONS.has(permission)));
+  win.webContents.session.setPermissionRequestHandler((_wc, permission, cb, details) =>
+    cb(allowPermission(permission, details as { mediaTypes?: string[]; requestingUrl?: string }, devUrl)));
   if (devUrl) void win.loadURL(devUrl);
   else void win.loadFile(join(__dirname, '../renderer/index.html'));
 }

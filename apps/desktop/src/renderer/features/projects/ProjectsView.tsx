@@ -1,3 +1,4 @@
+import { isInsightsReview } from '@mobpilot/shared';
 import { useState } from 'react';
 import { FolderPlus, Globe, MoreHorizontal, Pencil, Smartphone, Trash2, FileText } from 'lucide-react';
 import { projectUrls, type Project } from '@mobpilot/shared';
@@ -30,7 +31,8 @@ export function ProjectsView() {
     } catch (e) { toast.error(e); }
   };
 
-  const list = projects.data ?? [];
+  // Product insights reviews are listed under Product insights, not here.
+  const list = (projects.data ?? []).filter((p) => !isInsightsReview(p));
   return (
     <div className="flex h-full flex-col">
       <PageHeader title="Projects" subtitle="Each project is one Android app or website under test."

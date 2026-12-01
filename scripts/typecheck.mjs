@@ -5,10 +5,14 @@ import { spawnSync } from 'node:child_process';
 
 const root = resolve(import.meta.dirname, '..');
 const tsc = join(root, 'node_modules', 'typescript', 'bin', 'tsc');
+// apps/new_api and apps/new-website are not workspaces: each installs its own dependencies and has its own
+// `npm run typecheck`, so the root check skips it.
+const STANDALONE = new Set([join('apps', 'new_api'), join('apps', 'new-website')]);
 const dirs = ['packages', 'apps'].flatMap((group) =>
   readdirSync(join(root, group), { withFileTypes: true })
     .filter((d) => d.isDirectory())
-    .map((d) => join(group, d.name)));
+    .map((d) => join(group, d.name)))
+  .filter((dir) => !STANDALONE.has(dir));
 
 let failed = 0;
 for (const dir of dirs) {

@@ -1,5 +1,33 @@
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 
+/** One change for an "after" preview: new text, or cleaned HTML put relative to the element. */
+export interface PreviewEdit {
+  selector: string;
+  text?: string;
+  html?: string;
+  position?: 'replace' | 'before' | 'after' | 'inside-start' | 'inside-end';
+}
+export interface PreviewSpec { css?: string; edits?: PreviewEdit[]; scrollTo?: string }
+
+/** What a page component is made of: the facts a reviewer needs to judge it and to draw its redesign. */
+export interface ComponentFacts {
+  /** Page px of the component (full page, not the viewport). */
+  box: { x: number; y: number; width: number; height: number };
+  viewport: { width: number; height: number };
+  text: string;
+  headings: string[];
+  actions: { text: string; href?: string }[];
+  images: { alt: string; src: string; width: number; height: number }[];
+  /** Fonts and colours as the browser computed them, so a concept can use the site's own style. */
+  style: { fontFamily: string; color: string; background: string; headingFont?: string; headingColor?: string; headingSize?: string; bodySize: string; buttonBackground?: string; buttonColor?: string; buttonRadius?: string };
+}
+
+/** A redesign drawn as HTML/CSS, rendered to a picture with no scripts and no requests except the site's own images, fonts and styles. */
+export interface ConceptSpec { html: string; css?: string; width: number; height?: number; allowOrigins: string[] }
+
+/** Tallest picture of one component or concept: longer ones are cut at this height. */
+export const MAX_SHOT_HEIGHT = 4000;
+
 export interface ConsoleEntry {
   ts: string;
   type: string;
@@ -78,6 +106,128 @@ export class LiveBrowser {
   async screenshot(format: 'png' | 'jpeg' = 'jpeg'): Promise<Buffer> {
     const page = await this.ensure();
     return page.screenshot(format === 'jpeg' ? { type: 'jpeg', quality: 70 } : { type: 'png' });
+  }
+
+  /**
+   * "After the change" picture for a Product insights suggestion: applies CSS and text/HTML edits to the
+   * page in this browser only, screenshots it, then reloads so the page is back to what the site serves.
+   * Edited HTML is cleaned first (no scripts, frames, forms, event handlers or javascript: links), so a
+   * preview can only change how the page looks. Returns the screenshot and the selectors that matched nothing.
+   */
+  async previewChange(spec: PreviewSpec): Promise<{ png: Buffer; unmatched: string[] }> {
+    const page = await this.ensure();
+    try {
+      if (spec.css) await page.addStyleTag({ content: spec.css });
+      const unmatched = await page.evaluate((edits: PreviewEdit[]) => {
+        const g = globalThis as unknown as { document: any; DOMParser: any };
+        const clean = (html: string): any => {
+          const doc = new g.DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+          doc.querySelectorAll('script,iframe,object,embed,form,link,meta,base,style').forEach((n: any) => n.remove());
+          doc.querySelectorAll('*').forEach((el: any) => {
+            for (const a of [...el.attributes]) {
+              const v = String(a.value).trim().toLowerCase();
+              if (a.name.startsWith('on') || ((a.name === 'href' || a.name === 'src' || a.name === 'action') && (v.startsWith('javascript:') || v.startsWith('data:text')))) el.removeAttribute(a.name);
+            }
+          });
+          return doc.body;
+        };
+        const missing: string[] = [];
+        for (const e of edits) {
+          let el: any = null;
+          try { el = g.document.querySelector(e.selector); } catch { el = null; }
+          if (!el) { missing.push(e.selector); continue; }
+          if (e.text !== undefined) { el.textContent = e.text; continue; }
+          if (e.html === undefined) continue;
+          const nodes = [...clean(e.html).childNodes];
+          const pos = e.position ?? 'replace';
+          if (pos === 'replace') el.replaceWith(...nodes);
+          else if (pos === 'before') el.before(...nodes);
+          else if (pos === 'after') el.after(...nodes);
+          else if (pos === 'inside-start') el.prepend(...nodes);
+          else el.append(...nodes);
+        }
+        return missing;
+      }, spec.edits ?? []);
+      await page.waitForTimeout(300);
+      if (spec.scrollTo) await page.locator(spec.scrollTo).first().scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {});
+      const png = await page.screenshot({ type: 'png' });
+      return { png, unmatched };
+    } finally {
+      await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
+    }
+  }
+
+  /**
+   * "Now" picture of one component (header, hero, a card grid, a form…) and what it is made of. With a
+   * width, the page is shown at that width for the picture (e.g. 390 for a phone) and put back after.
+   */
+  async captureComponent(target: WebTarget, opts: { width?: number } = {}): Promise<{ png: Buffer; facts: ComponentFacts }> {
+    const page = await this.ensure();
+    const restore = opts.width && opts.width !== this.viewport.width ? this.viewport : null;
+    if (restore) await page.setViewportSize({ width: opts.width!, height: 900 });
+    try {
+      const loc = (await this.locate(target)).first();
+      await loc.waitFor({ state: 'attached', timeout: 5_000 }).catch(() => undefined);
+      if (!(await loc.count())) throw new Error(`no element matches the target on ${page.url()}. Call web_snapshot to find the component (e.g. css "header", "section:nth-of-type(2)", "footer").`);
+      await loc.scrollIntoViewIfNeeded({ timeout: 5_000 }).catch(() => undefined);
+      await page.waitForTimeout(250);
+      const facts = await loc.evaluate((el: any) => {
+        const g = globalThis as any;
+        const r = el.getBoundingClientRect();
+        const cs = (e: any) => g.getComputedStyle(e);
+        const clip = (s: string, n: number) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+        const heading = el.querySelector('h1,h2,h3,h4');
+        const button = el.querySelector('a[class*="btn"],button,[class*="button"],a[role="button"]');
+        const own = cs(el);
+        let bg = own.backgroundColor; let p = el;
+        while (p && (bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent')) { p = p.parentElement; bg = p ? cs(p).backgroundColor : 'rgb(255, 255, 255)'; }
+        return {
+          box: { x: Math.round(r.left + g.scrollX), y: Math.round(r.top + g.scrollY), width: Math.round(r.width), height: Math.round(r.height) },
+          viewport: { width: g.innerWidth, height: g.innerHeight },
+          text: clip(el.innerText, 2500),
+          headings: [...el.querySelectorAll('h1,h2,h3,h4')].slice(0, 20).map((h: any) => `${h.tagName.toLowerCase()}: ${clip(h.innerText, 160)}`),
+          actions: [...el.querySelectorAll('a,button')].filter((a: any) => clip(a.innerText, 80)).slice(0, 30).map((a: any) => ({ text: clip(a.innerText, 80), ...(a.getAttribute('href') ? { href: clip(a.getAttribute('href'), 300) } : {}) })),
+          images: [...el.querySelectorAll('img')].slice(0, 20).map((i: any) => ({ alt: clip(i.alt, 160), src: clip(i.currentSrc || i.src, 500), width: i.naturalWidth, height: i.naturalHeight })),
+          style: {
+            fontFamily: clip(own.fontFamily, 160), color: own.color, background: bg, bodySize: own.fontSize,
+            ...(heading ? { headingFont: clip(cs(heading).fontFamily, 160), headingColor: cs(heading).color, headingSize: cs(heading).fontSize } : {}),
+            ...(button ? { buttonBackground: cs(button).backgroundColor, buttonColor: cs(button).color, buttonRadius: cs(button).borderRadius } : {}),
+          },
+        };
+      }) as ComponentFacts;
+      const b = facts.box;
+      const png = await page.screenshot({ type: 'png', fullPage: true, clip: { x: Math.max(0, b.x), y: Math.max(0, b.y), width: Math.max(1, b.width), height: Math.max(1, Math.min(b.height, MAX_SHOT_HEIGHT)) } });
+      return { png, facts };
+    } finally {
+      if (restore) await page.setViewportSize(restore).catch(() => undefined);
+    }
+  }
+
+  /**
+   * "After the change" picture drawn by the reviewer as HTML/CSS. It is rendered in its own browser context
+   * with JavaScript off, no cookies, and every request blocked except GET images, fonts and stylesheets from
+   * the site's own origins (so the concept can reuse its logo, photos and fonts). Nothing on the site changes.
+   */
+  async renderConcept(spec: ConceptSpec): Promise<Buffer> {
+    if (!this.browser) await this.ensure();
+    const context = await this.browser!.newContext({ viewport: { width: spec.width, height: spec.height ?? 800 }, javaScriptEnabled: false, serviceWorkers: 'block' });
+    try {
+      const origins = new Set(spec.allowOrigins);
+      await context.route('**/*', (route) => {
+        const req = route.request();
+        const url = req.url();
+        let origin = '';
+        try { origin = new URL(url).origin; } catch { /* not a URL */ }
+        const ok = url.startsWith('data:') || (req.method() === 'GET' && origins.has(origin) && ['image', 'font', 'stylesheet', 'media'].includes(req.resourceType()));
+        return ok ? route.continue() : route.abort();
+      });
+      const page = await context.newPage();
+      const doc = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0}body{max-height:${MAX_SHOT_HEIGHT}px;overflow:hidden}</style><style>${spec.css ?? ''}</style></head><body>${spec.html}</body></html>`;
+      await page.setContent(doc, { waitUntil: 'load', timeout: 20_000 }).catch(() => undefined);
+      return await page.screenshot(spec.height ? { type: 'png', clip: { x: 0, y: 0, width: spec.width, height: spec.height } } : { type: 'png', fullPage: true });
+    } finally {
+      await context.close().catch(() => undefined);
+    }
   }
 
   async click(x: number, y: number): Promise<void> {

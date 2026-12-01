@@ -1,0 +1,1474 @@
+paths:
+  /admin/user-management/all:
+    get:
+      tags:
+        - Admin User Management
+      summary: Get All Users (Admin)
+      description: Retrieve a paginated list of all users with filtering, searching, and sorting capabilities. Excludes super admin and admin roles.
+      operationId: getAllUsers
+      security:
+        - Authorization: []
+      parameters:
+        - name: page
+          in: query
+          description: Page number for pagination
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 10000
+            default: 1
+          example: 1
+        - name: limit
+          in: query
+          description: Number of users per page
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 10
+          example: 10
+        - name: search
+          in: query
+          description: Search query to filter users by name or email
+          required: false
+          schema:
+            type: string
+            maxLength: 255
+            default: ""
+        - name: sortBy
+          in: query
+          description: Field to sort users by
+          required: false
+          schema:
+            type: string
+            enum:
+              - created_at
+              - updated_at
+              - first_name
+              - last_name
+              - email
+              - is_active
+            default: "created_at"
+          example: "created_at"
+        - name: sortOrder
+          in: query
+          description: Sort order for the results
+          required: false
+          schema:
+            type: string
+            enum:
+              - ASC
+              - DESC
+              - asc
+              - desc
+            default: "DESC"
+          example: "DESC"
+      responses:
+        "200":
+          description: Users retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GetAllUsersSuccessResponse"
+              example:
+                meta:
+                  message: "Users retrieved successfully"
+                  success: true
+                  status: 200
+                data:
+                  users:
+                    - id: 1001
+                      first_name: "John"
+                      last_name: "Doe"
+                      email: "john.doe@example.com"
+                      is_active: true
+                      is_verified: true
+                      is_suspended: false
+                      created_at: "2024-09-05T10:30:00Z"
+                      updated_at: "2024-09-05T10:35:00Z"
+                      profile_picture: "/profile-pictures/1001/avatar.jpg"
+                      roles:
+                        - id: 2
+                          name: "user"
+                          key: "user"
+                    - id: 1002
+                      first_name: "Jane"
+                      last_name: "Smith"
+                      email: "jane.smith@example.com"
+                      is_active: true
+                      is_verified: false
+                      is_suspended: false
+                      created_at: "2024-09-05T11:00:00Z"
+                      updated_at: "2024-09-05T11:05:00Z"
+                      profile_picture: null
+                      roles:
+                        - id: 3
+                          name: "moderator"
+                          key: "moderator"
+                  pagination:
+                    page: 1
+                    total_pages: 5
+                    total: 47
+                    limit: 10
+        "400":
+          description: Bad Request - Invalid query parameters
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "Page must be between 1 and 10000"
+                  success: false
+                  status: 400
+                data: null
+        "401":
+          description: Unauthorized - Invalid or missing token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "Unauthorized access"
+                  success: false
+                  status: 401
+                data: null
+        "403":
+          description: Forbidden - Insufficient permissions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "You do not have permission to access user management"
+                  success: false
+                  status: 403
+                data: null
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "Failed to retrieve users"
+                  success: false
+                  status: 500
+                data: null
+
+  /admin/user-management/create-profile:
+    post:
+      tags:
+        - Admin User Management
+      summary: Create User Profile (Admin)
+      description: Create a new user account with email, first name, and last name. The user will receive an invitation email with login credentials.
+      operationId: createUserProfile
+      security:
+        - Authorization: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateUserRequest"
+            example:
+              email: "john.doe@example.com"
+              first_name: "John"
+              last_name: "Doe"
+      responses:
+        "201":
+          description: User created successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateUserSuccessResponse"
+              example:
+                meta:
+                  message: "User created successfully."
+                  success: true
+                  status: 201
+                data:
+                  user_id: 1001
+                  email: "john.doe@example.com"
+                  first_name: "John"
+                  last_name: "Doe"
+        "400":
+          description: Bad Request - Invalid input data or missing fields
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "First name must be at least 2 characters long"
+                  success: false
+                  status: 400
+                data: null
+        "401":
+          description: Unauthorized - Invalid or missing token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "Unauthorized access"
+                  success: false
+                  status: 401
+                data: null
+        "403":
+          description: Forbidden - Insufficient permissions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "You do not have permission to create users"
+                  success: false
+                  status: 403
+                data: null
+        "409":
+          description: Conflict - User with email already exists
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "User with this email already exists"
+                  success: false
+                  status: 409
+                data: null
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "Registration failed"
+                  success: false
+                  status: 500
+                data: null
+
+  /admin/user-management/get/{userId}:
+    get:
+      tags:
+        - Admin User Management
+      summary: Get User Details by ID (Admin)
+      description: Retrieve detailed information about a specific user including roles, modules, and permissions
+      operationId: getUserDetailsById
+      security:
+        - Authorization: []
+      parameters:
+        - name: userId
+          in: path
+          description: User ID to retrieve details for
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+          example: 1001
+      responses:
+        "200":
+          description: User details retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GetUserDetailsByIdSuccessResponse"
+              example:
+                meta:
+                  message: "User details retrieved successfully"
+                  success: true
+                  status: 200
+                data:
+                  id: 1001
+                  first_name: "John"
+                  last_name: "Doe"
+                  email: "john.doe@example.com"
+                  is_active: true
+                  is_suspended: false
+                  is_verified: true
+                  created_at: "2024-09-05T10:30:00Z"
+                  updated_at: "2024-09-05T10:35:00Z"
+                  profile_picture: "/profile-pictures/1001/avatar.jpg"
+                  roles:
+                    - id: 2
+                      name: "user"
+                      key: "user"
+                      description: "Standard user role"
+                      is_active: true
+                      modules:
+                        - id: 1
+                          name: "profile"
+                          key: "profile"
+                          description: "User profile management"
+                          permissions:
+                            - id: 1
+                              name: "read"
+                              key: "read"
+                              description: "Read access to profile data"
+        "401":
+          description: Unauthorized - Invalid or missing token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "User id required"
+                  success: false
+                  status: 401
+                data: null
+        "403":
+          description: Forbidden - Insufficient permissions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "You do not have permission to read user details"
+                  success: false
+                  status: 403
+                data: null
+        "404":
+          description: Not Found - User not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "User not found"
+                  success: false
+                  status: 404
+                data: null
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "Failed to retrieve user details"
+                  success: false
+                  status: 500
+                data: null
+
+  /admin/user-management/update-profile/{userId}:
+    put:
+      tags:
+        - Admin User Management
+      summary: Update User Profile (Admin)
+      description: Update a user's first name and last name as an admin
+      operationId: updateUserProfileById
+      security:
+        - Authorization: []
+      parameters:
+        - name: userId
+          in: path
+          description: User ID to update profile for
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+          example: 1001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateUserProfileRequest"
+            example:
+              first_name: "John"
+              last_name: "Doe"
+      responses:
+        "200":
+          description: Profile updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpdateUserProfileSuccessResponse"
+              example:
+                meta:
+                  message: "Profile updated successfully"
+                  success: true
+                  status: 200
+                data:
+                  id: 1001
+                  first_name: "John"
+                  last_name: "Doe"
+                  email: "john.doe@example.com"
+                  is_active: true
+                  is_verified: true
+                  is_suspended: false
+                  created_at: "2024-09-05T10:30:00Z"
+                  updated_at: "2024-09-05T10:35:00Z"
+        "400":
+          description: Bad Request - Invalid input data
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "First name must be at least 2 characters long"
+                  success: false
+                  status: 400
+                data: null
+        "401":
+          description: Unauthorized - User ID required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "User id required"
+                  success: false
+                  status: 401
+                data: null
+        "403":
+          description: Forbidden - Insufficient permissions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "You do not have permission to update user profiles"
+                  success: false
+                  status: 403
+                data: null
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "Failed to update full name"
+                  success: false
+                  status: 500
+                data: null
+
+  /admin/user-management/update-profile-picture/{userId}:
+    put:
+      tags:
+        - Admin User Management
+      summary: Update User Profile Picture (Admin)
+      description: Upload and update a user's profile picture as an admin
+      operationId: updateUserProfilePictureById
+      security:
+        - Authorization: []
+      parameters:
+        - name: userId
+          in: path
+          description: User ID to update profile picture for
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+          example: 1001
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                profile_picture:
+                  type: string
+                  format: binary
+                  description: Profile picture image file (JPG, JPEG, PNG, GIF, WEBP)
+              required:
+                - profile_picture
+            encoding:
+              profile_picture:
+                contentType: image/jpeg, image/jpg, image/png, image/gif, image/webp
+      responses:
+        "200":
+          description: Profile picture updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpdateUserProfilePictureSuccessResponse"
+              example:
+                meta:
+                  message: "Profile picture updated successfully"
+                  success: true
+                  status: 200
+                data:
+                  id: 1001
+                  first_name: "John"
+                  last_name: "Doe"
+                  email: "john.doe@example.com"
+                  profile_picture: "/profile-pictures/1001/1694000000000_avatar.jpg"
+                  is_active: true
+                  is_verified: true
+                  is_suspended: false
+                  created_at: "2024-09-05T10:30:00Z"
+                  updated_at: "2024-09-05T10:35:00Z"
+        "400":
+          description: Bad Request - No file uploaded or invalid file type
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "Profile picture is required"
+                  success: false
+                  status: 400
+                data: null
+        "401":
+          description: Unauthorized - User ID required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "User id required"
+                  success: false
+                  status: 401
+                data: null
+        "403":
+          description: Forbidden - Insufficient permissions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "You do not have permission to update user profile pictures"
+                  success: false
+                  status: 403
+                data: null
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "Failed to update profile picture"
+                  success: false
+                  status: 500
+                data: null
+
+  /admin/user-management/delete/{userId}:
+    delete:
+      tags:
+        - Admin User Management
+      summary: Delete User Account (Admin)
+      description: Permanently delete a user account as an admin
+      operationId: deleteUserAccountById
+      security:
+        - Authorization: []
+      parameters:
+        - name: userId
+          in: path
+          description: User ID to delete
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+          example: 1001
+      responses:
+        "200":
+          description: User account deleted successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeleteUserAccountSuccessResponse"
+              example:
+                meta:
+                  message: "User account deleted successfully"
+                  success: true
+                  status: 200
+                data:
+                  deleted: true
+                  deletedAt: "2024-09-05T12:00:00Z"
+        "401":
+          description: Unauthorized - User ID required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "User id required"
+                  success: false
+                  status: 401
+                data: null
+        "403":
+          description: Forbidden - Insufficient permissions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "You do not have permission to delete user accounts"
+                  success: false
+                  status: 403
+                data: null
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "Failed to delete user account"
+                  success: false
+                  status: 500
+                data: null
+
+  /admin/user-management/change-status/{userId}:
+    put:
+      tags:
+        - Admin User Management
+      summary: Change User Active Status (Admin)
+      description: Change a user's active/inactive status as an admin
+      operationId: changeUserActiveStatus
+      security:
+        - Authorization: []
+      parameters:
+        - name: userId
+          in: path
+          description: User ID to change status for
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+          example: 1001
+        - name: is_active
+          in: query
+          description: Active status to set for the user
+          required: true
+          schema:
+            type: boolean
+          example: true
+      responses:
+        "200":
+          description: User status updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChangeUserStatusSuccessResponse"
+              example:
+                meta:
+                  message: "Status has been successfully updated"
+                  success: true
+                  status: 200
+                data:
+                  id: 1001
+                  is_active: true
+                  updated_at: "2024-09-05T12:00:00Z"
+        "400":
+          description: Bad Request - Invalid status value
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "Active Status is required"
+                  success: false
+                  status: 400
+                data: null
+        "401":
+          description: Unauthorized - User ID required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "User id required"
+                  success: false
+                  status: 401
+                data: null
+        "403":
+          description: Forbidden - Insufficient permissions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "You do not have permission to change user status"
+                  success: false
+                  status: 403
+                data: null
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "Failed to delete user account"
+                  success: false
+                  status: 500
+                data: null
+
+  /admin/user-management/suspend/{userId}:
+    put:
+      tags:
+        - Admin User Management
+      summary: Change User Suspend Status (Admin)
+      description: Change a user's suspended/unsuspended status as an admin
+      operationId: changeUserSuspendStatus
+      security:
+        - Authorization: []
+      parameters:
+        - name: userId
+          in: path
+          description: User ID to change suspend status for
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+          example: 1001
+        - name: is_suspended
+          in: query
+          description: Suspended status to set for the user
+          required: true
+          schema:
+            type: boolean
+          example: false
+      responses:
+        "200":
+          description: User suspend status updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChangeUserSuspendStatusSuccessResponse"
+              example:
+                meta:
+                  message: "Status has been successfully updated"
+                  success: true
+                  status: 200
+                data:
+                  id: 1001
+                  is_suspended: false
+                  updated_at: "2024-09-05T12:00:00Z"
+        "400":
+          description: Bad Request - Invalid suspend status value
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "Suspend Status is required"
+                  success: false
+                  status: 400
+                data: null
+        "401":
+          description: Unauthorized - User ID required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "User id required"
+                  success: false
+                  status: 401
+                data: null
+        "403":
+          description: Forbidden - Insufficient permissions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "You do not have permission to change user suspend status"
+                  success: false
+                  status: 403
+                data: null
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserErrorResponse"
+              example:
+                meta:
+                  message: "Failed to delete user account"
+                  success: false
+                  status: 500
+                data: null
+
+components:
+  securitySchemes:
+    Authorization:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT Authorization header using the Bearer scheme
+
+  schemas:
+    GetAllUsersSuccessResponse:
+      type: object
+      properties:
+        meta:
+          type: object
+          properties:
+            message:
+              type: string
+              description: Success message
+              example: "Users retrieved successfully"
+            success:
+              type: boolean
+              example: true
+            status:
+              type: integer
+              example: 200
+          required:
+            - message
+            - success
+            - status
+        data:
+          $ref: "#/components/schemas/UserListWithPagination"
+      required:
+        - meta
+        - data
+
+    UserListWithPagination:
+      type: object
+      properties:
+        users:
+          type: array
+          description: List of users
+          items:
+            $ref: "#/components/schemas/AdminUserDetails"
+        pagination:
+          $ref: "#/components/schemas/PaginationInfo"
+      required:
+        - users
+        - pagination
+
+    AdminUserDetails:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: User ID
+          example: 1001
+        first_name:
+          type: string
+          description: User's first name
+          example: "John"
+        last_name:
+          type: string
+          description: User's last name
+          example: "Doe"
+          nullable: true
+        email:
+          type: string
+          format: email
+          description: User's email address
+          example: "john.doe@example.com"
+        is_active:
+          type: boolean
+          description: Account activation status
+          example: true
+        is_verified:
+          type: boolean
+          description: Email verification status
+          example: true
+        is_suspended:
+          type: boolean
+          description: Account suspension status
+          example: false
+        created_at:
+          type: string
+          format: date-time
+          description: Account creation timestamp
+          example: "2024-09-05T10:30:00Z"
+        updated_at:
+          type: string
+          format: date-time
+          description: Account last update timestamp
+          example: "2024-09-05T10:35:00Z"
+          nullable: true
+        profile_picture:
+          type: string
+          description: Profile picture key or URL
+          example: "/profile-pictures/1001/avatar.jpg"
+          nullable: true
+        roles:
+          type: array
+          description: User's assigned roles (excludes super_admin and admin)
+          items:
+            $ref: "#/components/schemas/UserRole"
+      required:
+        - id
+        - first_name
+        - email
+        - is_active
+        - is_verified
+        - is_suspended
+        - created_at
+        - roles
+
+    UserRole:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: Role ID
+          example: 2
+        name:
+          type: string
+          description: Role name
+          example: "user"
+        key:
+          type: string
+          description: Role key identifier
+          example: "user"
+      required:
+        - id
+        - name
+        - key
+
+    PaginationInfo:
+      type: object
+      properties:
+        page:
+          type: integer
+          description: Current page number
+          example: 1
+        total_pages:
+          type: integer
+          description: Total number of pages
+          example: 5
+        total:
+          type: integer
+          description: Total number of users
+          example: 47
+        limit:
+          type: integer
+          description: Number of users per page
+          example: 10
+      required:
+        - page
+        - total_pages
+        - total
+        - limit
+
+    AdminUserErrorResponse:
+      type: object
+      properties:
+        meta:
+          type: object
+          properties:
+            message:
+              type: string
+              description: Error message
+              example: "Failed to retrieve users"
+            success:
+              type: boolean
+              example: false
+            status:
+              type: integer
+              example: 500
+          required:
+            - message
+            - success
+            - status
+        data:
+          type: object
+          nullable: true
+          example: null
+      required:
+        - meta
+        - data
+
+    CreateUserRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          description: User's email address
+          example: "john.doe@example.com"
+        first_name:
+          type: string
+          minLength: 2
+          maxLength: 100
+          description: User's first name
+          example: "John"
+        last_name:
+          type: string
+          minLength: 2
+          maxLength: 100
+          description: User's last name
+          example: "Doe"
+      required:
+        - email
+        - first_name
+        - last_name
+
+    CreateUserSuccessResponse:
+      type: object
+      properties:
+        meta:
+          type: object
+          properties:
+            message:
+              type: string
+              description: Success message
+              example: "User created successfully."
+            success:
+              type: boolean
+              example: true
+            status:
+              type: integer
+              example: 201
+          required:
+            - message
+            - success
+            - status
+        data:
+          type: object
+          properties:
+            user_id:
+              type: integer
+              format: int64
+              description: Created user's ID
+              example: 1001
+            email:
+              type: string
+              format: email
+              description: User's email address
+              example: "john.doe@example.com"
+            first_name:
+              type: string
+              description: User's first name
+              example: "John"
+            last_name:
+              type: string
+              description: User's last name
+              example: "Doe"
+          required:
+            - user_id
+            - email
+            - first_name
+            - last_name
+      required:
+        - meta
+        - data
+
+    GetUserDetailsByIdSuccessResponse:
+      type: object
+      properties:
+        meta:
+          type: object
+          properties:
+            message:
+              type: string
+              description: Success message
+              example: "User details retrieved successfully"
+            success:
+              type: boolean
+              example: true
+            status:
+              type: integer
+              example: 200
+          required:
+            - message
+            - success
+            - status
+        data:
+          $ref: "#/components/schemas/UserDetailsFull"
+      required:
+        - meta
+        - data
+
+    UserDetailsFull:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: User ID
+          example: 1001
+        first_name:
+          type: string
+          description: User's first name
+          example: "John"
+        last_name:
+          type: string
+          description: User's last name
+          example: "Doe"
+          nullable: true
+        email:
+          type: string
+          format: email
+          description: User's email address
+          example: "john.doe@example.com"
+        is_active:
+          type: boolean
+          description: Account activation status
+          example: true
+        is_suspended:
+          type: boolean
+          description: Account suspension status
+          example: false
+        is_verified:
+          type: boolean
+          description: Email verification status
+          example: true
+        created_at:
+          type: string
+          format: date-time
+          description: Account creation timestamp
+          example: "2024-09-05T10:30:00Z"
+        updated_at:
+          type: string
+          format: date-time
+          description: Account last update timestamp
+          example: "2024-09-05T10:35:00Z"
+          nullable: true
+        profile_picture:
+          type: string
+          description: Profile picture key or URL
+          example: "/profile-pictures/1001/avatar.jpg"
+          nullable: true
+        roles:
+          type: array
+          description: User's assigned roles with modules and permissions
+          items:
+            $ref: "#/components/schemas/RoleFullDetails"
+      required:
+        - id
+        - first_name
+        - email
+        - is_active
+        - is_suspended
+        - is_verified
+        - created_at
+        - roles
+
+    RoleFullDetails:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: Role ID
+          example: 2
+        name:
+          type: string
+          description: Role name
+          example: "user"
+        key:
+          type: string
+          description: Role key identifier
+          example: "user"
+        description:
+          type: string
+          description: Role description
+          example: "Standard user role"
+          nullable: true
+        is_active:
+          type: boolean
+          description: Role activation status
+          example: true
+        modules:
+          type: array
+          description: Modules accessible by this role
+          items:
+            $ref: "#/components/schemas/ModuleWithPermissions"
+      required:
+        - id
+        - name
+        - key
+        - is_active
+        - modules
+
+    ModuleWithPermissions:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: Module ID
+          example: 1
+        name:
+          type: string
+          description: Module name
+          example: "profile"
+        key:
+          type: string
+          description: Module key identifier
+          example: "profile"
+        description:
+          type: string
+          description: Module description
+          example: "User profile management"
+          nullable: true
+        permissions:
+          type: array
+          description: Permissions available in this module
+          items:
+            $ref: "#/components/schemas/PermissionDetails"
+      required:
+        - id
+        - name
+        - key
+        - permissions
+
+    PermissionDetails:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: Permission ID
+          example: 1
+        name:
+          type: string
+          description: Permission name
+          example: "read"
+        key:
+          type: string
+          description: Permission key identifier
+          example: "read"
+        description:
+          type: string
+          description: Permission description
+          example: "Read access to profile data"
+          nullable: true
+      required:
+        - id
+        - name
+        - key
+
+    UpdateUserProfileRequest:
+      type: object
+      properties:
+        first_name:
+          type: string
+          minLength: 2
+          maxLength: 100
+          description: User's first name
+          example: "John"
+        last_name:
+          type: string
+          minLength: 2
+          maxLength: 100
+          description: User's last name
+          example: "Doe"
+      required:
+        - first_name
+        - last_name
+
+    UpdateUserProfileSuccessResponse:
+      type: object
+      properties:
+        meta:
+          type: object
+          properties:
+            message:
+              type: string
+              description: Success message
+              example: "Profile updated successfully"
+            success:
+              type: boolean
+              example: true
+            status:
+              type: integer
+              example: 200
+          required:
+            - message
+            - success
+            - status
+        data:
+          $ref: "#/components/schemas/AdminUserDetails"
+      required:
+        - meta
+        - data
+
+    UpdateUserProfilePictureSuccessResponse:
+      type: object
+      properties:
+        meta:
+          type: object
+          properties:
+            message:
+              type: string
+              description: Success message
+              example: "Profile picture updated successfully"
+            success:
+              type: boolean
+              example: true
+            status:
+              type: integer
+              example: 200
+          required:
+            - message
+            - success
+            - status
+        data:
+          $ref: "#/components/schemas/AdminUserDetails"
+      required:
+        - meta
+        - data
+
+    DeleteUserAccountSuccessResponse:
+      type: object
+      properties:
+        meta:
+          type: object
+          properties:
+            message:
+              type: string
+              description: Success message
+              example: "User account deleted successfully"
+            success:
+              type: boolean
+              example: true
+            status:
+              type: integer
+              example: 200
+          required:
+            - message
+            - success
+            - status
+        data:
+          type: object
+          properties:
+            deleted:
+              type: boolean
+              description: Deletion confirmation
+              example: true
+            deletedAt:
+              type: string
+              format: date-time
+              description: Deletion timestamp
+              example: "2024-09-05T12:00:00Z"
+          required:
+            - deleted
+            - deletedAt
+      required:
+        - meta
+        - data
+
+    ChangeUserStatusSuccessResponse:
+      type: object
+      properties:
+        meta:
+          type: object
+          properties:
+            message:
+              type: string
+              description: Success message
+              example: "Status has been successfully updated"
+            success:
+              type: boolean
+              example: true
+            status:
+              type: integer
+              example: 200
+          required:
+            - message
+            - success
+            - status
+        data:
+          type: object
+          properties:
+            id:
+              type: integer
+              format: int64
+              description: User ID
+              example: 1001
+            is_active:
+              type: boolean
+              description: Updated active status
+              example: true
+            updated_at:
+              type: string
+              format: date-time
+              description: Status update timestamp
+              example: "2024-09-05T12:00:00Z"
+          required:
+            - id
+            - is_active
+            - updated_at
+      required:
+        - meta
+        - data
+
+    ChangeUserSuspendStatusSuccessResponse:
+      type: object
+      properties:
+        meta:
+          type: object
+          properties:
+            message:
+              type: string
+              description: Success message
+              example: "Status has been successfully updated"
+            success:
+              type: boolean
+              example: true
+            status:
+              type: integer
+              example: 200
+          required:
+            - message
+            - success
+            - status
+        data:
+          type: object
+          properties:
+            id:
+              type: integer
+              format: int64
+              description: User ID
+              example: 1001
+            is_suspended:
+              type: boolean
+              description: Updated suspend status
+              example: false
+            updated_at:
+              type: string
+              format: date-time
+              description: Status update timestamp
+              example: "2024-09-05T12:00:00Z"
+          required:
+            - id
+            - is_suspended
+            - updated_at
+      required:
+        - meta
+        - data

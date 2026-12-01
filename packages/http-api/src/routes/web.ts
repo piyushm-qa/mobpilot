@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { projectUrls } from '@mobpilot/shared';
 import { closeLiveBrowser, liveBrowser } from '@mobpilot/web-runner';
 import type { ServerContext } from '../context';
-import { parse } from '../util';
+import { HttpError, parse } from '../util';
 import { actionSource } from './devices';
 import { checkNavigationUrl } from '../security/url-policy';
 
@@ -37,6 +37,38 @@ export function registerWebRoutes(app: FastifyInstance, ctx: ServerContext): voi
     const png = await (await browser(req.params.pid)).screenshot('png');
     const artifact = await ctx.store.saveArtifact(req.params.pid, 'screenshot', png, { ext: 'png', mime: 'image/png', label });
     return { artifact, base64: png.toString('base64') };
+  });
+
+  /** Product insights: the "now" picture of one page component, with its text, links, images, fonts and colours. */
+  app.post<{ Params: { pid: string } }>('/api/v1/web/:pid/component', async (req) => {
+    const b = parse(z.object({ target: Target, width: z.number().int().min(320).max(1920).optional(), label: z.string().max(160).optional() }), req.body);
+    const { png, facts } = await (await browser(req.params.pid)).captureComponent(b.target, { width: b.width });
+    const label = `Now${b.label ? `: ${b.label}` : ''}${b.width ? ` (${b.width}px wide)` : ''}`;
+    const artifact = await ctx.store.saveArtifact(req.params.pid, 'screenshot', png, { ext: 'png', mime: 'image/png', label });
+    return { artifact, base64: png.toString('base64'), facts };
+  });
+
+  /**
+   * Product insights: a picture of a suggested change. The edits are applied in this browser only and the
+   * page is reloaded right after, so the site and its data are never changed.
+   */
+  app.post<{ Params: { pid: string } }>('/api/v1/web/:pid/preview', async (req) => {
+    const b = parse(z.object({
+      css: z.string().max(20_000).optional(),
+      edits: z.array(z.object({
+        selector: z.string().min(1).max(300),
+        text: z.string().max(2000).optional(),
+        html: z.string().max(10_000).optional(),
+        position: z.enum(['replace', 'before', 'after', 'inside-start', 'inside-end']).optional(),
+      })).max(20).optional(),
+      scrollTo: z.string().max(300).optional(),
+      label: z.string().max(160).optional(),
+    }), req.body);
+    if (!b.css && !b.edits?.length) throw new HttpError(400, 'Give css or edits to preview');
+    const { png, unmatched } = await (await browser(req.params.pid)).previewChange(b);
+    const label = `Proposed concept — not implemented${b.label ? `: ${b.label}` : ''}`;
+    const artifact = await ctx.store.saveArtifact(req.params.pid, 'screenshot', png, { ext: 'png', mime: 'image/png', label });
+    return { artifact, base64: png.toString('base64'), unmatched };
   });
 
   app.post<{ Params: { pid: string } }>('/api/v1/web/:pid/goto', async (req) => {

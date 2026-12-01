@@ -435,7 +435,7 @@ describe('projects, test cases, scripts', () => {
     expect(r.headers['content-type']).toContain('text/csv');
     expect(r.headers['content-disposition']).toContain('attachment');
     const [header, row] = r.body.split('\n');
-    expect(header).toBe('Code,Title,Module,Module name,Platform,Type,Priority,Preconditions,Steps,Expected,Status,Actual');
+    expect(header).toBe('Code,Title,Module,Module name,Submodule,Role,Platform,Phase,Release,SOW Reference,Requirement Classification,Type,Priority,Preconditions,Test Data,Steps,Expected,Status,Actual,Bug ID,Comments');
     // Spreadsheet apps run cells starting with = + - @ as formulas; they must arrive as plain text.
     expect(row).toContain(`"'=HYPERLINK(""http://evil.example"",""Click"")"`);
     expect(row).toContain(`"'+1 already registered"`);

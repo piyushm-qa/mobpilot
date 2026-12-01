@@ -1,0 +1,67 @@
+paths:
+  /user/self:
+    get:
+      tags: [Account]
+      summary: The signed-in MobPilot account
+      security:
+        - Authorization: []
+      responses:
+        "200":
+          description: The account
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ResponseWrapper"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Account" }
+        "401": { description: UNAUTHENTICATED }
+        "403": { description: "ACCOUNT_SUSPENDED or ACCOUNT_DELETED" }
+
+  /user/update-profile:
+    put:
+      tags: [Account]
+      summary: Update the account's name and profile fields
+      security:
+        - Authorization: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: Updated }
+        "400": { description: VALIDATION_FAILED }
+        "401": { description: UNAUTHENTICATED }
+
+  /user/update-profile-picture:
+    put:
+      tags: [Account]
+      summary: Upload a profile picture (images, 10 MB)
+      security:
+        - Authorization: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                profile_picture: { type: string, format: binary }
+      responses:
+        "200": { description: Updated }
+        "400": { description: INVALID_UPLOAD }
+        "401": { description: UNAUTHENTICATED }
+
+  /user/delete:
+    delete:
+      tags: [Account]
+      summary: Delete the signed-in account and end every session
+      description: Refused with 409 OWNS_ORGANIZATION while the account owns an active organization.
+      security:
+        - Authorization: []
+      responses:
+        "200": { description: Deleted }
+        "401": { description: UNAUTHENTICATED }
+        "409": { description: OWNS_ORGANIZATION }

@@ -169,14 +169,17 @@ The mode only changes the brief in the first prompt. Same agent, same tools, sam
 
 ---
 
-## 5. Skills (6)
+## 5. Guides
 
-Defined in [packages/ai-orchestrator/src/skills.ts](../packages/ai-orchestrator/src/skills.ts) and
-written to the agent workspace before every run. Claude loads a skill only when its description
-matches the task. `mobpilot-qa-workflow` is loaded at the start of every session (required by the
-system prompt, the run prompt and the workspace `CLAUDE.md`).
+The agent has two guide files in `guides/` in its workspace, and the Skill tool is off so no skill list is sent
+with each request. The workspace `CLAUDE.md` indexes both files by line number, and the agent reads only the section
+a task needs.
 
-| # | Skill | Used for | MCP tools it directs the agent to use |
+- `mobpilot-guide.md`: generated from [packages/ai-orchestrator/src/skills.ts](../packages/ai-orchestrator/src/skills.ts).
+  Its sections are in the table below. `mobpilot-qa-workflow` is read at the start of every session.
+- `qa-playbook.md`: copied from [.claude/skills/qa-playbook/SKILL.md](../.claude/skills/qa-playbook/SKILL.md), one section per QA topic.
+
+| # | Section | Used for | MCP tools it directs the agent to use |
 |---|---|---|---|
 | 1 | **mobpilot-qa-workflow** | Master workflow for every session. Phases: 0 Understand (context, documents, Android build audit) → 1 Clarify → 2 Plan & approval → 3 Explore & record test cases (incl. Android app + web panel) → 4 Automate → 5 Report | `get_context`, `get_build_audit`, `resolve_audit_finding`, `ask_user`, `request_approval`, `save_test_cases`, `update_test_case`, `write_script`, `run_script`, `report_bug` |
 | 2 | **appium-script-author** | Writing/editing Android scripts: WebdriverIO + TypeScript, Page Object Model, Appium/UiAutomator2, locator priority, waits, file layout | `get_ui_tree`, `check_locator`, `write_script` |

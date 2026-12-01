@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changedTestCaseFields, guessModulePlatform, invalidatesResult, modulePlatforms, onPlatformTab, type TestCase } from './index';
+import { casePlatform, changedTestCaseFields, guessModulePlatform, invalidatesResult, modulePlatforms, onPlatformTab, splitsMobileAndWeb, type TestCase } from './index';
 
 const tc = { title: 'Login', module: 'LOGIN', type: 'Functional', priority: 'High', preconditions: '', steps: ['Open', 'Tap'], expected: 'Home' } as Partial<TestCase>;
 
@@ -57,6 +57,18 @@ describe('App / Web split of test cases', () => {
     expect(modulePlatforms({ platform: 'web' }, appCases).get('FAUTH')).toEqual({ platform: 'web', guessed: false });
     expect(onPlatformTab('both', 'app') && onPlatformTab('both', 'web')).toBe(true);
     expect(onPlatformTab('web', 'app')).toBe(false);
+  });
+
+  it('keeps a mobile module of a web project as mobile (its scope of work covers both)', () => {
+    const p = { platform: 'web' as const, modules: { FAUTH: { platform: 'app' as const } } };
+    const platforms = modulePlatforms(p, [...appCases, ...webCases]);
+    expect(platforms.get('FAUTH')).toEqual({ platform: 'app', guessed: false });
+    expect(platforms.get('AAUTH')).toEqual({ platform: 'web', guessed: false });
+    expect(splitsMobileAndWeb(p, [...platforms.values()].map((x) => x.platform))).toBe(true);
+    expect(splitsMobileAndWeb({ platform: 'web' }, ['web'])).toBe(false);
+    // A case can run somewhere else than its module, e.g. a global case.
+    expect(casePlatform({ module: 'AAUTH', platform: 'both' }, platforms)).toBe('both');
+    expect(casePlatform({ module: 'AAUTH' }, platforms)).toBe('web');
   });
 });
 

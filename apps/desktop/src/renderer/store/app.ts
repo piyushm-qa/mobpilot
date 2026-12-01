@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-export type View = 'projects' | 'studio' | 'audit' | 'testcases' | 'bugs' | 'scripts' | 'runs' | 'devices' | 'settings';
+export type View = 'projects' | 'insights' | 'studio' | 'audit' | 'testcases' | 'bugs' | 'scripts' | 'runs' | 'devices' | 'settings';
 
 interface AppState {
   view: View;
@@ -9,8 +9,10 @@ interface AppState {
   sessionId: string | null;
   runId: string | null;
   scriptId: string | null;
+  /** Open Product insights review (its own project), separate from the QA project above. */
+  reviewId: string | null;
   setupOpen: boolean;
-  go: (view: View, extra?: Partial<Pick<AppState, 'projectId' | 'sessionId' | 'runId' | 'scriptId'>>) => void;
+  go: (view: View, extra?: Partial<Pick<AppState, 'projectId' | 'sessionId' | 'runId' | 'scriptId' | 'reviewId'>>) => void;
   setProject: (id: string | null) => void;
   setDevice: (id: string | null) => void;
   setSession: (id: string | null) => void;
@@ -29,6 +31,7 @@ export const useApp = create<AppState>((set) => ({
   sessionId: null,
   runId: null,
   scriptId: null,
+  reviewId: null,
   setupOpen: false,
   go: (view, extra = {}) => {
     if (extra.projectId !== undefined) write('mobpilot.projectId', extra.projectId);

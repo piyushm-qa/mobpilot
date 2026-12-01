@@ -1,4 +1,4 @@
-import { hasCompanionWeb, type AgentEvent, type AgentQuestion, type QuestionAnswer, type Session, type SessionMode, type SessionStatus, type StoredEvent } from '@mobpilot/shared';
+import { hasCompanionWeb, isInsightsReview, type AgentEvent, type AgentQuestion, type QuestionAnswer, type Session, type SessionMode, type SessionStatus, type StoredEvent } from '@mobpilot/shared';
 import { buildRunPrompt, startAgent, type AgentConfig, type AgentSession, type ProcessRunner } from '@mobpilot/ai-orchestrator';
 import { now, type Store } from '@mobpilot/store';
 import { Hub } from './hub';
@@ -23,7 +23,7 @@ export interface StartSessionInput {
 }
 
 const TITLES: Record<SessionMode, string> = {
-  kickoff: 'Kickoff', explore: 'Explore & generate', generate: 'Generate scripts', heal: 'Heal failing run', chat: 'Chat', regenerate: 'Regenerate test cases', testcases: 'Generate test cases', security: 'Security testing',
+  kickoff: 'Kickoff', explore: 'Explore & generate', generate: 'Generate scripts', heal: 'Heal failing run', chat: 'Chat', regenerate: 'Regenerate test cases', testcases: 'Generate test cases', security: 'Security testing', insights: 'Product insights review',
 };
 
 /**
@@ -105,6 +105,8 @@ export class AgentManager {
         MOBPILOT_SESSION_ID: session.id,
         MOBPILOT_PLATFORM: project.platform,
         ...(hasCompanionWeb(project) ? { MOBPILOT_WEB_PANEL: '1' } : {}),
+        // Product insights reviews get the findings tools instead of the QA ones.
+        ...(isInsightsReview(project) ? { MOBPILOT_PURPOSE: 'insights' } : {}),
         ...(session.deviceId ? { MOBPILOT_DEVICE_ID: session.deviceId } : {}),
       },
     }, this.runner);

@@ -11,10 +11,11 @@ extraResources:
     to: mcp-server/bundle.mjs
   - from: runtime
     to: runtime
-    filter: ["**/*", "!package-lock.json"]
+    # faster-whisper's Python environment only works on the PC that built it; installed apps use whisper.cpp.
+    filter: ["**/*", "!package-lock.json", "!faster-whisper/**"]
   - from: build/icon.png
     to: icon.png
-  # General QA skills for the agent (MIT, petrkindlmann/qa-skills); see .claude/skills/README.md
+  # The QA playbook for the agent (condensed from MIT-licensed skills); see .claude/skills/README.md
   - from: ../../.claude/skills
     to: qa-skills
 # The Playwright library launches Chromium from the shared ms-playwright cache;

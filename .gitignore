@@ -30,3 +30,8 @@ mobpilot.json
 # Bundled test runtime (installed by apps/desktop/scripts/runtime.mjs)
 apps/desktop/runtime/node_modules/
 apps/desktop/runtime/package-lock.json
+# Voice input (speech to text): faster-whisper and whisper.cpp, installed by apps/desktop/scripts/faster-whisper.mjs and whisper.mjs
+apps/desktop/runtime/whisper/
+apps/desktop/runtime/faster-whisper/
+# Packaged desktop builds (electron-builder output)
+apps/desktop/dist-next/

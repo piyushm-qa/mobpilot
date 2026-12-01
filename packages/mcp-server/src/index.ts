@@ -11,6 +11,7 @@ async function main(): Promise<void> {
     sessionId: env['MOBPILOT_SESSION_ID'] ?? '',
     platform: env['MOBPILOT_PLATFORM'] === 'web' ? 'web' : 'android',
     webPanel: env['MOBPILOT_WEB_PANEL'] === '1',
+    insights: env['MOBPILOT_PURPOSE'] === 'insights',
     deviceId: env['MOBPILOT_DEVICE_ID'] || undefined,
   });
   await server.connect(new StdioServerTransport());

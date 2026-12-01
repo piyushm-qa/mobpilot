@@ -139,6 +139,9 @@ export interface InspectedNode {
 
 export type ProjectPlatform = 'android' | 'web';
 export type ProjectEnv = 'Dev' | 'UAT' | 'Prod';
+export type ProjectPurpose = 'qa' | 'insights';
+/** True for a Product insights review project. */
+export const isInsightsReview = (p: Pick<Project, 'purpose'>): boolean => p.purpose === 'insights';
 
 export interface Project {
   id: string;
@@ -163,6 +166,10 @@ export interface Project {
   agentInstructions: string;
   /** Test-case modules by code (e.g. WFAUTH): a readable name and whether they test the app, the web or both. */
   modules?: Record<string, ProjectModule>;
+  /** 'insights': a Product insights review (kept out of the QA project list). Missing = a QA project. */
+  purpose?: ProjectPurpose;
+  /** Product insights review: the version being written now (1, 2, 3… one per regeneration). */
+  insightsVersion?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -210,8 +217,21 @@ export function canTestOnWeb(p: Pick<Project, 'platform' | 'startUrl' | 'webUrls
 /** Where a test-case module's cases run: the Android app, the web side, or across both (parity, end-to-end flows). */
 export type CasePlatform = 'app' | 'web' | 'both';
 export const CASE_PLATFORMS: { value: CasePlatform; label: string }[] = [
-  { value: 'app', label: 'App' }, { value: 'web', label: 'Web' }, { value: 'both', label: 'App + web' },
+  { value: 'app', label: 'Mobile' }, { value: 'web', label: 'Web' }, { value: 'both', label: 'Mobile + web' },
 ];
+export const CASE_PLATFORM_LABEL: Record<CasePlatform, string> = { app: 'Mobile', web: 'Web', both: 'Mobile + web' };
+
+/**
+ * Where a case's expected result comes from. Only "sow" cases pass or fail against the contract; a
+ * recommendation is an extra QA check, and a clarification waits for the PM/BA before it can pass or fail.
+ */
+export type CaseBasis = 'sow' | 'recommendation' | 'clarification';
+export const CASE_BASES: { value: CaseBasis; label: string; hint: string }[] = [
+  { value: 'sow', label: 'Confirmed SOW', hint: 'Stated in the approved scope: it passes or fails against it' },
+  { value: 'recommendation', label: 'QA recommendation', hint: 'An extra robustness, security or usability check: not a contract defect on its own' },
+  { value: 'clarification', label: 'Clarification needed', hint: 'The expected behaviour or value is not settled: ask the PM/BA before passing or failing it' },
+];
+export const CASE_BASIS_LABEL: Record<CaseBasis, string> = { sow: 'Confirmed SOW', recommendation: 'QA recommendation', clarification: 'Clarification needed' };
 export interface ProjectModule {
   /** e.g. "Farmer web – Login" for WFAUTH. */
   name?: string;
@@ -221,6 +241,16 @@ export interface ProjectModule {
 /** An Android project with a web side: its test cases split into App and Web. */
 export function hasAppAndWeb(p: Pick<Project, 'platform' | 'startUrl' | 'webUrls'>): boolean {
   return canTestOnWeb(p);
+}
+
+/**
+ * Whether the Test cases page shows the Mobile and Web tabs: an Android project with a web side, or any
+ * project whose cases cover both, e.g. a web project whose scope of work also has a mobile app.
+ */
+export function splitsMobileAndWeb(p: Pick<Project, 'platform' | 'startUrl' | 'webUrls'>, platforms: Iterable<CasePlatform>): boolean {
+  if (hasAppAndWeb(p)) return true;
+  const s = new Set(platforms);
+  return s.has('both') || (s.has('app') && s.has('web'));
 }
 
 const WEB_SIGNS = /\b(web|browser|admin panel|admin web|web panel|portal|url|click(s|ed)?|https?:\/\/|tab key|page reload|refresh the page)\b/i;
@@ -242,21 +272,32 @@ export function guessModulePlatform(cases: Pick<TestCase, 'title' | 'preconditio
   return web > app ? 'web' : 'app';
 }
 
-/** Platform of every module: what the project says, else a guess from the cases. Web projects are all web. */
+/**
+ * Platform of every module: what the project says, else Web on a web project, else a guess from the cases.
+ * A web project can still have mobile-app modules (its scope of work covers both), so a saved platform wins.
+ */
 export function modulePlatforms(project: Pick<Project, 'platform' | 'modules'>, cases: Pick<TestCase, 'module' | 'title' | 'preconditions' | 'steps' | 'expected'>[]): Map<string, { platform: CasePlatform; guessed: boolean }> {
   const byModule = new Map<string, typeof cases>();
-  for (const c of cases) byModule.set(c.module, [...(byModule.get(c.module) ?? []), c]);
+  for (const c of cases) {
+    const list = byModule.get(c.module);
+    if (list) list.push(c); else byModule.set(c.module, [c]);
+  }
   const out = new Map<string, { platform: CasePlatform; guessed: boolean }>();
   for (const [m, cs] of byModule) {
     const set = project.modules?.[m]?.platform;
-    if (project.platform === 'web') out.set(m, { platform: 'web', guessed: false });
-    else if (set) out.set(m, { platform: set, guessed: false });
+    if (set) out.set(m, { platform: set, guessed: false });
+    else if (project.platform === 'web') out.set(m, { platform: 'web', guessed: false });
     else out.set(m, { platform: guessModulePlatform(cs), guessed: true });
   }
   return out;
 }
 
-/** True when a case of this platform belongs on the App or Web tab ("both" shows on each). */
+/** Where one case runs: its own platform when it differs from its module (e.g. a global case), else the module's. */
+export function casePlatform(c: Pick<TestCase, 'module' | 'platform'>, platforms: Map<string, { platform: CasePlatform }>): CasePlatform {
+  return c.platform ?? platforms.get(c.module)?.platform ?? 'app';
+}
+
+/** True when a case of this platform belongs on the Mobile or Web tab ("both" shows on each). */
 export const onPlatformTab = (platform: CasePlatform, tab: 'app' | 'web'): boolean => platform === 'both' || platform === tab;
 
 export type DocKind = 'sow' | 'prd' | 'spec' | 'test-plan' | 'credentials' | 'other';
@@ -280,7 +321,7 @@ export interface ProjectDoc {
 
 // ─── Agent sessions ─────────────────────────────────────────────────────────
 
-export type SessionMode = 'kickoff' | 'explore' | 'generate' | 'heal' | 'chat' | 'regenerate' | 'testcases' | 'security';
+export type SessionMode = 'kickoff' | 'explore' | 'generate' | 'heal' | 'chat' | 'regenerate' | 'testcases' | 'security' | 'insights';
 export type SessionStatus = 'running' | 'waiting' | 'done' | 'error' | 'stopped';
 
 export interface Session {
@@ -489,14 +530,33 @@ export interface TestCase {
   status: TestCaseStatus;
   /** Free-form result note set after execution. */
   actual?: string;
+  /** The feature or action inside the module, e.g. "Email registration" in Registration & sign-in. */
+  submodule?: string;
+  /** The user role or system actor, e.g. "Course Creator", "AI Recommendation Engine". */
+  role?: string;
+  /** Only when this case runs somewhere else than its module (e.g. a global or cross-surface case). */
+  platform?: CasePlatform;
+  /** Phase of the scope of work the feature belongs to, e.g. "Phase 1". */
+  phase?: string;
+  /** Delivery the case is executed in, when phases ship together, e.g. "Phase 3+4". */
+  release?: string;
+  /** Exact section(s) of the scope of work, e.g. "§4.2.1 Step 2". */
+  sowRef?: string;
+  /** Confirmed SOW, QA recommendation or clarification needed. */
+  basis?: CaseBasis;
+  /** Comments: the open question for a clarification, constraints, evidence. */
+  notes?: string;
   createdAt: string;
   updatedAt: string;
 }
 
+/** Optional text fields of a case that an empty value clears. */
+export const TESTCASE_OPTIONAL_TEXT = ['testData', 'submodule', 'role', 'phase', 'release', 'sowRef', 'notes'] as const;
+
 /** Fields a tester follows: when one of these changes, an earlier result no longer applies to the case. */
-export const TESTCASE_RESULT_FIELDS = ['title', 'preconditions', 'testData', 'steps', 'expected'] as const;
+export const TESTCASE_RESULT_FIELDS = ['title', 'preconditions', 'testData', 'steps', 'expected', 'platform'] as const;
 /** Everything that makes up a case's content (what a regeneration can change). */
-export const TESTCASE_CONTENT_FIELDS = ['title', 'module', 'type', 'priority', 'preconditions', 'testData', 'steps', 'expected'] as const;
+export const TESTCASE_CONTENT_FIELDS = ['title', 'module', 'submodule', 'role', 'platform', 'phase', 'release', 'sowRef', 'basis', 'type', 'priority', 'preconditions', 'testData', 'steps', 'expected', 'notes'] as const;
 export type TestCaseContentField = (typeof TESTCASE_CONTENT_FIELDS)[number];
 
 const sameValue = (a: unknown, b: unknown): boolean =>
@@ -513,8 +573,9 @@ export function invalidatesResult(before: Partial<TestCase>, after: Partial<Test
 }
 
 /**
- * "Regenerate test cases": the agent rewrites the cases in scope. A copy of them is kept so the
- * user can review what changed and restore the copy. The agent never deletes; it only suggests.
+ * "Regenerate test cases": the cases in scope are deleted when it starts and the agent writes a new
+ * set (numbered from 001 again). A copy of the old cases is kept until the review, so the user can
+ * keep the new set or restore the old one.
  */
 export type RegenerationState = 'running' | 'review' | 'kept' | 'restored';
 
@@ -527,21 +588,17 @@ export interface TestCaseRegeneration {
   /** What the user said changed, passed to the agent. */
   instructions?: string;
   state: RegenerationState;
-  /** The cases in scope exactly as they were when the regeneration started. */
+  /** The cases in scope exactly as they were when the regeneration started (deleted then; restore brings them back). */
   snapshot: TestCase[];
-  /** Cases the agent thinks no longer apply. Nothing is deleted unless the user picks it. */
-  obsolete: { code: string; reason: string }[];
   createdAt: string;
   updatedAt: string;
 }
 
 export interface RegenerationDiff {
+  /** The new cases the regeneration's agent wrote. */
   added: TestCase[];
-  updated: { before: TestCase; after: TestCase; fields: TestCaseContentField[] }[];
-  /** In the copy but deleted since (by hand); restore brings them back. */
-  removed: TestCase[];
-  obsolete: { testCase: TestCase; reason: string }[];
-  unchanged: number;
+  /** The old cases deleted when it started; restore brings them back. */
+  deleted: TestCase[];
 }
 
 export interface RegenerationView {
@@ -688,6 +745,8 @@ export interface AppSettings {
   autoSaveBugs: boolean;
   clickup?: { listId: string; hasToken: boolean };
   jira?: { baseUrl: string; email: string; projectKey: string; issueType: string; hasToken: boolean };
+  /** Voice input: with a Groq API key the mic uses Groq's hosted Whisper; without one, Whisper on this PC. */
+  voice?: { hasGroqKey: boolean };
 }
 
 export interface WebhookSubscription {
@@ -875,5 +934,143 @@ export interface BuildAudit {
   /** Rule-set date, so readers know how current the store rules are. */
   rulesAsOf: string;
 }
+// ─── Product insights (product experience & feature improvement reviews) ─────
+
+/** What a finding is: a recommendation (IMP-), a defect candidate (BUG-C-) or a question for the team (CLAR-). */
+export type InsightKind = 'recommendation' | 'defect' | 'clarification';
+export const INSIGHT_CLASSIFICATIONS = [
+  'UX_IMPROVEMENT', 'UI_DESIGN_IMPROVEMENT', 'CONTENT_IMPROVEMENT', 'FEATURE_ENHANCEMENT', 'NEW_FEATURE',
+  'ACCESSIBILITY_IMPROVEMENT', 'TRUST_OR_RESILIENCE_IMPROVEMENT', 'DISCOVERY_HYPOTHESIS',
+] as const;
+export type InsightClassification = (typeof INSIGHT_CLASSIFICATIONS)[number];
+export const INSIGHT_PRIORITIES = ['P1', 'P2', 'P3', 'Discovery'] as const;
+export type InsightPriority = (typeof INSIGHT_PRIORITIES)[number];
+export type InsightLevel = 'High' | 'Medium' | 'Low';
+export type InsightReach = 'Broad' | 'Role-specific' | 'Limited' | 'Unknown';
+export type InsightEffort = 'S' | 'M' | 'L' | 'Unknown';
+export const INSIGHT_SCOPES = ['Within Current Scope', 'Outside Current Scope', 'Planned Later Phase', 'Conflicts with Requirement', 'Unknown / No Baseline'] as const;
+export type InsightScope = (typeof INSIGHT_SCOPES)[number];
+/** The team's call on a finding. */
+export type InsightDecision = 'open' | 'accepted' | 'rejected';
+
+export interface Insight {
+  id: string;
+  projectId: string;
+  /** IMP-001, BUG-C-001 or CLAR-001. */
+  code: string;
+  kind: InsightKind;
+  title: string;
+  /** Recommendations only. */
+  classification?: InsightClassification;
+  platform?: string;
+  role?: string;
+  module?: string;
+  screen?: string;
+  /** The page component it is about, e.g. "Hero", "Testimonials", "Contact form": suggestions are grouped by it. */
+  component?: string;
+  persona?: string;
+  userGoal?: string;
+  /** What was actually seen (or the question, for a clarification). */
+  currentBehavior: string;
+  userProblem?: string;
+  suggestion?: string;
+  proposedFlow?: string;
+  expectedBenefit?: string;
+  scopeAlignment?: InsightScope;
+  requirementRefs?: string[];
+  priority?: InsightPriority;
+  impact?: InsightLevel;
+  reach?: InsightReach;
+  effort?: InsightEffort;
+  confidence?: InsightLevel;
+  quickWin?: boolean;
+  risks?: string;
+  acceptanceCriteria?: string[];
+  validation?: string;
+  /** Defect candidates: how to see it, and what should happen. */
+  steps?: string[];
+  expected?: string;
+  /** Screenshot artifact ids (from the screenshot tools): the screen as it is now. */
+  evidence?: string[];
+  /** How the screen will look and behave after the change, in words. */
+  expectedResult?: string;
+  /** "After" pictures (Proposed concept — not implemented), e.g. made with web_preview_change. */
+  conceptEvidence?: string[];
+  /** Review version that found it (1 when missing: saved before versions existed). */
+  version?: number;
+  decision: InsightDecision;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type InsightCoverageStatus = 'Explored' | 'Partially Explored' | 'Not Explored' | 'Blocked' | 'Not Applicable';
+export interface InsightCoverage { area: string; status: InsightCoverageStatus; note?: string }
+
+/** The report around the findings: one per review, written by the agent as it goes. */
+export interface InsightReport {
+  /** "v1", "v2"… ("report" = version 1 saved before versions existed). */
+  id: string;
+  projectId: string;
+  version?: number;
+  summary: string;
+  method: string;
+  strengths: string[];
+  coverage: InsightCoverage[];
+  sequence: { stage: string; items: string[] }[];
+  limitations: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+const INSIGHT_PREFIX: Record<InsightKind, string> = { recommendation: 'IMP', defect: 'BUG-C', clarification: 'CLAR' };
+/** Next free code for a kind: IMP-001, IMP-002… */
+export function nextInsightCode(kind: InsightKind, existing: Pick<Insight, 'code'>[]): string {
+  const prefix = INSIGHT_PREFIX[kind];
+  const re = new RegExp(`^${prefix}-(\\d+)$`);
+  const max = existing.reduce((m, i) => Math.max(m, Number(re.exec(i.code)?.[1] ?? 0)), 0);
+  return `${prefix}-${String(max + 1).padStart(3, '0')}`;
+}
+/** Version a finding belongs to. */
+export const insightVersion = (i: Pick<Insight, 'version'>): number => i.version ?? 1;
+/** Versions that have findings, plus the review's current one, newest first. */
+export function insightVersions(list: Pick<Insight, 'version'>[], current = 1): number[] {
+  return [...new Set([current, ...list.map(insightVersion)])].sort((a, b) => b - a);
+}
+/** Store id of a version's report. */
+export const insightReportId = (version: number): string => `v${version}`;
+
+/** Kind a code belongs to, or undefined for anything else. */
+export function insightKindOf(code: string): InsightKind | undefined {
+  return /^IMP-\d+$/.test(code) ? 'recommendation' : /^BUG-C-\d+$/.test(code) ? 'defect' : /^CLAR-\d+$/.test(code) ? 'clarification' : undefined;
+}
+const PRIORITY_ORDER: Record<string, number> = { P1: 0, P2: 1, P3: 2, Discovery: 3 };
+/** Backlog order: priority, then code. */
+export function sortInsights<T extends Pick<Insight, 'code' | 'priority'>>(list: T[]): T[] {
+  return [...list].sort((a, b) => (PRIORITY_ORDER[a.priority ?? ''] ?? 4) - (PRIORITY_ORDER[b.priority ?? ''] ?? 4)
+    || a.code.localeCompare(b.code, undefined, { numeric: true }));
+}
+
+/** The component a finding is about; older findings fall back to their screen or module. */
+export const insightComponent = (i: Pick<Insight, 'component' | 'screen' | 'module'>): string => i.component?.trim() || i.screen?.trim() || i.module?.trim() || 'General';
+
+/**
+ * Findings grouped by component. Components come in the order they were first reviewed (the agent works
+ * down the page), the findings inside keep the order they were given in (e.g. by priority).
+ */
+export function groupByComponent<T extends Pick<Insight, 'component' | 'screen' | 'module'> & { createdAt?: string }>(list: T[]): { component: string; items: T[] }[] {
+  const by = new Map<string, { items: T[]; first: string }>();
+  for (const i of list) {
+    const k = insightComponent(i);
+    const g = by.get(k);
+    if (g) { g.items.push(i); if ((i.createdAt ?? '') < g.first) g.first = i.createdAt ?? ''; } else by.set(k, { items: [i], first: i.createdAt ?? '' });
+  }
+  return [...by].sort(([, a], [, b]) => a.first.localeCompare(b.first)).map(([component, g]) => ({ component, items: g.items }));
+}
+/** "UX_IMPROVEMENT" → "UX improvement". */
+export const insightClassLabel = (c: string): string => {
+  const w = c.toLowerCase().split('_');
+  return w.map((x, i) => (['ux', 'ui'].includes(x) ? x.toUpperCase() : i === 0 ? x[0]!.toUpperCase() + x.slice(1) : x)).join(' ').replace(' or ', ' / ');
+};
+
 export { wrapUntrusted, UNTRUSTED_RULE } from './untrusted';
 export { redactSecrets, redactUrl } from './redact';

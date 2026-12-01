@@ -1,0 +1,34 @@
+/*
+ * Ant Design adjustments the theme tokens cannot express. In the `components` layer, which sits
+ * above `antd` (see globals.css), so these win without !important. Keep this file short: anything a
+ * token can do belongs in theme/antd-theme.ts.
+ */
+@layer components {
+  /* 16px text in inputs keeps iOS Safari from zooming in on focus. */
+  .ant-input,
+  .ant-input-affix-wrapper {
+    font-size: 16px;
+  }
+  /* The old site's buttons: 15px semibold text with a slight press. */
+  .ant-btn {
+    font-size: 15px;
+  }
+  .ant-btn:not(:disabled):active {
+    transform: scale(0.98);
+  }
+  /* Our show/hide password button sits in the input's suffix slot. */
+  .ant-input-suffix {
+    margin-inline-start: 4px;
+  }
+  /* A checkbox next to multi-line text aligns with the first line. */
+  .ant-checkbox-wrapper,
+  .ant-checkbox {
+    align-self: flex-start;
+    margin-top: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ant-btn:not(:disabled):active {
+      transform: none;
+    }
+  }
+}

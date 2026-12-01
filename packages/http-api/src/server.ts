@@ -12,10 +12,13 @@ import type { ServerContext } from './context';
 import { registerAgentRoutes } from './routes/agent';
 import { registerAuditRoutes } from './routes/audits';
 import { registerDeviceRoutes } from './routes/devices';
+import { registerInsightRoutes } from './routes/insights';
 import { registerMirrorRoutes } from './routes/mirror';
 import { registerProjectRoutes } from './routes/projects';
 import { registerQaRoutes } from './routes/qa';
 import { registerRegenerateRoutes } from './routes/regenerate';
+import { registerSpeechRoutes } from './routes/speech';
+import { groqTranscriber, localTranscriber, speechTranscriber } from './services/speech';
 import { registerSystemRoutes } from './routes/system';
 import { registerWebRoutes } from './routes/web';
 import { registerReportRoutes, type PdfRenderer } from './routes/reports';
@@ -184,6 +187,8 @@ export async function createServer(opts: ServerOptions): Promise<MobPilotServer>
   registerWebRoutes(app, ctx);
   registerAgentRoutes(app, ctx);
   registerAuditRoutes(app, ctx);
+  registerSpeechRoutes(app, speechTranscriber(localTranscriber(runtime.runtimeDir), groqTranscriber(() => ctx.settings.secret('groqApiKey'), safeFetch)));
+  registerInsightRoutes(app, ctx);
 
   // Server-wide event stream (devices, runs, bugs) for live UI updates.
   app.get('/api/v1/events', (req, reply) => {

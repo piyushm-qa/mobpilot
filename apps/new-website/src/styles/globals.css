@@ -1,0 +1,79 @@
+/*
+ * Cascade layers, lowest to highest priority. This statement must come first so that Ant Design's
+ * styles (StyleProvider `layer` puts them in `antd`) sit above Tailwind's preflight (`base`) and
+ * below our component styles and Tailwind utilities. Result: preflight cannot break antd, and a
+ * utility class or an override in `components` beats antd's defaults.
+ * The root layout repeats this statement inline at the top of <head> as a safeguard.
+ */
+@layer theme, base, antd, components, utilities;
+
+@import "tailwindcss";
+
+/* Keep in sync with src/theme/tokens.ts (tests/unit/tokens.test.ts checks it). */
+@theme {
+  --color-page: #f2f1ed;
+  --color-panel: #fcfcfa;
+  --color-card: #f2f1ed;
+  --color-ink: #1a1a18;
+  --color-muted: #62625b;
+  --color-faint: #727269;
+  --color-line: #e4e3dc;
+  --color-accent: #5b4bf0;
+  --color-accent-dark: #4b3be0;
+  --color-band: #6a5af9;
+  --color-hi: #cfc8ff;
+  --color-hi-soft: #ece9ff;
+  --color-ok: #16875a;
+  --color-ok-soft: #e3f3ea;
+  --color-bad: #cf3a3a;
+  --color-bad-soft: #fbe7e7;
+  --color-warn: #a8700f;
+  --color-warn-soft: #fbf1dc;
+  --color-mk-ink: #171924;
+  --color-mk-muted: #565b6b;
+  --color-mk-line: #dfe2ea;
+  --color-mk-blue: #4c42ec;
+  --color-mk-blue-dark: #3b32cc;
+  --color-mk-soft: #f4f5fa;
+
+  --radius-control: 12px;
+  --radius-card: 20px;
+  --radius-panel: 28px;
+}
+
+/* Fonts come from next/font at runtime, so they are referenced inline. */
+@theme inline {
+  --font-sans: var(--font-inter), system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-heading: var(--font-jakarta), var(--font-inter), system-ui, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    font-family: var(--font-sans);
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  /* The hidden attribute always wins over display rules. */
+  [hidden] {
+    display: none !important;
+  }
+  /* Headings that receive focus from script (a new screen) are not controls: no ring. */
+  h1[tabindex="-1"]:focus,
+  h1[tabindex="-1"]:focus-visible {
+    outline: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

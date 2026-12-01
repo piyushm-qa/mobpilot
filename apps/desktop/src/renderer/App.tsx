@@ -1,5 +1,6 @@
+import { isInsightsReview } from '@mobpilot/shared';
 import { useEffect, type ReactNode } from 'react';
-import { Bug, ChevronsUpDown, ShieldCheck, FileCode2, FolderKanban, History, ListChecks, Settings, Smartphone, Sparkles, Globe, Plus } from 'lucide-react';
+import { Bug, Lightbulb, ChevronsUpDown, ShieldCheck, FileCode2, FolderKanban, History, ListChecks, Settings, Smartphone, Sparkles, Globe, Plus } from 'lucide-react';
 import { LogoMark } from './brand/Logo';
 import { useApp, type View } from './store/app';
 import { useDoctor, useProject, useProjects, useServerEvents, useSettings, useSummary } from './lib/data';
@@ -7,6 +8,7 @@ import { ConfirmHost, Spinner, ToastHost, Kbd } from './ui';
 import { cx } from './lib/format';
 import { SetupWizard } from './features/setup/SetupWizard';
 import { ProjectsView, webCount } from './features/projects/ProjectsView';
+import { InsightsView } from './features/insights/InsightsView';
 import { StudioView } from './features/studio/StudioView';
 import { BuildAuditView } from './features/audit/BuildAuditView';
 import { TestCasesView } from './features/qa/TestCasesView';
@@ -80,6 +82,7 @@ function Shell() {
         <TopBar onPalette={() => palette.setOpen(true)} />
         <main className="min-h-0 flex-1 overflow-hidden bg-bg">
           {active === 'projects' && <ProjectsView />}
+          {active === 'insights' && <InsightsView />}
           {active === 'devices' && <DevicesView />}
           {active === 'settings' && <SettingsView />}
           {projectId && project.data && (
@@ -95,7 +98,7 @@ function Shell() {
           {needsProject && projectId && !project.data && <div className="flex h-full items-center justify-center"><Spinner /></div>}
         </main>
       </div>
-      <CommandPalette state={palette} projects={projects.data ?? []} onGo={go} />
+      <CommandPalette state={palette} projects={(projects.data ?? []).filter((p) => !isInsightsReview(p))} onGo={go} />
     </div>
   );
 }
@@ -118,6 +121,7 @@ function NavRail({ active, hasProject }: { active: View; hasProject: boolean }) 
     <nav className="flex w-[60px] shrink-0 flex-col items-center gap-1 border-r border-line bg-surface-1 py-3">
       <button type="button" onClick={() => go('projects')} className="mb-3" title="MobPilot"><LogoMark size={30} /></button>
       {item('projects', 'Projects', <FolderKanban size={18} />)}
+      {item('insights', 'Product insights', <Lightbulb size={18} />)}
       <div className="my-1.5 h-px w-6 bg-line" />
       {PROJECT_NAV.map((n) => item(n.view, n.label, n.icon, undefined, !hasProject))}
       <div className="flex-1" />

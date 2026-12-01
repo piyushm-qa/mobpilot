@@ -1,0 +1,42 @@
+/* The account page, ported from apps/website/assets/auth.css (account section). */
+@layer components {
+  .account { max-width: 960px; margin: 0 auto; padding: 28px clamp(20px, 5vw, 48px) 48px; }
+  .topbar { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+  .user { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .user-name { font-size: 14px; color: var(--color-muted); margin-right: 4px; }
+  .hello { margin-top: 32px; font-size: clamp(1.9rem, 3vw, 2.4rem); line-height: 1.1; font-weight: 700; }
+  .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin-top: 32px; }
+  .card { background: var(--color-card); border-radius: var(--radius-card); padding: 24px; display: grid; gap: 12px; align-content: start; min-width: 0; }
+  .card h2 { font-size: 20px; font-weight: 700; }
+  .kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 16px; font-size: 15px; margin: 0; }
+  .kv dt { color: var(--color-muted); }
+  .kv dd { margin: 0; overflow-wrap: anywhere; }
+  .orgs { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .orgs li { background: var(--color-panel); border-radius: 14px; padding: 14px 16px; display: flex; justify-content: space-between; gap: 12px; align-items: center; }
+  .org-name { font-weight: 600; overflow-wrap: anywhere; }
+  .org-meta { font-size: 13px; color: var(--color-muted); }
+  .chip { font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .accent { color: var(--color-accent-dark); }
+  .ok { color: var(--color-ok); }
+  .warn { color: var(--color-warn); }
+  .bad { color: #b42318; }
+  .muted { color: var(--color-muted); }
+  .lead { color: var(--color-muted); margin: 0; }
+  .setup { display: flex; align-items: center; gap: 10px; font-size: 14px; flex-wrap: wrap; }
+  .setup-failed { color: #b42318; }
+  .spinner { width: 16px; height: 16px; flex: none; border-radius: 50%; border: 2px solid var(--color-hi-soft); border-top-color: var(--color-accent-dark); animation: spin 0.8s linear infinite; }
+  .org-form { display: grid; gap: 12px; margin-top: 8px; }
+  .banner { margin-top: 16px; }
+  .skeleton { background: color-mix(in srgb, var(--color-line) 70%, white); border-radius: 10px; }
+  @media (prefers-reduced-motion: no-preference) {
+    .skeleton { animation: pulse 1.6s ease-in-out infinite; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .spinner { animation-duration: 2.4s; }
+  }
+  @media (max-width: 900px) {
+    .grid { grid-template-columns: minmax(0, 1fr); }
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes pulse { 50% { opacity: 0.55; } }
+}

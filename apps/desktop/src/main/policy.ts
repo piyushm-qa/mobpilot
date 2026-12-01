@@ -64,3 +64,14 @@ export function canNavigate(url: string, appUrl: string | undefined): boolean {
 
 /** Permission prompts from web content: everything is denied except clipboard writes and fullscreen. */
 export const ALLOWED_PERMISSIONS = new Set(['clipboard-sanitized-write', 'fullscreen']);
+
+/**
+ * The permission handler's decision. Besides ALLOWED_PERMISSIONS, the app's own page may use the
+ * microphone (voice input in the message boxes); never the camera, the screen, or any other page.
+ */
+export function allowPermission(permission: string, details: { mediaTypes?: string[]; requestingUrl?: string }, appUrl: string | undefined): boolean {
+  if (ALLOWED_PERMISSIONS.has(permission)) return true;
+  if (permission !== 'media') return false;
+  const types = details.mediaTypes ?? [];
+  return types.length > 0 && types.every((t) => t === 'audio') && typeof details.requestingUrl === 'string' && canNavigate(details.requestingUrl, appUrl);
+}

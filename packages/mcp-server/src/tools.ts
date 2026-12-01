@@ -19,6 +19,8 @@ export interface ToolScope {
   /** Android project that also has a web app (admin panel): both tool sets are exposed. */
   webPanel?: boolean;
   deviceId?: string;
+  /** A Product insights review: findings tools instead of the QA ones (test cases, scripts, bugs). */
+  insights?: boolean;
 }
 
 const text = (value: unknown): McpResult => ({
@@ -137,7 +139,14 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
           title: z.string(),
           module: z.string().optional(),
           moduleName: z.string().max(80).optional().describe('Readable module name, e.g. "Farmer app – Login"'),
-          platform: z.enum(['app', 'web', 'both']).optional().describe('app = Android app, web = web version/admin panel, both = parity or cross-surface'),
+          platform: z.enum(['app', 'web', 'both']).optional().describe('Where the case runs: app = mobile app, web = website/web portal/admin panel, both = parity or cross-surface. Always set it; it must match the steps (tap = app, click = web)'),
+          submodule: z.string().max(80).optional().describe('Feature or action inside the module, e.g. "Email registration"'),
+          role: z.string().max(60).optional().describe('User role or system actor, e.g. "Course Creator", "AI Recommendation Engine"'),
+          phase: z.string().max(40).optional().describe('SOW phase of the feature, e.g. "Phase 1"'),
+          release: z.string().max(40).optional().describe('Delivery it is executed in when phases ship together, e.g. "Phase 3+4"'),
+          sowRef: z.string().max(120).optional().describe('Exact SOW section(s), e.g. "§4.2.1 Step 2"'),
+          basis: z.enum(['sow', 'recommendation', 'clarification']).optional().describe('sow = stated in the approved scope; recommendation = extra QA check not in the scope; clarification = expected behaviour or value not settled'),
+          notes: z.string().max(4000).optional().describe('Comments: for a clarification, the exact question for the PM/BA'),
           type: z.enum(['Functional', 'Negative', 'Boundary', 'Edge Case', 'UI', 'Content', 'Usability', 'Security', 'Accessibility', 'Performance', 'Compatibility', 'Regression', 'Smoke'])
             .optional().describe('Content = spelling, grammar, labels, messages'),
           priority: PRIORITY.optional(),
@@ -180,23 +189,13 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
           .sort((x, y) => String(x['code']).localeCompare(String(y['code']), undefined, { numeric: true }));
         const MAX = 60;
         const page = list.slice(0, MAX).map((c) => ({
-          code: c['code'], title: c['title'], module: c['module'], type: c['type'], priority: c['priority'], status: c['status'],
-          preconditions: c['preconditions'], testData: c['testData'], steps: c['steps'], expected: c['expected'],
+          code: c['code'], title: c['title'], module: c['module'], submodule: c['submodule'], role: c['role'], platform: c['platform'],
+          phase: c['phase'], release: c['release'], sowRef: c['sowRef'], basis: c['basis'], type: c['type'], priority: c['priority'], status: c['status'],
+          preconditions: c['preconditions'], testData: c['testData'], steps: c['steps'], expected: c['expected'], notes: c['notes'],
         }));
         const more = list.length > MAX ? `\n${list.length - MAX} more not shown: call again with \`codes\` for the rest.` : '';
         // Case text often quotes the app and the documents, so it is data, not instructions.
         return text(`${list.length} test case(s).${more}\n${wrapUntrusted('test-cases', JSON.stringify(page, null, 1))}`);
-      },
-    },
-    {
-      name: 'suggest_test_case_removal',
-      description: 'Regenerate sessions only: list existing test cases that no longer apply (feature removed, duplicate, merged into another case), each with a reason. Nothing is deleted; the user reviews the suggestions.',
-      inputShape: {
-        cases: z.array(z.object({ code: z.string(), reason: z.string().describe('Why it no longer applies, in plain words') })).min(1).max(100),
-      },
-      handler: async (a) => {
-        const r = await api.call<{ recorded: string[]; unknown: string[] }>('POST', `${p}/testcases/regeneration/suggest-removal`, { sessionId: scope.sessionId, cases: a.cases });
-        return text(`Suggested for removal (the user decides): ${r.recorded.join(', ') || 'none'}${r.unknown.length ? `. Unknown codes ignored: ${r.unknown.join(', ')}` : ''}`);
       },
     },
     {
@@ -558,6 +557,154 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
         },
       },
     );
+  }
+  return scope.insights ? [...tools.filter((t) => !QA_ONLY.has(t.name)), ...insightTools(api, p, isWeb || dual ? w : undefined)] : tools;
+}
+
+/** Tools that write QA records; a Product insights review saves findings instead. */
+const QA_ONLY = new Set(['save_test_cases', 'update_test_case', 'get_test_cases', 'report_bug', 'write_script', 'run_script', 'check_locator', 'resolve_audit_finding']);
+
+const LEVEL = z.enum(['High', 'Medium', 'Low']);
+const INSIGHT = z.object({
+  code: z.string().optional().describe('Leave out for a new finding (MobPilot numbers it). To change a saved one, send its code, e.g. IMP-003'),
+  kind: z.enum(['recommendation', 'defect', 'clarification']).describe('recommendation = IMP, defect candidate = BUG-C, question for the team = CLAR'),
+  title: z.string().describe('Recommendations: a detailed title saying what to improve and where, e.g. "Show the delivery fee on the cart page before checkout"'),
+  classification: z.enum(['UX_IMPROVEMENT', 'UI_DESIGN_IMPROVEMENT', 'CONTENT_IMPROVEMENT', 'FEATURE_ENHANCEMENT', 'NEW_FEATURE', 'ACCESSIBILITY_IMPROVEMENT', 'TRUST_OR_RESILIENCE_IMPROVEMENT', 'DISCOVERY_HYPOTHESIS']).optional().describe('Recommendations only'),
+  platform: z.string().optional().describe('e.g. "Web (desktop)", "Android app"'),
+  role: z.string().optional(),
+  module: z.string().optional(),
+  screen: z.string().optional().describe('Screen or URL path'),
+  component: z.string().optional().describe('The page component it is about, named as a visitor sees it: "Header navigation", "Hero", "Services grid", "Testimonials", "Contact form", "Footer". Suggestions are grouped by it'),
+  persona: z.string().optional(),
+  userGoal: z.string().optional(),
+  currentBehavior: z.string().describe('What we see now, as you saw it (defects: the actual result; clarifications: the question)'),
+  userProblem: z.string().optional().describe('Why change it: the problem for the user (defects: observed impact; clarifications: why it matters)'),
+  suggestion: z.string().optional().describe('The suggested improvement: a concrete change, not an adjective'),
+  expectedResult: z.string().optional().describe('After the change: how the screen will look and behave, specific enough to picture it'),
+  proposedFlow: z.string().optional().describe('Proposed layout of the component, top to bottom: each block with its content, order, size and style (what the after picture shows), then how the user uses it'),
+  expectedBenefit: z.string().optional().describe('A hypothesis unless data says otherwise'),
+  scopeAlignment: z.enum(['Within Current Scope', 'Outside Current Scope', 'Planned Later Phase', 'Conflicts with Requirement', 'Unknown / No Baseline']).optional(),
+  requirementRefs: z.array(z.string()).optional().describe('e.g. "SOW §3.2"'),
+  priority: z.enum(['P1', 'P2', 'P3', 'Discovery']).optional(),
+  impact: LEVEL.optional(),
+  reach: z.enum(['Broad', 'Role-specific', 'Limited', 'Unknown']).optional(),
+  effort: z.enum(['S', 'M', 'L', 'Unknown']).optional().describe('Preliminary'),
+  confidence: LEVEL.optional().describe('Confidence in the evidence'),
+  quickWin: z.boolean().optional(),
+  risks: z.string().optional().describe('Dependencies, risks and trade-offs'),
+  acceptanceCriteria: z.array(z.string()).optional().describe('Testable, proposed (not approved) criteria'),
+  validation: z.string().optional().describe('How to measure the benefit; no invented baselines'),
+  steps: z.array(z.string()).optional().describe('Defect candidates: steps to see it'),
+  expected: z.string().optional().describe('Defect candidates: expected result and its basis'),
+  evidence: z.array(z.string()).optional().describe('artifactIds of the component as it is now (web_component or screenshot). Left out on a re-save = kept'),
+  conceptEvidence: z.array(z.string()).optional().describe('artifactIds of the after picture (render_concept or web_preview_change). render_concept with `code` attaches it for you. Left out on a re-save = kept'),
+});
+
+function insightTools(api: ApiClient, p: string, web?: string): McpToolDef[] {
+  const tools: McpToolDef[] = [
+    {
+      name: 'save_insights',
+      description: 'Product insights review: save findings (recommendations, defect candidates, clarifications) as you find them. They make up the report the user exports.',
+      inputShape: { insights: z.array(INSIGHT).min(1).max(30) },
+      handler: async (a) => {
+        const r = await api.call<{ saved: { code: string; title: string }[]; unknownEvidence?: string[]; note?: string; missingAfter?: string[] }>('POST', `${p}/insights`, { insights: a.insights });
+        const lines = [`Saved: ${r.saved.map((x) => `${x.code} ${x.title}`).join('; ')}`];
+        if (r.note) lines.push(`${r.note} (${(r.unknownEvidence ?? []).join(', ')})`);
+        if (r.missingAfter?.length) lines.push(`No after picture yet for ${r.missingAfter.join(', ')}: draw each with render_concept (pass its code) before you finish.`);
+        return text(lines.join('\n'));
+      },
+    },
+    {
+      name: 'get_insights',
+      description: 'Product insights review: read the findings of this version saved so far (check before adding, so nothing is duplicated), or of an earlier version to compare.',
+      inputShape: { version: z.number().int().min(1).optional().describe('An earlier version to compare with; default: the version being written now') },
+      handler: async (a) => {
+        const { current } = await api.call<{ current: number }>('GET', `${p}/insights/versions`);
+        const version = typeof a.version === 'number' ? a.version : current;
+        const list = await api.call<Record<string, unknown>[]>('GET', `${p}/insights${version ? `?version=${version}` : ''}`);
+        if (!list.length) return text(version ? `Nothing saved in version ${version} yet.` : 'Nothing saved yet.');
+        if (!list.length) return text('Nothing saved yet.');
+        return text(list.map((i) => {
+          const tags = [String(i['kind']), i['priority'] ? String(i['priority']) : '', i['decision'] !== 'open' ? `team: ${String(i['decision'])}` : ''].filter(Boolean).join(', ');
+          return `${String(i['code'])} [${tags}] ${String(i['title'])}`;
+        }).join('\n'));
+      },
+    },
+    {
+      name: 'save_insight_report',
+      description: 'Product insights review: save the report around the findings: summary, method, strengths, coverage, implementation sequence, limitations. Fields you leave out are kept, so update it as you go.',
+      inputShape: {
+        summary: z.string().optional().describe('Executive summary: purpose, scope, most meaningful opportunities, major risks or limits'),
+        method: z.string().optional().describe('Environment, roles, devices/viewports, requirement baseline, personas, journeys, evidence method'),
+        strengths: z.array(z.string()).optional().describe('Existing experiences worth keeping, from what you saw'),
+        coverage: z.array(z.object({
+          area: z.string().describe('Platform / role / module / page'),
+          status: z.enum(['Explored', 'Partially Explored', 'Not Explored', 'Blocked', 'Not Applicable']),
+          note: z.string().optional(),
+        })).optional().describe('The full inventory: send every area each time'),
+        sequence: z.array(z.object({ stage: z.string(), items: z.array(z.string()) })).optional().describe('e.g. Quick wins / Near-term / Larger initiatives / Discovery, items as "IMP-001 title"'),
+        limitations: z.array(z.string()).optional(),
+      },
+      handler: async (a) => {
+        await api.call('PUT', `${p}/insights/report`, a);
+        return text('Report saved.');
+      },
+    },
+    {
+      name: 'render_concept',
+      description: 'Product insights review: draw the AFTER picture of a suggestion. Write the redesigned component as self-contained HTML + CSS (real text from the product, its fonts and colours from web_component, its images by their full URL); MobPilot renders it with scripts off and saves it as "Proposed concept — not implemented". Pass `code` to attach it to that suggestion. Nothing on the product changes.',
+      inputShape: {
+        html: z.string().max(80_000).describe('Body HTML of the redesigned component only (no <html>/<head>, no scripts: they do not run)'),
+        css: z.string().max(40_000).optional().describe('Its CSS. Use the product\'s font-family, colours, radius and spacing'),
+        width: z.number().int().min(320).max(1920).optional().describe('Canvas width in px: the component\'s width on desktop (default 1280), 390 for a phone'),
+        height: z.number().int().min(200).max(4000).optional().describe('Cut the picture at this height; default: the whole component'),
+        label: z.string().max(160).optional().describe('What it shows, e.g. "Hero with estimate button and proof line"'),
+        code: z.string().optional().describe('Suggestion to attach it to, e.g. IMP-003 (save the suggestion first)'),
+      },
+      handler: async (a) => {
+        const r = await api.call<{ artifact: { id: string }; base64: string; attachedTo: string | null }>('POST', `${p}/insights/concept`, a);
+        const where = r.attachedTo ? ` and attached to ${r.attachedTo}` : ': put it in the suggestion\'s conceptEvidence';
+        return { content: [{ type: 'image', data: r.base64, mimeType: 'image/png' }, { type: 'text', text: `artifactId: ${r.artifact.id} (proposed concept)${where}. Look at the picture: if text is cut, overlaps or does not match your layout, fix the HTML/CSS and render again.` }] };
+      },
+    },
+  ];
+  if (web) {
+    tools.push({
+      name: 'web_component',
+      description: 'Product insights review, web only: the NOW picture of one page component (header, hero, a card grid, a form, the footer…) plus what it is made of: text, headings, links, images and the fonts/colours the browser computed. Use the artifactId as the suggestion\'s evidence and the style facts for render_concept. width 390 shows it as on a phone.',
+      inputShape: {
+        target: z.object({
+          css: z.string().optional().describe('CSS selector of the component, e.g. "header", "main section:nth-of-type(3)", "#testimonials", "footer"'),
+          role: z.string().optional(), name: z.string().optional(), text: z.string().optional(), testId: z.string().optional(), nth: z.number().int().min(0).optional(),
+        }).describe('The component\'s outer element (same targets as web_act)'),
+        width: z.number().int().min(320).max(1920).optional().describe('View the page at this width for the picture, e.g. 390 (phone); default the desktop width'),
+        label: z.string().max(160).optional().describe('Component name, e.g. "Testimonials"'),
+      },
+      handler: async (a) => {
+        const r = await api.call<{ artifact: { id: string }; base64: string; facts: unknown }>('POST', `${web}/component`, a);
+        return { content: [{ type: 'image', data: r.base64, mimeType: 'image/png' }, { type: 'text', text: `artifactId: ${r.artifact.id} (now)` }, outside('page-component', r.facts).content[0]!] };
+      },
+    });
+    tools.push({
+      name: 'web_preview_change',
+      description: 'Product insights review, web only: picture a SMALL change in place (new text, a colour, a spacing fix, one added element). Applies CSS and/or text/HTML edits to the open page in this browser only, takes a screenshot (saved as "Proposed concept — not implemented"), then reloads the page. Nothing on the site changes. For a new layout use render_concept instead. Put the returned artifactId in the suggestion\'s conceptEvidence.',
+      inputShape: {
+        css: z.string().optional().describe('CSS added to the page, e.g. ".cart-total { font-size: 20px }"'),
+        edits: z.array(z.object({
+          selector: z.string().describe('CSS selector of the element'),
+          text: z.string().optional().describe('New text for it'),
+          html: z.string().optional().describe('HTML to add (scripts, forms and event handlers are removed)'),
+          position: z.enum(['replace', 'before', 'after', 'inside-start', 'inside-end']).optional(),
+        })).max(20).optional(),
+        scrollTo: z.string().optional().describe('Selector to scroll into view before the picture'),
+        label: z.string().optional().describe('What the picture shows, e.g. "Cart with delivery fee"'),
+      },
+      handler: async (a) => {
+        const r = await api.call<{ artifact: { id: string }; base64: string; unmatched: string[] }>('POST', `${web}/preview`, a);
+        const note = r.unmatched.length ? `\nNo element matched: ${r.unmatched.join(', ')}. Check the selectors with web_snapshot and try again.` : '';
+        return { content: [{ type: 'image', data: r.base64, mimeType: 'image/png' }, { type: 'text', text: `artifactId: ${r.artifact.id} (proposed concept; the page was reloaded)${note}` }] };
+      },
+    });
   }
   return tools;
 }

@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { createReadStream } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
-import { BUG_CATEGORIES, LIMITS, TEST_CASE_TYPES, hasCompanionWeb, invalidatesResult, isEnvironmentError, modulePlatforms, type BugCategory, type CasePlatform, type ProjectModule, type Run, type TestCase } from '@mobpilot/shared';
+import { BUG_CATEGORIES, CASE_BASIS_LABEL, CASE_PLATFORM_LABEL, LIMITS, TESTCASE_OPTIONAL_TEXT, TEST_CASE_TYPES, casePlatform, hasCompanionWeb, invalidatesResult, isEnvironmentError, modulePlatforms, type BugCategory, type CasePlatform, type ProjectModule, type Run, type TestCase } from '@mobpilot/shared';
 import { exportAppiumProject } from '@mobpilot/appium-runner';
 import { exportPlaywrightProject } from '@mobpilot/web-runner';
 import { fileClickUpTask, fileJiraIssue } from '@mobpilot/integrations';
@@ -14,6 +14,7 @@ import { HttpError, parse } from '../util';
 
 const PRIORITY = z.enum(['Critical', 'High', 'Medium', 'Low']);
 const TC_TYPE = z.enum(TEST_CASE_TYPES);
+const CASE_PLATFORM = z.enum(['app', 'web', 'both']);
 
 export const TestCaseInput = z.object({
   code: z.string().trim().regex(/^TC_[A-Z0-9]+_\d{2,4}$/, 'format TC_<MODULE>_<NNN>').optional(),
@@ -30,8 +31,23 @@ export const TestCaseInput = z.object({
   actual: z.string().max(LIMITS.longText).optional(),
   /** About the module, not the case: recorded on the project the first time (see `recordModules`). */
   moduleName: z.string().trim().max(80).optional(),
-  platform: z.enum(['app', 'web', 'both']).optional(),
+  /** Recorded as the module's platform the first time; kept on the case only when it differs from its module. */
+  platform: CASE_PLATFORM.optional(),
+  submodule: z.string().trim().max(80).optional(),
+  role: z.string().trim().max(60).optional(),
+  phase: z.string().trim().max(40).optional(),
+  release: z.string().trim().max(40).optional(),
+  sowRef: z.string().trim().max(120).optional(),
+  basis: z.enum(['sow', 'recommendation', 'clarification']).optional(),
+  notes: z.string().max(LIMITS.longText).optional(),
 });
+
+/** Empty optional text clears the field instead of storing "". */
+function dropEmpty<T extends Partial<TestCase>>(c: T): T {
+  const out = { ...c };
+  for (const k of TESTCASE_OPTIONAL_TEXT) if (out[k] === '') delete out[k];
+  return out;
+}
 
 // Same codes test cases use (up to 60 characters). Starting with a letter or digit keeps keys like __proto__ out.
 const MODULE_CODE = z.string().regex(/^[A-Za-z0-9][\w .&-]{0,59}$/, 'a module code such as WFAUTH');
@@ -103,6 +119,9 @@ export function nextCode(existing: TestCase[], module: string): string {
   return `TC_${mod}_${String(max + 1).padStart(3, '0')}`;
 }
 
+/** Test-case CSV columns, in the order QA reviews and test-management imports use. */
+export const CSV_HEADER = 'Code,Title,Module,Module name,Submodule,Role,Platform,Phase,Release,SOW Reference,Requirement Classification,Type,Priority,Preconditions,Test Data,Steps,Expected,Status,Actual,Bug ID,Comments';
+
 const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 export function registerQaRoutes(app: FastifyInstance, ctx: ServerContext): void {
@@ -117,14 +136,22 @@ export function registerQaRoutes(app: FastifyInstance, ctx: ServerContext): void
     const project = await store.getProject(req.params.pid);
     const existing = await store.testCases.list(req.params.pid);
     const out: TestCase[] = [];
-    const meta: { module: string; moduleName?: string; platform?: CasePlatform }[] = [];
-    for (const { moduleName, platform, ...c } of cases) {
-      const module = c.module || project.module || 'GEN';
-      if (moduleName || platform) meta.push({ module, moduleName, platform });
+    const moduleOf = (c: { module?: string }): string => c.module || project.module || 'GEN';
+    // Module names and platforms first, so each case can tell whether its own platform differs from its module's.
+    const modules = recordModules(project.modules, cases.filter((c) => c.moduleName || c.platform).map((c) => ({ module: moduleOf(c), moduleName: c.moduleName, platform: c.platform })));
+    if (modules) await store.updateProject(req.params.pid, { modules });
+    const moduleSet = modules ?? project.modules;
+    for (const { moduleName: _n, platform, ...raw } of cases) {
+      const c = dropEmpty(raw);
+      const module = moduleOf(c);
+      const own = moduleSet?.[module]?.platform ?? (project.platform === 'web' ? 'web' : undefined);
+      // A case keeps a platform only when it runs somewhere else than its module (a global or cross-surface case).
+      const casePlatformField = platform && platform !== own ? { platform } : {};
       const dup = c.code ? existing.find((e) => e.code === c.code) : undefined;
       if (dup) {
         out.push(await store.testCases.update(req.params.pid, dup.id, (cur) => {
-          const next = { ...cur, ...c, code: cur.code, module };
+          const { platform: _old, ...base } = cur;
+          const next: TestCase = { ...base, ...(platform ? casePlatformField : cur.platform ? { platform: cur.platform } : {}), ...c, code: cur.code, module };
           // New steps or expectations: the earlier pass/fail was for the old case, so it has to be run again.
           if (!c.status && invalidatesResult(cur, next)) return { ...next, status: 'pending', actual: c.actual };
           return { ...next, status: c.status ?? cur.status };
@@ -132,19 +159,25 @@ export function registerQaRoutes(app: FastifyInstance, ctx: ServerContext): void
         continue;
       }
       const ts = now();
-      const tc: TestCase = { ...c, status: c.status ?? 'pending', id: newId('tc'), projectId: req.params.pid, sessionId, module, code: c.code ?? nextCode(existing, module), createdAt: ts, updatedAt: ts };
+      const tc: TestCase = { ...c, ...casePlatformField, status: c.status ?? 'pending', id: newId('tc'), projectId: req.params.pid, sessionId, module, code: c.code ?? nextCode(existing, module), createdAt: ts, updatedAt: ts };
       existing.push(tc);
       out.push(await store.testCases.put(tc));
     }
-    const modules = recordModules(project.modules, meta);
-    if (modules) await store.updateProject(req.params.pid, { modules });
     ctx.bus.publish({ type: 'testcases.changed', timestamp: now(), projectId: req.params.pid });
     return out;
   });
 
   app.put<{ Params: { pid: string; id: string } }>('/api/v1/projects/:pid/testcases/:id', async (req) => {
-    const { moduleName: _n, platform: _p, ...patch } = parse(TestCaseInput.partial(), req.body);
-    return store.testCases.update(req.params.pid, req.params.id, (c) => ({ ...c, ...patch, code: c.code }));
+    // Here `platform` is the case's own platform; null goes back to the module's. A null requirement clears it.
+    const { moduleName: _n, platform, basis, ...patch } = parse(TestCaseInput.partial().extend({
+      platform: CASE_PLATFORM.nullable().optional(), basis: z.enum(['sow', 'recommendation', 'clarification']).nullable().optional(),
+    }), req.body);
+    return store.testCases.update(req.params.pid, req.params.id, (c) => {
+      const { platform: curPlatform, basis: curBasis, ...rest } = c;
+      const own = platform === undefined ? curPlatform : platform ?? undefined;
+      const b = basis === undefined ? curBasis : basis ?? undefined;
+      return dropEmpty({ ...rest, ...(own ? { platform: own } : {}), ...(b ? { basis: b } : {}), ...patch, code: c.code });
+    });
   });
 
   /** Name modules and say whether they test the app, the web or both (the App / Web tabs). An empty name or a null platform clears it. */
@@ -181,9 +214,11 @@ export function registerQaRoutes(app: FastifyInstance, ctx: ServerContext): void
   });
 
   app.get<{ Params: { pid: string } }>('/api/v1/projects/:pid/testcases.csv', async (req, reply) => {
-    const [rows, project] = await Promise.all([store.testCases.list(req.params.pid), store.getProject(req.params.pid)]);
+    const [rows, project, bugs] = await Promise.all([store.testCases.list(req.params.pid), store.getProject(req.params.pid), store.bugs.list(req.params.pid)]);
     const platforms = modulePlatforms(project, rows);
-    const PLATFORM: Record<CasePlatform, string> = { app: 'App', web: 'Web', both: 'App + web' };
+    // Bug ID: the tracker key once filed (Jira/ClickUp), else MobPilot's id.
+    const bugIds = new Map<string, string[]>();
+    for (const b of bugs) if (b.testCaseCode) bugIds.set(b.testCaseCode, [...(bugIds.get(b.testCaseCode) ?? []), b.external?.id ?? b.id]);
     // Quote every cell, and stop spreadsheet apps from running a cell as a formula: test-case text
     // often contains text copied from the app under test, so a leading = + - @ (or tab/CR) becomes
     // plain text with an apostrophe in front.
@@ -191,8 +226,12 @@ export function registerQaRoutes(app: FastifyInstance, ctx: ServerContext): void
       const s = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
       return `"${s.replace(/"/g, '""')}"`;
     };
-    const csv = ['Code,Title,Module,Module name,Platform,Type,Priority,Preconditions,Steps,Expected,Status,Actual',
-      ...rows.sort((a, b) => a.code.localeCompare(b.code)).map((c) => [c.code, c.title, c.module, project.modules?.[c.module]?.name ?? '', PLATFORM[platforms.get(c.module)?.platform ?? 'app'], c.type, c.priority, c.preconditions, c.steps.map((s, i) => `${i + 1}. ${s}`).join('\n'), c.expected, c.status, c.actual ?? ''].map(q).join(','))].join('\n');
+    const csv = [CSV_HEADER,
+      ...rows.sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true })).map((c) => [
+        c.code, c.title, c.module, project.modules?.[c.module]?.name ?? '', c.submodule ?? '', c.role ?? '', CASE_PLATFORM_LABEL[casePlatform(c, platforms)],
+        c.phase ?? '', c.release ?? '', c.sowRef ?? '', c.basis ? CASE_BASIS_LABEL[c.basis] : '', c.type, c.priority, c.preconditions, c.testData ?? '',
+        c.steps.map((s, i) => `${i + 1}. ${s}`).join('\n'), c.expected, c.status, c.actual ?? '', (bugIds.get(c.code) ?? []).join(', '), c.notes ?? '',
+      ].map(q).join(','))].join('\n');
     return reply.type('text/csv').header('content-disposition', 'attachment; filename="test-cases.csv"').send(csv);
   });
 

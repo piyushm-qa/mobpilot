@@ -23,7 +23,7 @@ const MODE_BRIEF: Record<SessionMode, string> = {
     'and continue into testing and automation unless I say otherwise.',
   explore:
     'EXPLORE & GENERATE. Explore the target module by module, record complete test cases for what you find ' +
-    '(every category in the test-case-writer skill), then generate and run automation scripts and report bugs. ' +
+    '(every category in the test-case-writer section), then generate and run automation scripts and report bugs. ' +
     'Ask me when scope or data is unclear.',
   generate:
     'GENERATE SCRIPTS. Use the existing test cases (see get_context) to write and run automation scripts. ' +
@@ -37,24 +37,29 @@ const MODE_BRIEF: Record<SessionMode, string> = {
     'GENERATE TEST CASES FROM THE DOCUMENTS. I only want test cases now: do not test, run scripts, use a device or ' +
     'report bugs, and do not ask me to approve a plan. Read every attached document in full. Break the scope into ' +
     'modules (features), post the module map in the chat, then write complete test cases module by module following ' +
-    'the test-case-writer skill (every category that applies, no case limit) and save each module as you finish it. ' +
+    'the test-case-writer section (every category that applies, no case limit) and save each module as you finish it. ' +
     'If test cases already exist, read them with get_test_cases and add only what is missing (no duplicates). ' +
     'Ask me (ask_user) only when the documents contradict each other or something blocks you. ' +
     'Finish with a per-module table: cases per category and total.',
+  insights:
+    'PRODUCT INSIGHTS REVIEW. Read the product-insights section of the MobPilot guide first and follow it instead of ' +
+    'the QA workflow: no test cases, scripts or bug reports. Explore the product as its real users would and as a critical, ' +
+    'product-minded reviewer; find what to improve in the existing experience and which new features would be worth adding. ' +
+    'Save every finding with save_insights and keep the report up to date with save_insight_report. Evidence first: ' +
+    'screenshots of what you saw, nothing invented. Finish with a short summary in the chat.',
   security:
-    'SECURITY TESTING. Follow the security-tester skill and load the security-audit skill in guidance mode (its ' +
-    'checklists only: no audit files, no scripts of its own). Test the running app and its web side: login and sessions, ' +
+    'SECURITY TESTING. Follow the security-tester section and the Security section of the QA playbook. ' +
+    'Test the running app and its web side: login and sessions, ' +
     'access between roles and users, data in screens and logs, input handling, the APK build audit, permissions, HTTPS, ' +
     'cookies and headers. Test accounts and dummy data only, nothing destructive. Post your plan in the chat first. ' +
     'Save the checks as Security test cases, record each result, and report a bug only with proof seen twice; ' +
     'list anything unproven as a candidate. Finish with a table: check, result.',
   regenerate:
-    'REGENERATE TEST CASES. Rewrite the existing test cases named below so they match the current documents, ' +
-    'project instructions and app (follow "Regenerating test cases" in the test-case-writer skill). Read them in full with ' +
-    'get_test_cases. Keep each case\'s code: to change one, save it again with the same code; add missing cases without a code. ' +
-    'Do not run tests, record results, set a status or delete anything. For cases that no longer apply, call ' +
-    'suggest_test_case_removal with a reason; I decide. Ask me when the documents and the app disagree. ' +
-    'Finish with a short summary: updated, added, suggested for removal, unchanged.',
+    'REGENERATE TEST CASES. The old test cases in scope (below) were deleted when I clicked Regenerate. Write a complete ' +
+    'new set from the current documents, project instructions and app (follow "Regenerating test cases" in the ' +
+    'test-case-writer section). Save every case without a code, so they are numbered from 001 again. ' +
+    'Do not run tests, record results or set a status. Ask me when the documents and the app disagree. ' +
+    'Finish with a short summary: how many cases per module, and anything you could not cover.',
 };
 
 /** Keeps the opening prompt compact; long project texts stay fully available via get_context. */
@@ -73,7 +78,7 @@ export function buildRunPrompt(c: PromptContext): string {
       + 'write web cases (module by module, as usual) and note in your summary which checks also need the app later.'
     : p.platform === 'android'
     ? `Android app ${p.appPackage ?? '(package not set — ask me)'}${c.deviceId ? ` on device ${c.deviceId}` : ' (no device selected — ask me to connect one)'}`
-      + (urls.length ? ` + web: ${urlList} (same backend — test the app and the web side together; see "App + web panel" in the workflow skill; the browser opens the first URL, web_goto opens the others)` : '')
+      + (urls.length ? ` + web: ${urlList} (same backend — test the app and the web side together; see "App + web panel" in the mobpilot-qa-workflow section; the browser opens the first URL, web_goto opens the others)` : '')
     : `Website ${p.startUrl ?? '(URL not set — ask me)'}${urls.length > 1 ? ` (other URLs: ${urls.slice(1).map((u) => `${projectUrlName(u)} ${u.url}`).join('; ')})` : ''}`;
   const docs = c.docs.length
     ? c.docs.map((d) => `- ${d.name} (${d.kind}) → ${d.textPath ?? d.path}`).join('\n')
@@ -92,7 +97,7 @@ export function buildRunPrompt(c: PromptContext): string {
     p.agentInstructions.trim() ? `\n## Project instructions\n${clip(p.agentInstructions.trim(), 12_000, 'the rest is in get_context → project.agentInstructions — read it before acting')}` : '',
     c.goal.trim() ? `\n## My request\n${c.goal.trim()}` : '',
     '',
-    'Start by loading the mobpilot-qa-workflow skill and calling get_context.',
+    'Start by reading the mobpilot-qa-workflow section of the MobPilot guide (offset and limit in CLAUDE.md) and calling get_context.',
   ];
   return lines.filter((l) => l !== '').join('\n').replace(/\n- Documents:\n/, '\n- Documents:\n');
 }

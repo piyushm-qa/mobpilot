@@ -2,7 +2,7 @@
   "name": "mobpilot",
   "version": "0.1.0",
   "private": true,
-  "workspaces": ["packages/*", "apps/*"],
+  "workspaces": ["packages/*", "apps/desktop", "apps/cloud-api"],
   "scripts": {
     "dev": "npm -w mobpilot-desktop run dev",
     "build": "npm -w @mobpilot/mcp-server run build && npm -w mobpilot-desktop run build",

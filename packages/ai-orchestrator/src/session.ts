@@ -15,9 +15,9 @@ export interface AgentConfig {
   mcpRuntimeCommand?: string;
   /** Base env for the MCP server (API url + token + ELECTRON_RUN_AS_NODE). */
   mcpEnv: Record<string, string>;
-  /** Agent cwd; bundled skills are provisioned here. */
+  /** Agent cwd; the guides are provisioned here. */
   workspaceDir: string;
-  /** General QA skills shipped with the app, copied into the workspace next to the built-in ones. */
+  /** Folder holding the QA playbook shipped with the app (qa-playbook/SKILL.md). */
   extraSkillsDir?: string;
   model?: string;
 }
@@ -42,7 +42,7 @@ export function encodeUserMessage(content: string): string {
   return JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n';
 }
 
-/** Starts an interactive Claude session with the MobPilot MCP server and skills. */
+/** Starts an interactive Claude session with the MobPilot MCP server and guides. */
 export async function startAgent(
   config: AgentConfig,
   opts: StartOptions,

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowUp, Bot, Brain, Bug, Camera, Check, CheckCircle2, ChevronRight, Circle, ClipboardList, Code2, Compass, FileText, Hand, Keyboard, ListChecks,
   Loader2, MessageSquare, MousePointerClick, Play, Plus, ScanSearch, Smartphone, Sparkles, Square, Trash2, Wand2, XCircle, Globe, HelpCircle, ShieldCheck,
@@ -13,14 +13,18 @@ import { Badge, Button, EmptyState, FieldError, IconButton, Spinner, StatusDot, 
 import { Markdown } from '../../ui/Markdown';
 import { DocsPanel } from '../projects/DocsPanel';
 import { EvidenceStrip, HighlightedShot, ShotLightbox } from '../qa/Evidence';
+import { Composer, SESSION_STATUS_LABEL as STATUS_LABEL, SESSION_STATUS_TONE as STATUS_TONE } from './Composer';
 import { useSession, type Item } from './useSession';
 import { useStudio } from './state';
 
-const STATUS_TONE: Record<SessionStatus, Tone> = { running: 'accent', waiting: 'warning', done: 'success', error: 'danger', stopped: 'neutral' };
-const STATUS_LABEL: Record<SessionStatus, string> = { running: 'Working', waiting: 'Needs your input', done: 'Done', error: 'Error', stopped: 'Stopped' };
 
-export function AgentPanel({ project }: { project: Project }) {
-  const { sessionId, setSession } = useApp();
+/** Which session the panel shows. Studio uses the app-wide one; a page hosting its own Studio (a review) passes its own. */
+export interface SessionChoice { id: string | null; set: (id: string | null) => void }
+
+export function AgentPanel({ project, session }: { project: Project; session?: SessionChoice }) {
+  const app = useApp();
+  const sessionId = session ? session.id : app.sessionId;
+  const setSession = session ? session.set : app.setSession;
   const sessions = useSessions(project.id);
   const [creating, setCreating] = useState(false);
   const showNew = creating || !sessionId;
@@ -28,7 +32,7 @@ export function AgentPanel({ project }: { project: Project }) {
   return (
     <div className="grid h-full min-h-0 grid-cols-[220px_1fr]">
       <SessionList project={project} sessions={sessions.data ?? []} loading={sessions.loading} activeId={showNew ? null : sessionId}
-        onNew={() => setCreating(true)} onPick={(id) => { setCreating(false); setSession(id); }} />
+        onNew={() => setCreating(true)} onPick={(id) => { setCreating(false); setSession(id); }} onCleared={() => setSession(null)} />
       <div className="min-h-0 min-w-0">
         {showNew
           ? <NewSession project={project} hasSessions={(sessions.data ?? []).length > 0} onCancel={sessionId ? () => setCreating(false) : undefined}
@@ -41,11 +45,11 @@ export function AgentPanel({ project }: { project: Project }) {
 
 // ─── Session list ───────────────────────────────────────────────────────────
 
-function SessionList({ project, sessions, loading, activeId, onNew, onPick }: { project: Project; sessions: SessionRow[]; loading: boolean; activeId: string | null; onNew: () => void; onPick: (id: string) => void }) {
+function SessionList({ project, sessions, loading, activeId, onNew, onPick, onCleared }: { project: Project; sessions: SessionRow[]; loading: boolean; activeId: string | null; onNew: () => void; onPick: (id: string) => void; onCleared: () => void }) {
   const remove = async (s: SessionRow) => {
     if (!(await confirmDialog({ title: 'Delete this session?', body: 'The conversation is removed. Test cases, scripts and bugs it created are kept.', danger: true, confirmLabel: 'Delete' }))) return;
     await del(`/projects/${project.id}/sessions/${s.id}`).catch((e) => toast.error(e));
-    if (useApp.getState().sessionId === s.id) useApp.getState().setSession(null);
+    if (activeId === s.id) onCleared();
     invalidate(keys.sessions(project.id));
   };
   return (
@@ -72,7 +76,7 @@ function SessionList({ project, sessions, loading, activeId, onNew, onPick }: { 
 // ─── New session ────────────────────────────────────────────────────────────
 
 /** Sessions started from other pages (Test cases), not offered in the new-session picker. */
-const OTHER_MODES: Partial<Record<SessionMode, string>> = { testcases: 'Test cases', regenerate: 'Regenerate' };
+const OTHER_MODES: Partial<Record<SessionMode, string>> = { testcases: 'Test cases', regenerate: 'Regenerate', insights: 'Product insights' };
 const MODES: { mode: SessionMode; title: string; short: string; body: string; icon: ReactNode }[] = [
   { mode: 'kickoff', title: 'Kickoff & test plan', short: 'Kickoff', icon: <ClipboardList size={17} />, body: 'Reads your documents, asks clarifying questions, proposes a test plan for approval, then executes it.' },
   { mode: 'explore', title: 'Explore & generate', short: 'Explore', icon: <Compass size={17} />, body: 'Explores the app, records test cases, generates and runs automation scripts and reports bugs.' },
@@ -251,7 +255,8 @@ function Conversation({ project, sessionId }: { project: Project; sessionId: str
   );
 }
 
-function ItemView({ it, projectId, sessionLive }: { it: Item; projectId: string; sessionLive: boolean }) {
+/** Memoized: the streamed reply re-renders the conversation many times a second, the finished items don't change. */
+const ItemView = memo(function ItemView({ it, projectId, sessionLive }: { it: Item; projectId: string; sessionLive: boolean }) {
   switch (it.t) {
     case 'user':
       return (
@@ -283,7 +288,7 @@ function ItemView({ it, projectId, sessionLive }: { it: Item; projectId: string;
     case 'entity':
       return null;
   }
-}
+});
 
 function Collapsible({ icon, title, meta, children, tone, defaultOpen }: { icon: ReactNode; title: ReactNode; meta?: ReactNode; children: ReactNode; tone?: 'muted' | 'error'; defaultOpen?: boolean }) {
   const [open, setOpen] = useState(!!defaultOpen);
@@ -616,40 +621,3 @@ function TodoStrip({ todos }: { todos: { content: string; status: string; active
   );
 }
 
-function Composer({ projectId, sessionId, status }: { projectId: string; sessionId: string; status?: SessionStatus }) {
-  const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
-  const ta = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    const el = ta.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(200, el.scrollHeight)}px`;
-  }, [text]);
-
-  const send = async () => {
-    const t = text.trim();
-    if (!t) return;
-    if (t.length > LIMITS.message) { toast('error', 'Message too long', `Max ${LIMITS.message.toLocaleString()} characters. Upload long documents under the project's Documents and ask the agent to read them.`); return; }
-    setBusy(true);
-    try { await post(`/projects/${projectId}/sessions/${sessionId}/messages`, { text: t }); setText(''); }
-    catch (e) { toast.error(e, 'Message not sent'); } finally { setBusy(false); }
-  };
-  const placeholder = status === 'waiting' ? 'Answer the question above, or type a message…'
-    : status === 'running' ? 'Add guidance while the agent works…'
-      : 'Continue the conversation: ask for more tests, a fix, a re-run…';
-  return (
-    <div className="border-t border-line bg-surface-1 px-4 py-3">
-      <div className="mx-auto flex max-w-[820px] items-end gap-2 rounded-xl border border-line-strong bg-bg px-3 py-2 focus-within:border-accent focus-within:ring-2 focus-within:ring-[var(--ring)]">
-        <textarea ref={ta} rows={1} value={text} onChange={(e) => setText(e.target.value)} placeholder={placeholder}
-          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }}
-          className="max-h-[200px] min-h-[22px] flex-1 resize-none bg-transparent text-[13px] leading-relaxed outline-none placeholder:text-fg-3" />
-        <button type="button" disabled={!text.trim() || busy} onClick={() => void send()} aria-label="Send"
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent text-white transition-opacity disabled:opacity-30">
-          {busy ? <Loader2 size={14} className="animate-spin" /> : <ArrowUp size={15} />}
-        </button>
-      </div>
-      <div className="mx-auto mt-1.5 max-w-[820px] text-[11px] text-fg-3">Enter to send · Shift+Enter for a new line</div>
-    </div>
-  );
-}

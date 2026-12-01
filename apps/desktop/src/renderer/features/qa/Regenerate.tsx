@@ -1,15 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, CheckCircle2, FileText, Loader2, RefreshCw, RotateCcw, Sparkles, Square } from 'lucide-react';
-import { hasAppAndWeb, type Project, type ProjectDoc, type RegenerationView, type TestCase, type TestCaseContentField } from '@mobpilot/shared';
+import { ArrowRight, CheckCircle2, FileText, Loader2, MessageCircleQuestion, RefreshCw, RotateCcw, Sparkles, Square } from 'lucide-react';
+import { type Project, type ProjectDoc, type RegenerationView, type TestCase } from '@mobpilot/shared';
 import { post } from '../../lib/api';
 import { keys, type GenerationView } from '../../lib/data';
+import { cx } from '../../lib/format';
 import { invalidate } from '../../lib/query';
 import { useApp } from '../../store/app';
 import { Badge, Button, Dialog, ErrorNote, Field, Select, Textarea, confirmDialog, toast } from '../../ui';
-
-const FIELD_LABEL: Record<TestCaseContentField, string> = {
-  title: 'Title', module: 'Module', type: 'Type', priority: 'Priority', preconditions: 'Preconditions', testData: 'Test data', steps: 'Steps', expected: 'Expected result',
-};
 
 const refresh = (pid: string): void => {
   invalidate(keys.regeneration(pid)); invalidate(keys.testCases(pid)); invalidate(keys.summary(pid)); invalidate(keys.sessions(pid));
@@ -39,14 +36,14 @@ export function RegenerateDialog({ project, cases, open, onClose }: { project: P
         deviceId: project.platform === 'android' && deviceId ? deviceId : undefined,
       });
       refresh(project.id);
-      toast('success', 'Regeneration started', 'The agent is updating your test cases. You can follow it in Studio.');
+      toast('success', 'Regeneration started', 'The old test cases were deleted and the agent is writing new ones. You can follow it in Studio.');
       setInstructions(''); onClose();
     } catch (e) { setError(e); } finally { setBusy(false); }
   };
 
   return (
     <Dialog open={open} onClose={onClose} width={600} title="Regenerate test cases"
-      description="The agent rewrites the test cases from your documents, project instructions and the app, so they match how the app works now.">
+      description="The current test cases are deleted and the agent writes a new set from your documents, project instructions and the app.">
       <div className="space-y-4">
         <Field label="Which test cases" required>
           <Select value={module} onChange={(e) => setModule(e.target.value)} aria-label="Which test cases">
@@ -61,18 +58,19 @@ export function RegenerateDialog({ project, cases, open, onClose }: { project: P
         <div className="rounded-lg border border-line bg-surface-1 p-3 text-[12.5px] text-fg-2">
           <div className="mb-1.5 font-medium text-fg">What happens</div>
           <ul className="list-disc space-y-1 pl-4">
-            <li>A copy of the {inScope.length} current case{inScope.length === 1 ? '' : 's'} is kept, so you can restore it.</li>
-            <li>Existing cases keep their codes. Missing cases are added with new codes.</li>
-            <li>A case whose steps or expected result change goes back to <b>Pending</b>
-              {withResult > 0 ? ` (${withResult} of these have a pass/fail result today)` : ''}: the old result was for the old version.</li>
-            <li>Nothing is deleted. Cases that no longer apply are only suggested, and you decide in the review.</li>
+            <li>The {inScope.length} current case{inScope.length === 1 ? '' : 's'}{module ? ` in ${module}` : ''} {inScope.length === 1 ? 'is' : 'are'} <b>deleted</b> as soon as you start
+              {withResult > 0 ? `, with their results (${withResult} have a pass/fail result today)` : ''}.</li>
+            <li>The agent writes a new set, numbered from 001 again ({module ? `TC_${module}_001` : 'TC_<MODULE>_001'}, …). A bug or script that names an old code will point to the new case with that code.</li>
+            <li>Until you finish the review, a copy of the old cases is kept: <b>Restore</b> brings them back and removes the new set.</li>
             <li>The agent may ask you questions in Studio while it works.</li>
           </ul>
         </div>
         <ErrorNote error={error} />
         <div className="flex items-center justify-end gap-2 pt-1">
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="primary" icon={<RefreshCw size={14} />} loading={busy} disabled={!inScope.length} onClick={() => void start()}>Start regeneration</Button>
+          <Button variant="danger" icon={<RefreshCw size={14} />} loading={busy} disabled={!inScope.length} onClick={() => void start()}>
+            Delete {inScope.length} and regenerate
+          </Button>
         </div>
       </div>
     </Dialog>
@@ -86,54 +84,60 @@ export function RegenerationBanner({ project, view, onReview }: { project: Proje
   const { regeneration: r, session, diff } = view;
   // session.live = the agent is working (also after a reply from Studio during the review).
   const working = r.state === 'running' || session.live;
+  const waiting = session.status === 'waiting';
   const scope = r.module ? `module ${r.module}` : 'all modules';
   const stop = async (): Promise<void> => {
     setBusy(true);
     await post(`/projects/${project.id}/sessions/${session.id}/stop`).catch((e) => toast.error(e));
     refresh(project.id); setBusy(false);
   };
-  const counts = `${diff.updated.length} updated · ${diff.added.length} added · ${diff.obsolete.length} suggested for removal · ${diff.unchanged} unchanged`;
+  const counts = `${diff.added.length} new written · ${diff.deleted.length} old deleted`;
 
   return (
-    <div role="status" className="flex flex-wrap items-center gap-3 border-b border-line bg-accent/5 px-6 py-2.5 text-[12.5px]">
-      {working ? <Loader2 size={15} className="animate-spin text-accent" /> : <CheckCircle2 size={15} className="text-success" />}
+    <div role="status" className={cx('flex flex-wrap items-center gap-3 border-b border-line px-6 py-2.5 text-[12.5px]', waiting ? 'bg-warning/10' : 'bg-accent/5')}>
+      {waiting ? <MessageCircleQuestion size={15} className="text-warning" /> : working ? <Loader2 size={15} className="animate-spin text-accent" /> : <CheckCircle2 size={15} className="text-success" />}
       <div className="min-w-0 flex-1">
         <div className="font-medium">
           {working
-            ? session.status === 'waiting' ? `Regenerating ${scope}: the agent is waiting for your answer` : `Regenerating ${scope}…`
-            : `Regeneration of ${scope} finished${session.status === 'stopped' ? ' (stopped)' : session.status === 'error' ? ' with an error' : ''}. Review the changes.`}
+            ? waiting ? `Waiting for your response in Studio: regenerating ${scope} is paused until you answer` : `Regenerating ${scope}…`
+            : `Regeneration of ${scope} finished${session.status === 'stopped' ? ' (stopped)' : session.status === 'error' ? ' with an error' : ''}. Review the new test cases.`}
         </div>
         <div className="text-fg-3">{counts}</div>
       </div>
-      <Button size="sm" variant="ghost" icon={<ArrowRight size={13} />} onClick={() => go('studio', { sessionId: session.id })}>
-        {session.status === 'waiting' ? 'Answer in Studio' : 'Open in Studio'}
+      <Button size="sm" variant={waiting ? 'primary' : 'ghost'} icon={<ArrowRight size={13} />} onClick={() => go('studio', { sessionId: session.id })}>
+        {waiting ? 'Answer in Studio' : 'Open in Studio'}
       </Button>
       {working && <Button size="sm" icon={<Square size={12} />} loading={busy} onClick={() => void stop()}>Stop</Button>}
-      {!working && <Button size="sm" variant="primary" onClick={onReview}>Review changes</Button>}
+      {!working && <Button size="sm" variant="primary" onClick={onReview}>Review</Button>}
     </div>
   );
 }
 
-/** Step 3: what changed, then keep (optionally removing suggested cases) or restore the copy. */
+/** Step 3: the new set and the deleted old cases, then keep the new set or restore the old one. */
 export function RegenerationReview({ project, view, open, onClose }: { project: Project; view: RegenerationView; open: boolean; onClose: () => void }) {
   const { regeneration: r, diff, session } = view;
-  const [remove, setRemove] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<'keep' | 'restore' | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const toggle = (code: string): void => setRemove((s) => { const n = new Set(s); if (n.has(code)) n.delete(code); else n.add(code); return n; });
+  const [showOld, setShowOld] = useState(false);
+  const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
 
   const keep = async (): Promise<void> => {
-    if (remove.size && !(await confirmDialog({ title: `Delete ${remove.size} test case${remove.size > 1 ? 's' : ''}?`, body: [...remove].join(', '), danger: true, confirmLabel: 'Keep changes and delete' }))) return;
+    const ok = await confirmDialog({
+      title: 'Keep the new test cases?',
+      body: `The ${plural(diff.deleted.length, 'old case')} cannot be restored after this.`,
+      confirmLabel: 'Keep new test cases',
+    });
+    if (!ok) return;
     setBusy('keep'); setError(null);
     try {
-      await post(`/projects/${project.id}/testcases/regeneration/${r.id}/keep`, { remove: [...remove] });
-      refresh(project.id); toast('success', 'Regenerated test cases kept'); onClose();
+      await post(`/projects/${project.id}/testcases/regeneration/${r.id}/keep`, {});
+      refresh(project.id); toast('success', 'New test cases kept'); onClose();
     } catch (e) { setError(e); } finally { setBusy(null); }
   };
   const restore = async (): Promise<void> => {
     const ok = await confirmDialog({
       title: 'Restore the previous test cases?',
-      body: `The ${r.total} case${r.total === 1 ? '' : 's'} go back exactly as they were before the regeneration, and the ${diff.added.length} added case${diff.added.length === 1 ? ' is' : 's are'} deleted.${session.live ? ' The agent is stopped first.' : ''}`,
+      body: `The ${plural(r.total, 'old case')} come back exactly as they were before the regeneration, and the ${plural(diff.added.length, 'new case')} ${diff.added.length === 1 ? 'is' : 'are'} deleted.${session.live ? ' The agent is stopped first.' : ''}`,
       danger: true, confirmLabel: 'Restore',
     });
     if (!ok) return;
@@ -146,29 +150,13 @@ export function RegenerationReview({ project, view, open, onClose }: { project: 
 
   return (
     <Dialog open={open} onClose={onClose} width={820} title="Review regenerated test cases"
-      description={`${diff.updated.length} updated · ${diff.added.length} added · ${diff.obsolete.length} suggested for removal · ${diff.unchanged} unchanged`}>
+      description={`${plural(diff.added.length, 'new test case')} written · ${diff.deleted.length} old deleted`}>
       <div className="max-h-[62vh] space-y-5 overflow-y-auto pr-1">
-        {diff.updated.length + diff.added.length + diff.obsolete.length + diff.removed.length === 0 && (
-          <p className="text-[12.5px] text-fg-2">The agent did not change any test case.</p>
-        )}
-        {diff.updated.length > 0 && (
-          <Section title="Updated" count={diff.updated.length}>
-            {diff.updated.map(({ before, after, fields }) => (
-              <div key={after.id} className="rounded-lg border border-line p-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-[12px] text-fg-2">{after.code}</span>
-                  <span className="font-medium">{after.title}</span>
-                  {before.status !== after.status && <Badge tone="info" className="ml-auto capitalize">{before.status} → {after.status}</Badge>}
-                </div>
-                <div className="mt-2 space-y-1.5 text-[12px]">
-                  {fields.map((f) => <Change key={f} label={FIELD_LABEL[f]} before={before[f]} after={after[f]} />)}
-                </div>
-              </div>
-            ))}
-          </Section>
+        {diff.added.length === 0 && (
+          <p className="text-[12.5px] text-fg-2">The agent did not write any test case. Restore brings the old ones back.</p>
         )}
         {diff.added.length > 0 && (
-          <Section title="Added" count={diff.added.length}>
+          <Section title="New test cases" count={diff.added.length}>
             {diff.added.map((c) => (
               <div key={c.id} className="flex items-center gap-2 rounded-lg border border-line px-3 py-2">
                 <Badge tone="success">New</Badge><span className="font-mono text-[12px] text-fg-2">{c.code}</span><span className="line-clamp-1">{c.title}</span>
@@ -176,22 +164,12 @@ export function RegenerationReview({ project, view, open, onClose }: { project: 
             ))}
           </Section>
         )}
-        {diff.obsolete.length > 0 && (
-          <Section title="Suggested for removal" count={diff.obsolete.length} hint="Tick the ones to delete when you keep the changes. Unticked cases stay.">
-            {diff.obsolete.map(({ testCase: c, reason }) => (
-              <label key={c.id} className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-line px-3 py-2">
-                <input type="checkbox" className="mt-0.5" checked={remove.has(c.code)} onChange={() => toggle(c.code)} aria-label={`Delete ${c.code}`} />
-                <div className="min-w-0">
-                  <div><span className="font-mono text-[12px] text-fg-2">{c.code}</span> <span className="font-medium">{c.title}</span></div>
-                  <div className="text-[12px] text-fg-3">{reason}</div>
-                </div>
-              </label>
+        {diff.deleted.length > 0 && (
+          <Section title="Old test cases (deleted)" count={diff.deleted.length} hint="Restore brings these back and removes the new set. After Keep they are gone.">
+            <Button size="sm" variant="ghost" onClick={() => setShowOld(!showOld)}>{showOld ? 'Hide old cases' : 'Show old cases'}</Button>
+            {showOld && diff.deleted.map((c) => (
+              <div key={c.id} className="px-1 text-[12px] text-fg-2"><span className="font-mono">{c.code}</span> {c.title}</div>
             ))}
-          </Section>
-        )}
-        {diff.removed.length > 0 && (
-          <Section title="Deleted since the regeneration started" count={diff.removed.length} hint="Restore brings these back.">
-            {diff.removed.map((c) => <div key={c.id} className="px-1 text-[12px] text-fg-2"><span className="font-mono">{c.code}</span> {c.title}</div>)}
           </Section>
         )}
       </div>
@@ -200,9 +178,8 @@ export function RegenerationReview({ project, view, open, onClose }: { project: 
         <Button variant="danger" icon={<RotateCcw size={14} />} loading={busy === 'restore'} disabled={!!busy} onClick={() => void restore()}>Restore previous version</Button>
         <div className="flex-1" />
         <Button variant="ghost" onClick={onClose}>Later</Button>
-        <Button variant="primary" loading={busy === 'keep'} disabled={!!busy || session.live} onClick={() => void keep()}>
-          {remove.size ? `Keep changes, delete ${remove.size}` : 'Keep changes'}
-        </Button>
+        <Button variant="primary" loading={busy === 'keep'} disabled={!!busy || session.live || diff.added.length === 0} onClick={() => void keep()}
+          title={diff.added.length === 0 ? 'There is no new test case to keep' : undefined}>Keep new test cases</Button>
       </div>
     </Dialog>
   );
@@ -218,28 +195,15 @@ function Section({ title, count, hint, children }: { title: string; count: numbe
   );
 }
 
-const show = (v: unknown): string => (Array.isArray(v) ? v.map((s, i) => `${i + 1}. ${String(s)}`).join('\n') : String(v ?? '')) || '—';
-
-function Change({ label, before, after }: { label: string; before: unknown; after: unknown }) {
-  return (
-    <div className="grid grid-cols-[110px_1fr_1fr] gap-2">
-      <span className="text-fg-3">{label}</span>
-      <span className="whitespace-pre-wrap text-danger/90 line-through decoration-danger/40">{show(before)}</span>
-      <span className="whitespace-pre-wrap text-success">{show(after)}</span>
-    </div>
-  );
-}
-
 // ─── Generate test cases from the scope documents ──────────────────────────
 
 /** Start: which documents are used, an optional focus, and what the agent will (and won't) do. */
 export function GenerateDialog({ project, docs, existing, open, onClose, platform: initial }: {
   project: Project; docs: ProjectDoc[]; existing: number; open: boolean; onClose: () => void;
-  /** The tab the user is on: App or Web preselects that side. */
+  /** The tab the user is on: Mobile or Web preselects that side. */
   platform?: 'app' | 'web';
 }) {
   const [notes, setNotes] = useState('');
-  const split = hasAppAndWeb(project);
   const [platform, setPlatform] = useState<'all' | 'app' | 'web'>(initial ?? 'all');
   useEffect(() => { if (open) setPlatform(initial ?? 'all'); }, [open, initial]);
   const [busy, setBusy] = useState(false);
@@ -247,7 +211,7 @@ export function GenerateDialog({ project, docs, existing, open, onClose, platfor
   const start = async (): Promise<void> => {
     setBusy(true); setError(null);
     try {
-      await post(`/projects/${project.id}/testcases/generate`, { instructions: notes.trim() || undefined, platform: split && platform !== 'all' ? platform : undefined });
+      await post(`/projects/${project.id}/testcases/generate`, { instructions: notes.trim() || undefined, platform: platform !== 'all' ? platform : undefined });
       invalidate(keys.generation(project.id)); invalidate(keys.sessions(project.id));
       toast('success', 'Generating test cases', 'They appear here module by module as the agent saves them.');
       setNotes(''); onClose();
@@ -266,15 +230,13 @@ export function GenerateDialog({ project, docs, existing, open, onClose, platfor
             ))}
           </ul>
         </div>
-        {split && (
-          <Field label="Write cases for">
-            <Select value={platform} onChange={(e) => setPlatform(e.target.value as 'all' | 'app' | 'web')} aria-label="Write cases for">
-              <option value="all">App and web (separate modules for each)</option>
-              <option value="app">App only</option>
-              <option value="web">Web only (web version and admin panel)</option>
-            </Select>
-          </Field>
-        )}
+        <Field label="Write cases for" hint="When the documents cover a mobile app and a website, each gets its own modules and shows on the Mobile or Web tab.">
+          <Select value={platform} onChange={(e) => setPlatform(e.target.value as 'all' | 'app' | 'web')} aria-label="Write cases for">
+            <option value="all">Everything in the documents (mobile and web as separate modules)</option>
+            <option value="app">Mobile app only</option>
+            <option value="web">Web only (website, portals, admin panel)</option>
+          </Select>
+        </Field>
         <Field label="Anything to focus on?" hint="A module to start with, test data to use, rules the documents don't mention…">
           <Textarea rows={3} value={notes} maxLength={4000} onChange={(e) => setNotes(e.target.value)} placeholder="Start with Login and Registration. Test OTP is 123456." />
         </Field>
@@ -282,7 +244,8 @@ export function GenerateDialog({ project, docs, existing, open, onClose, platfor
           <div className="mb-1.5 font-medium text-fg">What happens</div>
           <ul className="list-disc space-y-1 pl-4">
             <li>The agent splits the scope into modules (features) and shows the module map in Studio.</li>
-            <li>For each module it writes every kind of case: positive, negative, boundary, edge, UI, spelling and text, usability, security, accessibility and more.</li>
+            <li>For each module it writes the cases the requirements need (positive, negative, boundary, edge, UI, text, security…), nothing the documents don't cover.</li>
+            <li>Each case gets its SOW section, phase, role and whether it is confirmed by the SOW, a QA recommendation or needs clarification.</li>
             <li>Cases are saved module by module and appear here as they are saved.</li>
             {existing > 0 && <li>Your {existing} existing case{existing === 1 ? ' is' : 's are'} kept; only missing ones are added.</li>}
             <li>Nothing is tested and no bugs are filed. It asks you only if the documents contradict each other.</li>
@@ -309,13 +272,13 @@ export function GenerationBanner({ project, view }: { project: Project; view: Ge
   };
   const waiting = view.session.status === 'waiting';
   return (
-    <div role="status" className="flex flex-wrap items-center gap-3 border-b border-line bg-accent/5 px-6 py-2.5 text-[12.5px]">
-      <Loader2 size={15} className="animate-spin text-accent" />
+    <div role="status" className={cx('flex flex-wrap items-center gap-3 border-b border-line px-6 py-2.5 text-[12.5px]', waiting ? 'bg-warning/10' : 'bg-accent/5')}>
+      {waiting ? <MessageCircleQuestion size={15} className="text-warning" /> : <Loader2 size={15} className="animate-spin text-accent" />}
       <div className="min-w-0 flex-1">
-        <div className="font-medium">{waiting ? 'Generating test cases: the agent is waiting for your answer' : 'Generating test cases from your documents…'}</div>
+        <div className="font-medium">{waiting ? 'Waiting for your response in Studio: writing test cases is paused until you answer' : 'Generating test cases from your documents…'}</div>
         <div className="text-fg-3">{view.saved} saved so far</div>
       </div>
-      <Button size="sm" variant="ghost" icon={<ArrowRight size={13} />} onClick={() => go('studio', { sessionId: view.session.id })}>
+      <Button size="sm" variant={waiting ? 'primary' : 'ghost'} icon={<ArrowRight size={13} />} onClick={() => go('studio', { sessionId: view.session.id })}>
         {waiting ? 'Answer in Studio' : 'Open in Studio'}
       </Button>
       <Button size="sm" icon={<Square size={12} />} loading={busy} onClick={() => void stop()}>Stop</Button>

@@ -32,11 +32,11 @@ describe('rate limits', () => {
   });
 });
 
-describe('security-tester skill', () => {
-  it('ships with MobPilot and builds on security-audit in guidance mode only', async () => {
+describe('security-tester section', () => {
+  it('ships with MobPilot and builds on the playbook Security section', async () => {
     const { SKILLS } = await import('./skills');
     const s = SKILLS.find((k) => k.name === 'security-tester')!;
-    expect(s.body).toContain('Load the **security-audit** skill and use it in **guidance mode only**');
+    expect(s.body).toContain('Read the **Security** section of the QA playbook');
     expect(s.body).toContain('Evidence before a bug');
     expect(WORKSPACE_CLAUDE_MD).toContain('locator-healer, security-tester');
   });

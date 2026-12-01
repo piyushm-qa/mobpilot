@@ -106,7 +106,7 @@ function AgentSection() {
   const dirty = bin !== (settings?.claudeBin ?? '') || model !== (settings?.agentModel ?? '') || port !== String(settings?.appiumPort ?? 4723);
   return (
     <>
-      <H title="Agent" body="MobPilot runs the Claude Code CLI as its QA agent, with bundled skills and the MobPilot MCP tools." />
+      <H title="Agent" body="MobPilot runs the Claude Code CLI as its QA agent, with built-in QA guides and the MobPilot MCP tools." />
       <Card className="space-y-4 p-5">
         <Field label="Claude Code executable" hint="Leave empty to use `claude` from PATH. Sign in once in a terminal with `claude`, then /login."><Input value={bin} onChange={(e) => setBin(e.target.value)} placeholder="claude" className="font-mono" /></Field>
         <Field label="Model" hint="Optional model alias or id passed to --model (e.g. opus, sonnet). Empty uses your Claude Code default."><Input value={model} onChange={(e) => setModel(e.target.value)} placeholder="default" className="font-mono" /></Field>
@@ -129,16 +129,32 @@ function IntegrationsSection() {
   const s = useSettings().data;
   return (
     <>
-      <H title="Integrations" body="File bugs straight into your tracker with steps, environment and screenshots attached. Tokens are encrypted with the OS keychain." />
+      <H title="Integrations" body="File bugs straight into your tracker with steps, environment and screenshots attached, and set up voice input. Tokens and keys are encrypted with the OS keychain." />
       <div className="space-y-4">
         <JiraCard s={s} />
         <ClickUpCard s={s} />
+        <VoiceCard s={s} />
       </div>
     </>
   );
 }
 
-function SecretInput({ name, has, label }: { name: 'jiraToken' | 'clickupToken'; has?: boolean; label: string }) {
+/** Speech to text for the mic in the message boxes: Groq's hosted Whisper with a key, otherwise Whisper on this PC. */
+function VoiceCard({ s }: { s?: AppSettings }) {
+  const on = !!s?.voice?.hasGroqKey;
+  return (
+    <Card className="space-y-4 p-5">
+      <div className="flex items-center gap-2"><span className="text-[14px] font-semibold">Voice input (speech to text)</span>{on ? <Badge tone="success">Groq</Badge> : <Badge>faster-whisper on this PC</Badge>}</div>
+      <p className="text-[12.5px] text-fg-3">
+        {on ? 'Click the mic, speak, click again: the recording goes to Groq (whisper-large-v3-turbo) and the exact text is added to the message box.'
+          : 'Click the mic, speak, click again: faster-whisper on this PC writes the exact text into the message box. The audio stays here. Optional: add a Groq API key to send recordings to Groq instead.'}
+      </p>
+      <SecretInput name="groqApiKey" has={on} label="Groq API key (console.groq.com → API Keys)" />
+    </Card>
+  );
+}
+
+function SecretInput({ name, has, label }: { name: 'jiraToken' | 'clickupToken' | 'groqApiKey'; has?: boolean; label: string }) {
   const [v, setV] = useState('');
   const save = async (value: string | null) => {
     try { await put(`/settings/secrets/${name}`, { value }); invalidate(keys.settings); setV(''); toast('success', value ? 'Token saved' : 'Token removed'); }

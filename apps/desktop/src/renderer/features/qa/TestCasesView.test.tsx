@@ -6,10 +6,11 @@ import type { Project, ProjectDoc, RegenerationView, TestCase } from '@mobpilot/
 const download = vi.fn(async () => {});
 const post = vi.fn(async (..._a: unknown[]) => ({}));
 const put = vi.fn(async (..._a: unknown[]) => ({}));
+const get = vi.fn(async (..._a: unknown[]): Promise<unknown> => []);
 vi.mock('../../lib/api', () => ({
   download: (...a: unknown[]) => download(...(a as [])),
   apiUrl: (p: string) => `http://127.0.0.1:8686/api/v1${p}?token=t`,
-  del: vi.fn(), post: (...a: unknown[]) => post(...a), put: (...a: unknown[]) => put(...a),
+  del: vi.fn(), post: (...a: unknown[]) => post(...a), put: (...a: unknown[]) => put(...a), get: (...a: unknown[]) => get(...a),
 }));
 const confirm = vi.fn(async () => true);
 vi.mock('../../ui', async (orig) => ({ ...(await orig<typeof import('../../ui')>()), confirmDialog: () => confirm() }));
@@ -22,6 +23,7 @@ let cases = [tc('TC_LOGIN_001', 'LOGIN', 'Login works', { status: 'passed' }), t
 let regen: RegenerationView | null = null;
 let docs: Partial<ProjectDoc>[] = [];
 let generation: { session: { id: string; status: string; live: boolean }; saved: number } | null = null;
+vi.mock('./AgentConsole', () => ({ AgentConsole: () => null }));
 vi.mock('../../lib/data', () => ({
   keys: {
     testCases: (id: string) => `p/${id}/testcases`, regeneration: (id: string) => `p/${id}/regen`, generation: (id: string) => `p/${id}/gen`,
@@ -50,56 +52,107 @@ describe('Test cases → Export CSV', () => {
 });
 
 describe('Test cases → Regenerate', () => {
-  it('starts a regeneration for the chosen module with what changed', async () => {
+  it('warns that the chosen cases are deleted and starts the regeneration with what changed', async () => {
     render(<TestCasesView project={project} />);
     fireEvent.click(screen.getByRole('button', { name: /^regenerate$/i }));
     const scope = screen.getByRole('combobox', { name: /which test cases/i });
     expect(within(scope).getAllByRole('option').map((o) => o.textContent)).toEqual(['All modules (3 cases)', 'CART (1 case)', 'LOGIN (2 cases)']);
     fireEvent.change(scope, { target: { value: 'LOGIN' } });
-    // The user is told up front that results on changed cases are reset.
-    expect(screen.getByText(/1 of these have a pass\/fail result today/)).toBeTruthy();
+    // The user is told up front that the cases (and their results) are deleted and numbering restarts.
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByText(/1 have a pass\/fail result today/)).toBeTruthy();
+    expect(dialog.getByText(/numbered from 001 again \(TC_LOGIN_001/)).toBeTruthy();
+    expect(dialog.getByText(/Restore/)).toBeTruthy();
     fireEvent.change(screen.getByPlaceholderText(/OTP instead of a password/), { target: { value: 'OTP login' } });
-    fireEvent.click(screen.getByRole('button', { name: /start regeneration/i }));
+    fireEvent.click(screen.getByRole('button', { name: /delete 2 and regenerate/i }));
     await waitFor(() => expect(post).toHaveBeenCalledWith('/projects/prj_1/testcases/regenerate', { module: 'LOGIN', instructions: 'OTP login', deviceId: undefined }));
   });
 
-  const reviewView = (): RegenerationView => ({
-    regeneration: { id: 'rgn_1', projectId: 'prj_1', sessionId: 'ses_1', module: 'LOGIN', state: 'review', obsolete: [{ code: 'TC_LOGIN_002', reason: 'Feature removed' }], createdAt: '', updatedAt: '', total: 2 },
+  /** LOGIN regenerated: both old cases deleted, two new ones written (numbered from 001 again). */
+  const reviewView = (added = [tc('TC_LOGIN_001', 'LOGIN', 'Login with OTP', { id: 'id_new_1' }), tc('TC_LOGIN_002', 'LOGIN', 'Wrong OTP rejected', { id: 'id_new_2' })]): RegenerationView => ({
+    regeneration: { id: 'rgn_1', projectId: 'prj_1', sessionId: 'ses_1', module: 'LOGIN', state: 'review', createdAt: '', updatedAt: '', total: 2 },
     session: { id: 'ses_1', status: 'done', live: false },
-    diff: {
-      added: [tc('TC_LOGIN_003', 'LOGIN', 'Wrong OTP rejected')],
-      updated: [{ before: cases[0]!, after: { ...cases[0]!, title: 'Login with OTP', status: 'pending' }, fields: ['title'] }],
-      removed: [], obsolete: [{ testCase: cases[1]!, reason: 'Feature removed' }], unchanged: 0,
-    },
+    diff: { added, deleted: [cases[0]!, cases[1]!] },
   });
 
-  it('shows the finished regeneration, disables a second one and keeps changes with the ticked removals', async () => {
+  it('shows the new set and the deleted old cases, disables a second regeneration, and keeps the new set after confirming', async () => {
     regen = reviewView();
     render(<TestCasesView project={project} />);
     expect((screen.getByRole('button', { name: /^regenerate$/i }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByRole('status').textContent).toContain('1 updated · 1 added · 1 suggested for removal · 0 unchanged');
-    fireEvent.click(screen.getByRole('button', { name: /review changes/i }));
-    expect(screen.getByText('Feature removed')).toBeTruthy();
-    // The new title shows in the case heading and as the "after" side of the title change, old title struck through.
+    expect(screen.getByRole('status').textContent).toContain('2 new written · 2 old deleted');
+    fireEvent.click(screen.getByRole('button', { name: /^review$/i }));
     const dialog = within(screen.getByRole('dialog'));
-    expect(dialog.getAllByText('Login with OTP')).toHaveLength(2);
-    expect(dialog.getByText('Login works').className).toContain('line-through');
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Delete TC_LOGIN_002' }));
-    fireEvent.click(screen.getByRole('button', { name: /keep changes, delete 1/i }));
-    await waitFor(() => expect(post).toHaveBeenCalledWith('/projects/prj_1/testcases/regeneration/rgn_1/keep', { remove: ['TC_LOGIN_002'] }));
+    expect(dialog.getByText('Login with OTP')).toBeTruthy();
+    expect(dialog.getByText('Wrong OTP rejected')).toBeTruthy();
+    // The old cases are listed only on request.
+    expect(dialog.queryByText('Remember me')).toBeNull();
+    fireEvent.click(dialog.getByRole('button', { name: /show old cases/i }));
+    expect(dialog.getByText('Remember me')).toBeTruthy();
+    fireEvent.click(dialog.getByRole('button', { name: /keep new test cases/i }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/projects/prj_1/testcases/regeneration/rgn_1/keep', {}));
     expect(confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it('cannot keep an empty new set: only Restore is offered', () => {
+    regen = reviewView([]);
+    render(<TestCasesView project={project} />);
+    fireEvent.click(screen.getByRole('button', { name: /^review$/i }));
+    expect(screen.getByText(/did not write any test case/)).toBeTruthy();
+    expect((screen.getByRole('button', { name: /keep new test cases/i }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: /restore previous version/i }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('restores the previous version only after confirmation', async () => {
     regen = reviewView();
     render(<TestCasesView project={project} />);
-    fireEvent.click(screen.getByRole('button', { name: /review changes/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^review$/i }));
     confirm.mockResolvedValueOnce(false);
     fireEvent.click(screen.getByRole('button', { name: /restore previous version/i }));
     await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
     expect(post).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: /restore previous version/i }));
     await waitFor(() => expect(post).toHaveBeenCalledWith('/projects/prj_1/testcases/regeneration/rgn_1/restore'));
+  });
+});
+
+describe('Test cases → agent waiting for an answer', () => {
+  const question = {
+    id: 'q_1', sessionId: 'ses_gen', kind: 'question', header: 'Mobile phase', question: 'Do the mobile apps ship in Phase 1 or Phase 3?',
+    options: [{ label: 'Phase 1', description: 'Follow §4.3' }, { label: 'Phase 3' }], multiSelect: false, allowFreeText: true, createdAt: '',
+  };
+
+  it('pops up the question with a way to answer it in Studio, and says so in the banner', async () => {
+    docs = [{ id: 'd1', name: 'SOW.md', kind: 'sow' }];
+    generation = { session: { id: 'ses_gen', status: 'waiting', live: true }, saved: 0 };
+    get.mockResolvedValue([question]);
+    const { useApp } = await import('../../store/app');
+    render(<TestCasesView project={project} />);
+    const dialog = within(await screen.findByRole('dialog'));
+    expect(dialog.getByText('Waiting for your response in Studio')).toBeTruthy();
+    expect(dialog.getByText('Do the mobile apps ship in Phase 1 or Phase 3?')).toBeTruthy();
+    expect(dialog.getByText('Mobile phase')).toBeTruthy();
+    expect(within(dialog.getByRole('list', { name: 'Choices' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['• Phase 1 — Follow §4.3', '• Phase 3']);
+    expect(get).toHaveBeenCalledWith('/projects/prj_1/sessions/ses_gen/questions');
+    expect(screen.getByRole('status').textContent).toContain('Waiting for your response in Studio');
+    fireEvent.click(dialog.getByRole('button', { name: /answer in studio/i }));
+    expect(useApp.getState()).toMatchObject({ view: 'studio', sessionId: 'ses_gen' });
+    get.mockReset(); get.mockResolvedValue([]);
+  });
+
+  it('"Later" hides the pop-up for that question; nothing pops up while the agent is just working', async () => {
+    docs = [{ id: 'd1', name: 'SOW.md', kind: 'sow' }];
+    generation = { session: { id: 'ses_gen', status: 'waiting', live: true }, saved: 0 };
+    get.mockResolvedValue([question]);
+    render(<TestCasesView project={project} />);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /later/i }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    cleanup(); get.mockClear();
+
+    generation = { session: { id: 'ses_gen', status: 'running', live: true }, saved: 3 };
+    render(<TestCasesView project={project} />);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(get).not.toHaveBeenCalled();
+    get.mockReset(); get.mockResolvedValue([]);
   });
 });
 
@@ -157,10 +210,14 @@ describe('Test cases → Generate test cases', () => {
   });
 });
 
+/** The flat list (the page opens on module sections). */
+const listView = (): void => { localStorage.setItem('mp.testcases.view', 'list'); };
+
 describe('Test cases → sorting', () => {
   const codes = () => screen.getAllByRole('row').slice(1).map((r) => r.querySelector('td')!.textContent);
 
   it('sorts by a column header, reverses on a second click, and keeps code order for ties', () => {
+    listView();
     render(<TestCasesView project={project} />);
     expect(codes()).toEqual(['TC_CART_001', 'TC_LOGIN_001', 'TC_LOGIN_002']);
     const status = screen.getByRole('button', { name: 'Status' });
@@ -192,29 +249,45 @@ describe('Test cases → App and Web tabs, module column, columns', () => {
   ];
   const codes = () => screen.getAllByRole('row').slice(1).map((r) => r.querySelector('td')!.textContent);
 
-  it('splits cases into App and Web tabs; cross-platform modules show on both', () => {
+  it('splits cases into Mobile and Web tabs; cross-platform modules show on both', () => {
     cases = appWeb();
+    listView();
     render(<TestCasesView project={split} />);
     const tabs = screen.getAllByRole('tab').map((t) => t.textContent);
-    expect(tabs).toEqual(['All3', 'App2', 'Web2']);
-    expect(screen.getByText('3 modules sorted into App or Web by a guess.')).toBeTruthy();
+    expect(tabs).toEqual(['All3', 'Mobile2', 'Web2']);
+    expect(screen.getByText('3 modules sorted into Mobile or Web by a guess.')).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: /web/i }));
     expect(codes()).toEqual(['TC_AAUTH_001', 'TC_PARITY_001']);
-    fireEvent.click(screen.getByRole('tab', { name: /app/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /mobile/i }));
     expect(codes()).toEqual(['TC_FAUTH_001', 'TC_PARITY_001']);
   });
 
-  it('has no tabs for an Android project without a web URL', () => {
-    cases = appWeb();
+  it('has no tabs when every case is on one side', () => {
     render(<TestCasesView project={project} />);
     expect(screen.queryByRole('tab')).toBeNull();
   });
 
+  it('shows Mobile and Web tabs for a web project whose scope also has a mobile app', () => {
+    cases = [
+      tc('TC_YEAUTH_001', 'YEAUTH', 'Verify sign up in the app', { steps: ['Tap **Sign up**'] }),
+      tc('TC_YEAUTH_002', 'YEAUTH', 'Verify OTP in the app'),
+      tc('TC_WYEAUTH_001', 'WYEAUTH', 'Verify sign up on the web'),
+      tc('TC_GEN_001', 'GEN', 'Verify required markers in the app', { platform: 'app' }),
+    ];
+    listView();
+    const web = { ...project, platform: 'web', modules: { YEAUTH: { name: 'YE app – Sign in', platform: 'app' } } } as Project;
+    render(<TestCasesView project={web} />);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['All4', 'Mobile3', 'Web1']);
+    fireEvent.click(screen.getByRole('tab', { name: /mobile/i }));
+    expect(codes()).toEqual(['TC_GEN_001', 'TC_YEAUTH_001', 'TC_YEAUTH_002']);
+  });
+
   it('shows module names in their own column and filters by module from the column header', () => {
     cases = appWeb();
+    listView();
     render(<TestCasesView project={{ ...split, modules: { AAUTH: { name: 'Admin panel – Login', platform: 'web' } } }} />);
     expect(screen.getByText('Admin panel – Login')).toBeTruthy();
-    expect(screen.getByText('2 modules sorted into App or Web by a guess.')).toBeTruthy();
+    expect(screen.getByText('2 modules sorted into Mobile or Web by a guess.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Filter by module' }));
     const menu = within(screen.getByRole('menu', { name: 'Filter by module' }));
     fireEvent.click(menu.getByRole('menuitemradio', { name: /Admin panel – Login/ }));
@@ -232,6 +305,7 @@ describe('Test cases → App and Web tabs, module column, columns', () => {
   });
 
   it('lets the user choose the columns, and remembers the choice', () => {
+    listView();
     render(<TestCasesView project={project} />);
     fireEvent.click(screen.getByRole('button', { name: 'Columns' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Updated' }));
@@ -256,6 +330,77 @@ describe('Test cases → App and Web tabs, module column, columns', () => {
     expect(put.mock.calls[0]).toEqual(['/projects/prj_1/modules', { modules: {
       AAUTH: { name: '', platform: 'web' }, FAUTH: { name: 'Farmer app – Login', platform: 'app' }, PARITY: { name: '', platform: 'web' },
     } }]);
+  });
+
+  it('opens on module sections: click a module to see its cases, grouped by submodule', () => {
+    cases = [
+      tc('TC_LOGIN_001', 'LOGIN', 'Verify login with email', { submodule: 'Email sign in', status: 'passed', createdAt: '2026-11-26T10:00:00Z' }),
+      tc('TC_LOGIN_002', 'LOGIN', 'Verify wrong password', { submodule: 'Email sign in', status: 'failed', createdAt: '2026-11-26T10:00:01Z' }),
+      tc('TC_LOGIN_003', 'LOGIN', 'Verify Google sign in', { submodule: 'Social login', createdAt: '2026-11-26T10:00:02Z' }),
+      tc('TC_REG_001', 'REG', 'Verify registration', { createdAt: '2026-11-26T09:00:00Z' }),
+    ];
+    render(<TestCasesView project={{ ...project, modules: { LOGIN: { name: 'Login' }, REG: { name: 'Registration' } } }} />);
+    // Modules in the order they were written, closed, with their case and result counts.
+    const modules = screen.getAllByRole('button', { expanded: false, name: /cases?$/ }).map((b) => b.getAttribute('aria-label'));
+    expect(modules).toEqual(['Registration, 1 case', 'Login, 3 cases']);
+    expect(screen.queryByText('Verify login with email')).toBeNull();
+    const login = screen.getByRole('button', { name: 'Login, 3 cases' });
+    expect(login.closest('tr')!.textContent).toContain('1 passed');
+    expect(login.closest('tr')!.textContent).toContain('1 failed');
+    fireEvent.click(login);
+    expect(login.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText('Email sign in')).toBeTruthy();
+    expect(screen.getByText('Social login')).toBeTruthy();
+    expect(screen.getByText('Verify Google sign in')).toBeTruthy();
+    expect(screen.queryByText('Verify registration')).toBeNull();
+    // Searching opens every module with a match.
+    fireEvent.change(screen.getByPlaceholderText(/search code/i), { target: { value: 'registration' } });
+    expect(screen.getByText('Verify registration')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /^clear$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /expand all/i }));
+    expect(screen.getAllByRole('button', { expanded: true, name: /cases?$/ })).toHaveLength(2);
+    // The choice of view is remembered.
+    fireEvent.click(screen.getByRole('button', { name: 'List' }));
+    expect(localStorage.getItem('mp.testcases.view')).toBe('list');
+  });
+
+  it('marks QA recommendations and open clarifications, and filters by requirement', () => {
+    cases = [
+      tc('TC_PAY_001', 'PAY', 'Verify payment shows on both surfaces', { basis: 'clarification', notes: 'Approved sync time?' }),
+      tc('TC_PAY_002', 'PAY', 'Verify card payment', { basis: 'sow', sowRef: '§4.3', phase: 'Phase 1' }),
+      tc('TC_PAY_003', 'PAY', 'Verify unsaved-changes warning', { basis: 'recommendation', phase: 'Phase 2' }),
+    ];
+    listView();
+    render(<TestCasesView project={project} />);
+    const table = within(screen.getByRole('table'));
+    expect(table.getByText('Needs clarification')).toBeTruthy();
+    expect(table.getByText('QA recommendation')).toBeTruthy();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Requirement' }), { target: { value: 'clarification' } });
+    expect(screen.getByText('Verify payment shows on both surfaces')).toBeTruthy();
+    expect(screen.queryByText('Verify card payment')).toBeNull();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Requirement' }), { target: { value: '' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Phase' }), { target: { value: 'Phase 2' } });
+    expect(screen.getByText('Verify unsaved-changes warning')).toBeTruthy();
+    expect(screen.queryByText('Verify card payment')).toBeNull();
+  });
+
+  it('edits the traceability fields, and asks for the question on a clarification', async () => {
+    cases = [tc('TC_PAY_001', 'PAY', 'Verify card payment', { platform: 'web', sowRef: '§4.3' })];
+    listView();
+    render(<TestCasesView project={project} />);
+    fireEvent.click(screen.getByText('Verify card payment'));
+    const dialog = within(screen.getByRole('dialog'));
+    expect((dialog.getByPlaceholderText('§4.2.1 Step 2') as HTMLInputElement).value).toBe('§4.3');
+    fireEvent.change(dialog.getByRole('combobox', { name: 'Requirement' }), { target: { value: 'clarification' } });
+    fireEvent.change(dialog.getByRole('combobox', { name: 'Platform' }), { target: { value: '' } });
+    fireEvent.change(dialog.getByPlaceholderText('Phase 1'), { target: { value: 'Phase 2' } });
+    fireEvent.click(dialog.getByRole('button', { name: /^save$/i }));
+    expect(dialog.getByText('Write the question to ask the PM/BA')).toBeTruthy();
+    expect(put).not.toHaveBeenCalled();
+    fireEvent.change(dialog.getByPlaceholderText(/approved time/), { target: { value: 'What is the approved sync time?' } });
+    fireEvent.click(dialog.getByRole('button', { name: /^save$/i }));
+    await waitFor(() => expect(put).toHaveBeenCalled());
+    expect(put.mock.calls[0]![1]).toMatchObject({ basis: 'clarification', platform: null, phase: 'Phase 2', sowRef: '§4.3', notes: 'What is the approved sync time?' });
   });
 
   it('generates web cases from the Web tab', async () => {

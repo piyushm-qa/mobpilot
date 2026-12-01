@@ -93,6 +93,11 @@ export function useSession(projectId: string, sessionId: string | null) {
     // Batch with a timer, not requestAnimationFrame: rAF is paused while the window
     // is hidden/occluded, which left answered questions looking open (stale cards).
     let timer: ReturnType<typeof setTimeout> | undefined;
+    // Streamed words arrive many times a second: add them to the screen at most every 50 ms.
+    let delta = '';
+    let deltaTimer: ReturnType<typeof setTimeout> | undefined;
+    const flushDelta = () => { deltaTimer = undefined; const t = delta; delta = ''; if (t) setLive((l) => l + t); };
+    const dropDelta = () => { if (deltaTimer) clearTimeout(deltaTimer); deltaTimer = undefined; delta = ''; };
     const flush = () => {
       timer = undefined;
       if (!pending.length) return;
@@ -107,10 +112,10 @@ export function useSession(projectId: string, sessionId: string | null) {
       setEvents(d.events);
       const since = d.events.at(-1)?.seq ?? -1;
       off = subscribe<StoredEvent>(`/projects/${projectId}/sessions/${sessionId}/stream`, (e) => {
-        if (e.kind === 'text_delta') { setLive((t) => t + e.text); return; }
+        if (e.kind === 'text_delta') { delta += e.text; if (!deltaTimer) deltaTimer = setTimeout(flushDelta, 50); return; }
         if (seen.current.has(e.seq)) return; // replay after an auto-reconnect
         seen.current.add(e.seq);
-        if (e.kind === 'text' || e.kind === 'tool_use' || e.kind === 'result' || e.kind === 'error') setLive('');
+        if (e.kind === 'text' || e.kind === 'tool_use' || e.kind === 'result' || e.kind === 'error') { dropDelta(); setLive(''); }
         // App + web panel projects: show the screen the agent is working on right now.
         if (e.kind === 'tool_use') { const s = toolSurface(e.toolName, e.input); if (s) useStudio.getState().setSurface(s); }
         if (e.kind === 'status') {
@@ -123,7 +128,7 @@ export function useSession(projectId: string, sessionId: string | null) {
       }, { query: { since } });
     }).catch((e: Error) => { if (!cancelled) setError(e.message); });
 
-    return () => { cancelled = true; off?.(); if (timer) clearTimeout(timer); };
+    return () => { cancelled = true; off?.(); if (timer) clearTimeout(timer); dropDelta(); };
   }, [projectId, sessionId]);
 
   const timeline = useMemo(() => buildTimeline(events), [events]);

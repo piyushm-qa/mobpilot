@@ -1,0 +1,57 @@
+# Local development stack for the MobPilot Cloud API.
+# Start:  docker compose up -d
+# Stop:   docker compose down        (add -v to also delete the database volume)
+#
+# Ports are bound to 127.0.0.1 only, so nothing is reachable from the network.
+# The passwords below are for local development only. Never reuse them anywhere else.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: mobpilot
+      POSTGRES_PASSWORD: mobpilot_dev
+      POSTGRES_DB: mobpilot_cloud
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - cloud-pg:/var/lib/postgresql/data
+      - ./apps/cloud-api/docker/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mobpilot -d mobpilot_cloud"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Catches every email the API sends. Open http://localhost:8025 to read them.
+  mailpit:
+    image: axllent/mailpit:v1.21
+    ports:
+      - "127.0.0.1:8025:8025"
+      - "127.0.0.1:1025:1025"
+
+  # Job queues (BullMQ) for apps/new_api: emails and organization schema provisioning.
+  # Queue dashboard (Bull Board): http://localhost:8787/admin/queues while the API runs.
+  # noeviction + AOF: a queue store must never drop job keys or lose them on restart.
+  redis:
+    image: redis:7.4-alpine
+    command:
+      - redis-server
+      - --requirepass
+      - mobpilot_dev
+      - --appendonly
+      - "yes"
+      - --maxmemory-policy
+      - noeviction
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "mobpilot_dev", "--no-auth-warning", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  cloud-pg:
+  redis-data:

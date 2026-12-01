@@ -1,0 +1,28 @@
+{
+  "name": "@mobpilot/cloud-api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "MobPilot Cloud API: accounts, organizations, roles (SaaS phase S1)",
+  "scripts": {
+    "dev": "tsx watch --env-file=.env src/index.ts",
+    "start": "tsx --env-file=.env src/index.ts",
+    "migrate": "tsx --env-file=.env src/db/migrate-cli.ts",
+    "test": "vitest run --config vitest.config.ts"
+  },
+  "dependencies": {
+    "@fastify/cookie": "11.1.5",
+    "@fastify/cors": "10.1.0",
+    "@fastify/rate-limit": "11.3.0",
+    "fastify": "5.8.5",
+    "jose": "6.2.18",
+    "nodemailer": "10.6.1",
+    "pg": "8.23.1",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@types/nodemailer": "8.0.2",
+    "@types/pg": "8.23.1",
+    "tsx": "4.23.15"
+  }
+}

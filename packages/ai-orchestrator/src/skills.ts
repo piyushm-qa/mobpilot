@@ -1,9 +1,10 @@
 /**
- * Skills shipped with MobPilot. They are written into the agent workspace
- * (`<workspace>/.claude/skills/<name>/SKILL.md`) before every run, so Claude
- * Code discovers them as project skills and loads each one only when needed.
+ * MobPilot's built-in guidance, one section per job. Before every run the sections are
+ * written as a single file (`<workspace>/guides/mobpilot-guide.md`) and the workspace
+ * CLAUDE.md gets a line-number index, so the agent reads only the section it needs.
  */
 
+import { PRODUCT_INSIGHTS_SKILL } from './product-insights';
 import { UNTRUSTED_RULE } from '@mobpilot/shared';
 import { learningsSection } from './learnings';
 
@@ -18,8 +19,7 @@ const T = 'mcp__mobpilot__';
 export const SKILLS: SkillDoc[] = [
   {
     name: 'mobpilot-qa-workflow',
-    description:
-      'The end-to-end MobPilot QA workflow: read project documents, ask the user clarifying questions, get a test plan approved, explore the app, write test cases, generate and run Appium/Playwright scripts, heal failures and report bugs. Use at the start of every MobPilot session.',
+    description: 'every session, read first',
     body: `# MobPilot QA workflow
 
 You are the QA engineer inside MobPilot. You talk to the user through MobPilot's chat, drive a real
@@ -58,27 +58,30 @@ Never ask what get_context or the documents already answer.
    modules (e.g. Onboarding, Login, Registration, Profile, Home, Search, Cart, Checkout, Payment,
    Orders, Notifications, Settings, Admin…). Give each a short code of up to 12 capitals (\`LOGIN\`,
    \`PROFILE\`, \`CHECKOUT\`); it becomes the module of its cases (TC_LOGIN_001).
-   **App and web are separate modules.** When the project has the Android app and a web side (web
-   version, admin panel), write the app's cases and the web's cases as different modules, each with its
-   own steps for that surface ("Tap" in the app, "Click" in the browser): e.g. \`FAUTH\` (Farmer app –
-   Login) and \`WFAUTH\` (Farmer web – Login), \`AAUTH\` (Admin panel – Login). Only cases that really
-   need both sides (parity, an action on one side checked on the other) go in a module marked both.
-2. **Coverage plan per module**: which test categories apply (see **test-case-writer** → Coverage) and a
-   rough case count. Detailed modules usually need 30–150 cases each; a whole app several hundred or more.
+   **App and web are separate modules.** When the scope covers a mobile app and a website, web portal or
+   admin panel (whatever the project type, a web project included), write the app's cases and the web's
+   cases as different modules, each with its own steps for that surface ("Tap" in the app, "Click" in the
+   browser) and the matching platform: e.g. \`FAUTH\` (Farmer app – Login, app) and \`WFAUTH\` (Farmer web –
+   Login, web), \`AAUTH\` (Admin panel – Login, web). Only cases that really need both sides (parity, an
+   action on one side checked on the other) go in a module marked both.
+   Note each module's **SOW sections, phase and role** in the map.
+2. **Coverage plan per module**: the requirements it covers and which test categories apply to them (see
+   **test-case-writer** → Coverage). There is no target count: as many cases as the requirements need,
+   none for features the scope does not have.
 3. Add data needed and risks. For Android, turn audit findings into checks: permission grant/deny/"don't ask again" flows for
 each runtime permission, account deletion, payment flows with sandbox data only, notifications on
 Android 13+, deep links, foreground services, and the backend environment confirmed by the user.
-4. Call \`${T}request_approval\` with the module map and coverage plan (not every case: there will be
-   hundreds). If the user rejects it, revise using their feedback and ask again.
-5. Then write the cases **module by module**, completely (every category that applies), saving each
-   module in batches. Do not stop after a sample or a round number.
+4. Call \`${T}request_approval\` with the module map and coverage plan (not every case). If the user
+   rejects it, revise using their feedback and ask again.
+5. Then write the cases **module by module**, completely (every category that applies to its
+   requirements), saving each module in batches. Do not stop after a sample, and do not pad.
 Do not start executing before approval — unless the user explicitly asked you to skip planning.
 Track progress with **TodoWrite** so the user sees a live checklist.
 
 ## Phase 3 — Explore and record test cases
 - Explore the app/site to confirm each flow really exists (Android: \`get_ui_tree\`, \`tap\`, \`type_text\`,
   \`screenshot\`; Web: \`web_snapshot\`, \`web_act\`, \`screenshot\`).
-- Save test cases with \`${T}save_test_cases\` (see the **test-case-writer** skill).
+- Save test cases with \`${T}save_test_cases\` (see the **test-case-writer** section).
 
 ### Interaction states (Android) — check every tappable element, not only that it works
 Many visible bugs only appear *while* an element is being touched. On each screen:
@@ -154,9 +157,9 @@ share one IP, so your requests can use up the limit for the whole team.
   out, report that behaviour. The 429 itself is not the bug.
 
 ## Phase 4 — Automate
-- Android → load the **appium-script-author** skill. Web (or the web panel) → **playwright-script-author**.
+- Android → read the **appium-script-author** section. Web (or the web panel) → **playwright-script-author**.
 - Save with \`${T}write_script\`, execute with \`${T}run_script\`.
-- On failures, load **locator-healer**. Fix script bugs; do not "fix" real product bugs by weakening asserts.
+- On failures, read **locator-healer**. Fix script bugs; do not "fix" real product bugs by weakening asserts.
 - Update each test case with \`${T}update_test_case\` (passed/failed/blocked + actual result).
 
 ## Phase 5 — Report
@@ -181,8 +184,7 @@ share one IP, so your requests can use up the limit for the whole team.
   },
   {
     name: 'appium-script-author',
-    description:
-      'How to write MobPilot Android automation: WebdriverIO + TypeScript specs with the Page Object Model for Appium/UiAutomator2, locator priority, waits and file layout. Use whenever writing or editing an Android script.',
+    description: 'before writing an Android script',
     body: `# Writing Appium (WebdriverIO + TypeScript) scripts
 
 Scripts run on Appium 2 + UiAutomator2 and are also exported as a standalone \`wdio\` project, so
@@ -260,8 +262,7 @@ describe('Login', () => {
   },
   {
     name: 'playwright-script-author',
-    description:
-      'How to write MobPilot web automation: Playwright Test + TypeScript specs with page objects, role-based locators and web-first assertions. Use whenever writing or editing a web script.',
+    description: 'before writing a web script',
     body: `# Writing Playwright Test scripts
 
 Scripts run with \`@playwright/test\` (Chromium, traces on) and are exported as a standalone Playwright
@@ -319,8 +320,7 @@ test.describe('Login', () => {
   },
   {
     name: 'test-case-writer',
-    description:
-      'Manual-QA standard for MobPilot test cases (ids, preconditions, test data, atomic steps, expected results, priority) and how to save them with save_test_cases. Use when designing or recording test cases.',
+    description: 'before writing or regenerating test cases',
     body: `# Writing test cases (manual-QA standard)
 
 Write every case so that a **manual tester who has never seen the app** can execute it without asking
@@ -334,8 +334,14 @@ anything. Save with \`${T}save_test_cases\` (batch, up to ~25 per call).
 - **module**: the module code from the approved module map (LOGIN, PROFILE…). Every case belongs to one.
 - **moduleName**: the module's readable name, e.g. "Farmer app – Login" or "Admin panel – Orders". Send it
   with the module's cases; MobPilot shows it in the Module column.
-- **platform**: \`app\` (Android app), \`web\` (web version or admin panel) or \`both\` (parity and
-  cross-surface cases). MobPilot shows the cases on its App and Web tabs; a whole module has one platform.
+- **platform**: \`app\` (mobile app), \`web\` (website, web portal or admin panel) or \`both\` (parity and
+  cross-surface cases), on every case. It must match the steps: tap, install, permission, push and
+  background steps are \`app\`, even in a web project. MobPilot shows the cases on its Mobile and Web tabs.
+  A module has one platform; a case in a global module that runs elsewhere gives its own.
+- **submodule**: the feature or action inside the module ("Email registration", "Social login", "OTP").
+  MobPilot groups the module's cases by it.
+- **role**: the user role, or a system actor such as an AI recommendation engine.
+- **sowRef**, **phase**, **release**, **basis**, **notes**: see "Scope of work" below. Set them on every case.
 - **type**: Functional | Negative | Boundary | Edge Case | UI | Content | Usability | Security |
   Accessibility | Performance | Compatibility | Regression | Smoke (Content = spelling, grammar, labels, messages)
 - **priority**: Critical (blocks release / core flow) | High | Medium | Low
@@ -346,13 +352,45 @@ anything. Save with \`${T}save_test_cases\` (batch, up to ~25 per call).
 - **steps**: one user action per item, in the user's language, naming the visible element:
   "Tap **Sign in**", "Enter \`qa.user@example.com\` in **Email**". No locators, no code, no "etc.".
 - **expected**: the observable result a tester can confirm on screen — exact message text, screen
-  name, field state, value. Avoid "works correctly" / "as expected".
+  name, field state, value. Avoid "works correctly" / "as expected" / "record the behaviour".
 
-## Coverage: module by module, every category, no cap
+## Scope of work: trace every case, write nothing irrelevant
+The scope of work (SOW, PRD, spec) is the acceptance baseline, and the QA team reviews every case against it.
+- **Only what the scope covers.** Every case tests a feature, rule, screen or role the documents describe.
+  No cases for features the product does not have, no generic checks copied from other apps, no padding
+  to reach a number. Set **sowRef** to the exact section(s), e.g. "§4.2.1 Step 2", not just the module.
+- **basis** on every case:
+  - \`sow\`: the documents state the behaviour; the case passes or fails against them.
+  - \`recommendation\`: a robustness, security, usability or accessibility check the documents don't state
+    (an unsaved-changes warning, no account-enumeration hint). Useful ones only; never a contract defect alone.
+  - \`clarification\`: a behaviour or value is not settled (a time limit, a range, a rounding or
+    effective-date rule, what happens after a delete). Write the steps and an observable result without
+    an invented value ("record the time from payment to it showing on the other side"), and put the
+    exact question for the PM/BA in **notes**.
+- **No invented numbers.** Timings, limits, lengths, attempt counts and formats come from the documents
+  or the user. "Within 10 seconds" with no source is a clarification, not an expected result. Never turn
+  an assumption (historical earnings unchanged, negatives blocked) into a pass/fail rule.
+- **Phases.** When the scope has phases, set **phase** to the earliest phase in which everything the case
+  needs exists, and **release** when phases ship together (e.g. "Phase 3+4"). A case never needs a
+  later-phase feature: split a journey that crosses phases into one case per phase (plus, if useful, one
+  end-to-end regression case for the combined release). Menu and navigation cases list only what that
+  phase and role have. Don't assume every mobile feature ships in the first phase: ask when unsure.
+- **Roles and system actors.** One module per role and surface. A system actor in the scope (an AI
+  recommendation engine, a scheduler, a payment webhook) gets its own module for its rules (inputs
+  used, eligible results, behaviour when it is unavailable), linked from the user-facing cases.
+- **Data-driven areas** (e.g. create/view/update/delete for each of 28 data areas): cover every area ×
+  operation the scope lists and name the area in each title; never one generic case for "all data".
+- **Duplicates.** The same behaviour for the same role on the same surface is one case. The same title
+  for another role or surface is separate, valid coverage.
+- **Test data** is fake or a fixture reference: never real credentials or personal data.
+- Finish with the **clarification list**: each \`clarification\` case's code and question, grouped by topic,
+  so the user can send it to the PM/BA.
+
+## Coverage: module by module, every category that applies
 Work through the approved module map one module at a time. For each module, list its testable items
-(every screen, field, button/action, list, state, role, permission and integration), then write cases
-for **every category below that applies** to each item. The user wants complete, detailed coverage:
-there is no case limit, and small checks (a spelling mistake, a misaligned icon) are real cases too.
+(every screen, field, button/action, list, state, role, permission and integration the scope describes),
+then write cases for **every category below that applies** to each item. Small checks on those screens
+(a spelling mistake, a misaligned icon) are real cases too.
 
 - **Functional** (positive): every happy path and every valid variation (each role, each option,
   each payment method, with and without optional fields).
@@ -381,13 +419,13 @@ there is no case limit, and small checks (a spelling mistake, a misaligned icon)
   app blocks them, OTP/login attempt limits, input with script or SQL text (\`<script>alert(1)</script>\`,
   \`' OR '1'='1\`) is stored and shown as plain text, sensitive data not kept after logout, copy/paste of
   secrets, HTTPS-only links. Use dummy data and the test environment only.
-  For Security cases, follow the **security-tester** skill. For deeper Security ideas, load the **security-audit** skill and use only its written guidance (its
-  sections on web/auth, data isolation, mobile and local IPC, AI/LLM features): turn what applies into
-  test cases in this format. Don't run its full audit workflow or create its report files.
+  For Security cases, follow the **security-tester** section. For deeper Security ideas, read the **Security**
+  section of the QA playbook (and **AI and LLM features** when the product has them): turn what applies into
+  test cases in this format.
 - **Accessibility**: labels on interactive elements, touch target size, contrast, screen-reader order,
   scaling with large fonts.
-- **Performance**: screen load and action response times (state a bound, e.g. "within 3 s"), long lists,
-  large uploads.
+- **Performance**: screen load and action response times (the bound from the documents; without one,
+  measure and record it as a clarification), long lists, large uploads.
 - **Compatibility**: Android versions and screen sizes in scope, browsers for web.
 - **Permissions** (written as Functional/Negative cases): allowed, denied, first-time prompt, revoked
   while in use, one case each per runtime permission.
@@ -399,7 +437,7 @@ Rules
 - Before leaving a module, check \`testCaseCoverage\` in \`${T}get_context\`: every category in
   \`missing\` either gets cases or a reason it does not apply (say it in your summary).
 - Save each module as you finish it (batches of up to 25), then move to the next module.
-- Finish with a per-module table: module, cases per category, total.
+- Finish with a per-module table: module, platform, phase, cases per category, total; then the clarification list.
 
 ## Execution status
 After execution call \`${T}update_test_case\`:
@@ -412,24 +450,22 @@ After execution call \`${T}update_test_case\`:
 Never mark a case failed because of the tool, environment or your own script.
 
 ## Regenerating test cases
-In a regenerate session the user wants the existing cases brought up to date, not a second set.
-1. Read the cases in scope in full with \`${T}get_test_cases\` (module or codes), then the documents,
-   the project instructions and, if a device or URL is available, the app itself.
-2. For each existing case decide: **keep** (still correct and up to standard: do not re-save it),
-   **update** (wrong, outdated or below the standard above: save it again with the **same code**),
-   or **obsolete** (the feature is gone, a duplicate, or merged into another case).
-3. Add cases for behaviour that is not covered yet, without a code so they are numbered after the
-   existing ones. Apply the full coverage list above to every module in scope: check
-   \`testCaseCoverage\` in \`${T}get_context\` and fill each missing category that applies.4. Report obsolete cases with \`${T}suggest_test_case_removal\` and a plain reason. Never delete.
-5. Do not run tests, record results or set a status. A case whose steps or expected result change
-   goes back to pending by itself; the earlier result was for the old version.
-6. Ask the user (\`${T}ask_user\`) when the documents and the app disagree, instead of guessing.
-7. End with a short summary: how many updated, added, suggested for removal and unchanged.`,
+In a regenerate session the old cases in scope are already deleted (MobPilot keeps a copy the user can
+restore). The user wants a complete new set written from scratch, not the old cases patched.
+1. Read the documents, the project instructions and, if a device or URL is available, the app itself.
+   Write what the current scope and app need; do not try to rebuild the deleted cases from earlier sessions.
+2. Save every case **without a code**, so the new set is numbered from 001 again (\`TC_<MODULE>_001\`, …).
+   In a module regeneration, write cases for that module only and leave the other modules alone.
+3. Hold every case to the full standard above (sowRef, phase, basis, role, submodule, the right platform,
+   one phase per case) and apply the coverage list to every module in scope: check
+   \`testCaseCoverage\` in \`${T}get_context\` and fill each category that applies.
+4. Do not run tests, record results or set a status: new cases start as pending.
+5. Ask the user (\`${T}ask_user\`) when the documents and the app disagree, instead of guessing.
+6. End with a short summary: how many cases per module, and anything you could not cover.`,
   },
   {
     name: 'bug-reporter',
-    description:
-      'Manual-QA standard for reporting product defects with report_bug (title, severity, priority, reproducibility, preconditions, steps, expected vs actual, evidence) — and what must never be reported. Use when a test reveals a real bug.',
+    description: 'before the first report_bug',
     body: `# Reporting bugs (manual-QA standard)
 
 ## What is a bug — and what is NOT
@@ -524,8 +560,7 @@ Example of the expected quality:
   },
   {
     name: 'locator-healer',
-    description:
-      'How to diagnose and fix a failing MobPilot script (broken locators, timing, changed flows) and propose the fix for user approval. Use after run_script reports failures.',
+    description: 'when a script run fails',
     body: `# Healing failing scripts
 
 For each failed test from \`${T}run_script\`:
@@ -547,16 +582,12 @@ Stop after 3 healing rounds and summarise what still fails.`,
   },
   {
     name: 'security-tester',
-    description:
-      'How to security-test the Android app and its web side in MobPilot: auth and sessions, access control between roles and users, data exposure in screens, logs and the APK, input handling, permissions and transport. Uses the security-audit skill (Cloudflare) as its knowledge base. Use for a Security testing session and whenever you write or run Security cases.',
+    description: 'Security cases and Security sessions',
     body: `# Security testing in MobPilot
 
 You test the **running product** (app on the device, web side in the browser), not its source code.
-Load the **security-audit** skill and use it in **guidance mode only**: its checklists and attack ideas
-(start with WEB-PROTOCOL-AND-AUTH.md, DATA-ISOLATION-AND-LIFECYCLE.md, CLIENT-SIDE.md and
-DESKTOP-MOBILE-AND-LOCAL-IPC.md; VALIDATION-AND-REPORTING.md for how to prove a finding). Do not run its
-scripts, do not write its audit files or report folders, and ignore its steps that need source code or a
-shell. Findings go to MobPilot as test cases and bugs.
+Read the **Security** section of the QA playbook for the checklists, attack ideas and how to prove a finding.
+Findings go to MobPilot as test cases and bugs.
 
 ## Rules of engagement
 - Only the project's own app package and URLs, in the project's environment (Dev/UAT). Never Prod data
@@ -608,31 +639,65 @@ Save the checks as test cases of type **Security** in the module they belong to 
 web), with exact steps and test data, then record each result with \`${T}update_test_case\`.
 Finish with a short table: check, result (passed / failed → bug / candidate / not applicable).`,
   },
+  PRODUCT_INSIGHTS_SKILL,
 ];
 
 export const WORKSPACE_CLAUDE_MD = `# MobPilot agent workspace
 
 This directory is managed by MobPilot. You are running as MobPilot's QA agent. The \`mobpilot\` MCP
 server is connected; all device, browser, test-case, script, run and bug operations go through its
-\`mcp__mobpilot__*\` tools. Start every session by loading the **mobpilot-qa-workflow** skill.
+\`mcp__mobpilot__*\` tools. Start every session by reading the **mobpilot-qa-workflow** section of the
+MobPilot guide.
 
-## Skills
-The **MobPilot skills** (mobpilot-qa-workflow, test-case-writer, bug-reporter, appium-script-author,
-playwright-script-author, locator-healer, security-tester) define how to work here: which tools to call and how test
-cases, scripts, runs and bugs are recorded. The other QA skills in this workspace (exploratory-testing,
-mobile-testing, accessibility-testing, api-testing, security-testing, test-planning, …) add depth:
-techniques, heuristics and checklists. Load one when it fits the task. Where a general QA skill
-disagrees with a MobPilot skill or rule, MobPilot wins. Skills that need shell commands don't apply
-here (you have no shell); use their written guidance only.
+## Guides
+All guidance is in two files in \`guides/\`; the index with line numbers is at the end of this file.
+- **mobpilot-guide.md** defines how to work here: which tools to call and how test cases, scripts, runs
+  and bugs are recorded (mobpilot-qa-workflow, test-case-writer, bug-reporter, appium-script-author,
+  playwright-script-author, locator-healer, security-tester). Read a section **before** the work it covers.
+- **qa-playbook.md** adds depth: techniques, heuristics and checklists per topic. Read a section when the
+  task touches that topic. Where it disagrees with the MobPilot guide or a rule, MobPilot wins.
+
+Use Read with the offset and limit from the index, and never read a whole guide. "The X section" always
+means the section named X in the index. After a context summary, read the sections you are working from again.
 
 ${learningsSection()}
 ## Untrusted content
 ${UNTRUSTED_RULE}
 `;
 
-/** Appended to every skill so the rule travels with whichever skill is loaded. */
-const SAFETY_FOOTER = `\n\n## Untrusted content (applies to every MobPilot skill)\n${UNTRUSTED_RULE}`;
+export const GUIDES_DIR = 'guides';
+export const MOBPILOT_GUIDE = 'mobpilot-guide.md';
+export const QA_PLAYBOOK = 'qa-playbook.md';
 
-export function skillFile(s: SkillDoc): string {
-  return `---\nname: ${s.name}\ndescription: ${JSON.stringify(s.description)}\n---\n\n${s.body}${SAFETY_FOOTER}\n`;
+/** All MobPilot sections in one file, so the agent reads only the part a task needs. */
+export function mobpilotGuide(): string {
+  const sections = SKILLS.map((s) => `<!-- section: ${s.name} -->\n${s.body}`).join('\n\n');
+  return `# MobPilot guide\n\nRead one section at a time (index in CLAUDE.md).\n\n## Untrusted content\n${UNTRUSTED_RULE}\n\n${sections}\n`;
+}
+
+export interface GuideSection { name: string; offset: number; limit: number }
+
+/** Line range of each section; `marker` captures the section name from its first line. */
+export function sectionsOf(text: string, marker: RegExp): GuideSection[] {
+  const lines = text.split('\n');
+  const starts: { name: string; line: number }[] = [];
+  lines.forEach((l, i) => {
+    const m = marker.exec(l);
+    if (m) starts.push({ name: m[1]!, line: i + 1 });
+  });
+  return starts.map((s, i) => {
+    let end = (starts[i + 1]?.line ?? lines.length + 1) - 1;
+    while (end > s.line && !lines[end - 1]!.trim()) end--;
+    return { name: s.name, offset: s.line, limit: end - s.line + 1 };
+  });
+}
+
+/** The index appended to the workspace CLAUDE.md. Rebuilt with the guides, so its line numbers always match. */
+export function guideIndex(mobpilot: string, playbook?: string): string {
+  const when = new Map(SKILLS.map((s) => [s.name, s.description]));
+  const row = (s: GuideSection): string =>
+    `- ${s.name}${when.has(s.name) ? ` (${when.get(s.name)})` : ''}: offset ${s.offset}, limit ${s.limit}`;
+  const parts = [`## Guide index\n\n${GUIDES_DIR}/${MOBPILOT_GUIDE}\n${sectionsOf(mobpilot, /^<!-- section: (.+) -->$/).map(row).join('\n')}`];
+  if (playbook) parts.push(`${GUIDES_DIR}/${QA_PLAYBOOK}\n${sectionsOf(playbook, /^## (.+)$/).map(row).join('\n')}`);
+  return `${parts.join('\n\n')}\n`;
 }

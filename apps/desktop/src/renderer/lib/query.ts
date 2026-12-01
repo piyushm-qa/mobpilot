@@ -26,19 +26,28 @@ function notify(key: string): void {
   for (const l of listeners.get(key) ?? []) l();
 }
 
+/** Same content: a refetch that brings nothing new keeps the old object, so nothing re-renders. */
+function sameData(a: unknown, b: unknown): boolean {
+  try { return JSON.stringify(a) === JSON.stringify(b); } catch { return false; }
+}
+
 async function load(key: string): Promise<void> {
   const e = entry(key);
   if (!e.fetcher) return;
   if (e.inflight) return e.inflight;
+  // A refresh of data already on screen (polls, invalidations) is silent unless the data changed:
+  // re-rendering big pages twice per poll for identical data made the app lag.
+  const background = e.data !== undefined && !e.error;
+  let changed = !background;
   e.loading = true;
-  notify(key);
+  if (!background) notify(key);
   e.inflight = e.fetcher().then(
-    (d) => { e.data = d; e.error = undefined; },
-    (err: unknown) => { e.error = err instanceof Error ? err : new Error(String(err)); },
+    (d) => { if (!background || !sameData(e.data, d)) { e.data = d; changed = true; } e.error = undefined; },
+    (err: unknown) => { e.error = err instanceof Error ? err : new Error(String(err)); changed = true; },
   ).finally(() => {
     e.loading = false;
     e.inflight = undefined;
-    notify(key);
+    if (changed) notify(key);
   });
   return e.inflight;
 }

@@ -31,7 +31,7 @@ Last updated: 27 Nov 2026
 - **Plans (draft):** Free Trial, Team, Business, Enterprise. Final prices come after the private beta.
 - **Roadmap:** Phase 0 Foundation (in progress), then Cloud foundation, Sync and web portal, Launch readiness, Private beta and Public launch. The sent email has no durations.
 - **AI:** move from each user's own Claude login to our AI gateway on a commercial Claude API account, with usage tracked per organization.
-- **Landing page:** four versions were designed. **V2 (light) is the chosen version for now.** It lives on this branch at [apps/website/index.html](../apps/website/index.html).
+- **Landing page:** four versions were designed. **V2 (light) is the landing page.** It lives on this branch at [apps/website/index.html](../apps/website/index.html) and is live at https://mobpilot-website.vercel.app. Section 6 covers all versions, plus the product showcase page that was tried after them.
 
 ## 2. Timeline of the discussion
 
@@ -324,7 +324,7 @@ Phases 1–4 take about 5–6 months after Phase 0. This assumes 3–4 developer
 
 ### Chosen version
 
-**V2 (light) is the landing page for now.** It is committed on the `SaaS` branch as [apps/website/index.html](../apps/website/index.html). It is a single self-contained HTML file. It loads only:
+**V2 (light) is the landing page.** It is the design in the V2 artifact (https://claude.ai/artifact/Pc7xinEe9hi7RBx6AMQ1Kj), plus the responsive fixes below. It is committed on the `SaaS` branch as [apps/website/index.html](../apps/website/index.html) and is live at https://mobpilot-website.vercel.app. It is a single self-contained HTML file. It loads only:
 - Google Fonts;
 - `lenis@1.1.13` (smooth scrolling) from jsDelivr;
 - `matter-js@0.20.0` (physics animation) from jsDelivr.
@@ -355,9 +355,10 @@ All versions are in the local `design/` folder, which is not committed.
 | Version | File | Notes |
 |---|---|---|
 | V1 | `design/mobpilot-landing.html`, `design/mobpilot-landing.pen` | First pass, built in pen.dev from the SaaS email. Reference: savetoshelf.com. |
-| **V2 (chosen)** | `design/mobpilot-landing-v2.html` | Light theme, micro animations, colorful tool chips, before/after, FAQ, private beta block. Preview: https://claude.ai/artifact/Pc7xinEe9hi7RBx6AMQ1Kj |
+| **V2 (chosen)** | `design/mobpilot-landing-v2.html`, `design/mobpilot-landing-v2-responsive.html` | Light theme, micro animations, colorful tool chips, before/after, FAQ, private beta block. Preview: https://claude.ai/artifact/Pc7xinEe9hi7RBx6AMQ1Kj |
 | V3 | `design/mobpilot-landing-v3.html` | Dark theme version of V2, with glassy cards and a different roles layout. Preview: https://claude.ai/artifact/RY9uQVt51fcdidVqS8WRen |
 | V4 | `design/mobpilot-landing-v4.html` | New layouts in a light theme with parallax. A bug flies down the page as you scroll, stops at each section with a status ("Spotted", "Linked", "Filed to Jira", "Fixed") and is caught in a trap at the end. Preview (private): https://claude.ai/artifact/5xJ2VP3jvWesfr17u9FAj4 |
+| Product showcase | `design/mobpilot-showcase/index.html` (with `landing.css`, `release-inspection.webp`, `pilot-brief.txt`) | Tried in place of V2, never deployed. Shows the desktop testing workflow, the proposed SaaS onboarding and client portal, and the four proposed subscriptions. Visitors can explore an illustrative report and download a pilot brief generated in the browser. Moved out of `apps/website` on 1 Dec 2026 when V2 was put back as the landing page. |
 
 ### Design rules agreed during the reviews
 

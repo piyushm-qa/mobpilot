@@ -1,44 +1,32 @@
-import { changedTestCaseFields, type RegenerationDiff, type TestCase, type TestCaseRegeneration } from '@mobpilot/shared';
+import type { RegenerationDiff, TestCase, TestCaseRegeneration } from '@mobpilot/shared';
 
 export const inRegenerationScope = (r: Pick<TestCaseRegeneration, 'module'>, c: TestCase): boolean => !r.module || c.module === r.module;
 
 const byCode = (a: TestCase, b: TestCase): number => a.code.localeCompare(b.code, undefined, { numeric: true });
 
 /**
- * What a regeneration changed, comparing the copy taken at the start with the cases now.
+ * What a regeneration did, comparing the copy taken at the start with the cases now.
  * "Added" means created by the regeneration's own agent session, so a case the user added by
- * hand in the meantime is neither listed nor removed by a restore.
+ * hand in the meantime is neither listed nor removed by a restore. "Deleted" is every old case
+ * that is gone (all of them, as they are deleted when the regeneration starts).
  */
 export function diffRegeneration(r: TestCaseRegeneration, current: TestCase[]): RegenerationDiff {
-  const nowById = new Map(current.map((c) => [c.id, c]));
-  const nowByCode = new Map(current.map((c) => [c.code, c]));
+  const now = new Set(current.map((c) => c.id));
   const before = new Set(r.snapshot.map((c) => c.id));
-  const diff: RegenerationDiff = {
+  return {
     added: current.filter((c) => !before.has(c.id) && c.sessionId === r.sessionId).sort(byCode),
-    updated: [], removed: [], obsolete: [], unchanged: 0,
+    deleted: r.snapshot.filter((c) => !now.has(c.id)).sort(byCode),
   };
-  for (const old of [...r.snapshot].sort(byCode)) {
-    const cur = nowById.get(old.id);
-    if (!cur) { diff.removed.push(old); continue; }
-    const fields = changedTestCaseFields(old, cur);
-    if (fields.length) diff.updated.push({ before: old, after: cur, fields });
-    else diff.unchanged += 1;
-  }
-  for (const o of r.obsolete) {
-    const tc = nowByCode.get(o.code);
-    if (tc) diff.obsolete.push({ testCase: tc, reason: o.reason });
-  }
-  return diff;
 }
 
-/** The opening request for the agent: what to regenerate and what the user said changed. */
+/** The opening request for the agent: what was deleted, what to write, and what the user said changed. */
 export function regenerationGoal(snapshot: TestCase[], module: string | undefined, instructions: string | undefined): string {
-  const codes = [...snapshot].sort(byCode).map((c) => c.code);
-  const list = codes.length > 40 ? `${codes.slice(0, 40).join(', ')} … and ${codes.length - 40} more` : codes.join(', ');
+  const n = snapshot.length;
+  const cases = `${n} test case${n === 1 ? '' : 's'}`;
   return [
     module
-      ? `Regenerate the test cases of module ${module} (${codes.length}: ${list}). Leave other modules alone.`
-      : `Regenerate all ${codes.length} test cases (${list}).`,
+      ? `Regenerate the test cases of module ${module}. Its ${cases} were deleted: write a complete new set for module ${module} only. Leave other modules alone.`
+      : `Regenerate all test cases. The ${cases} were deleted: write a complete new set for the whole project.`,
     instructions?.trim() ? `\nWhat changed:\n${instructions.trim()}` : '',
   ].join('\n').trim();
 }

@@ -1,0 +1,732 @@
+paths:
+  /admin/auth/signin:
+    post:
+      tags:
+        - Admin Authentication
+      summary: Admin Sign In
+      description: Authenticate admin user with email and password
+      operationId: adminLogin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminSigninRequest"
+            example:
+              email: "admin@example.com"
+              password: "AdminPassword123!"
+      responses:
+        "200":
+          description: Admin sign in successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminSigninSuccessResponse"
+              example:
+                meta:
+                  message: "Admin sign in successful"
+                  success: true
+                  status: 200
+                data:
+                  admin:
+                    id: 1001
+                    email: "admin@example.com"
+                    first_name: "Admin"
+                    last_name: "User"
+                    role: "super_admin"
+                    is_active: true
+                  access_token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                  token_type: "Bearer"
+                  expires_in: 86400
+        "401":
+          description: Unauthorized - Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminErrorResponse"
+              example:
+                meta:
+                  message: "Invalid email or password"
+                  success: false
+                  status: 401
+                data: null
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminErrorResponse"
+              example:
+                meta:
+                  message: "Admin sign in failed"
+                  success: false
+                  status: 500
+                data: null
+
+  /admin/auth/forgot-password:
+    post:
+      tags:
+        - Admin Authentication
+      summary: Admin Forgot Password Request
+      description: Request password reset for admin account
+      operationId: adminForgotPasswordController
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminForgotPasswordRequest"
+            example:
+              email: "admin@example.com"
+      responses:
+        "200":
+          description: Admin password reset request sent successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminForgotPasswordSuccessResponse"
+              example:
+                meta:
+                  message: "Admin password reset instructions sent to your email"
+                  success: true
+                  status: 200
+                data:
+                  email: "admin@example.com"
+                  message: "Reset code sent successfully"
+        "400":
+          description: Bad Request - Invalid email or admin not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminErrorResponse"
+              examples:
+                admin_not_found:
+                  summary: Admin Not Found
+                  value:
+                    meta:
+                      message: "Admin with this email not found"
+                      success: false
+                      status: 400
+                    data: null
+                validation_error:
+                  summary: Validation Error
+                  value:
+                    meta:
+                      message: "Invalid email format"
+                      success: false
+                      status: 400
+                    data: null
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminErrorResponse"
+              example:
+                meta:
+                  message: "Admin forgot password failed"
+                  success: false
+                  status: 500
+                data: null
+
+  /admin/auth/resend-forgot-password-otp:
+    post:
+      tags:
+        - Admin Authentication
+      summary: Resend Admin Forgot Password OTP
+      description: Resend password reset code for admin account
+      operationId: adminResendForgotPasswordOTPController
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminResendForgotPasswordOTPRequest"
+            example:
+              email: "admin@example.com"
+      responses:
+        "200":
+          description: Admin password reset code sent successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminResendForgotPasswordOTPSuccessResponse"
+              example:
+                meta:
+                  message: "New admin password reset code sent to your email"
+                  success: true
+                  status: 200
+                data:
+                  email: "admin@example.com"
+                  message: "Reset code sent successfully"
+        "400":
+          description: Bad Request - Invalid email or admin not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminErrorResponse"
+              examples:
+                admin_not_found:
+                  summary: Admin Not Found
+                  value:
+                    meta:
+                      message: "Admin with this email not found"
+                      success: false
+                      status: 400
+                    data: null
+                validation_error:
+                  summary: Validation Error
+                  value:
+                    meta:
+                      message: "Invalid email format"
+                      success: false
+                      status: 400
+                    data: null
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminErrorResponse"
+              example:
+                meta:
+                  message: "Admin resend OTP failed"
+                  success: false
+                  status: 500
+                data: null
+
+  /admin/auth/verify-forgot-otp:
+    post:
+      tags:
+        - Admin Authentication
+      summary: Verify Admin Forgot Password OTP
+      description: Verify admin password reset code
+      operationId: adminVerifyOTPController
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminVerifyForgotOTPRequest"
+            example:
+              email: "admin@example.com"
+              otp: "123456"
+      responses:
+        "200":
+          description: Admin OTP verified successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminVerifyForgotOTPSuccessResponse"
+              example:
+                meta:
+                  message: "Admin OTP verified successfully"
+                  success: true
+                  status: 200
+                data:
+                  email: "admin@example.com"
+                  reset_token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                  message: "OTP verified. You can now reset your admin password."
+        "400":
+          description: Bad Request - Invalid OTP, expired OTP, or admin not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminErrorResponse"
+              examples:
+                invalid_otp:
+                  summary: Invalid OTP
+                  value:
+                    meta:
+                      message: "Invalid reset code"
+                      success: false
+                      status: 400
+                    data: null
+                expired_otp:
+                  summary: Expired OTP
+                  value:
+                    meta:
+                      message: "Reset code has expired"
+                      success: false
+                      status: 400
+                    data: null
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminErrorResponse"
+              example:
+                meta:
+                  message: "Admin OTP verification failed"
+                  success: false
+                  status: 500
+                data: null
+
+  /admin/auth/reset-password:
+    post:
+      tags:
+        - Admin Authentication
+      summary: Admin Reset Password
+      description: Reset admin password using reset token
+      operationId: adminResetPasswordController
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminResetPasswordRequest"
+            example:
+              email: "admin@example.com"
+              reset_token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+              new_password: "NewAdminPassword123!"
+      responses:
+        "200":
+          description: Admin password reset successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminResetPasswordSuccessResponse"
+              example:
+                meta:
+                  message: "Admin password reset successfully"
+                  success: true
+                  status: 200
+                data:
+                  email: "admin@example.com"
+                  message: "Your admin password has been successfully reset."
+        "400":
+          description: Bad Request - Invalid token, expired token, or validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminErrorResponse"
+              examples:
+                invalid_token:
+                  summary: Invalid Reset Token
+                  value:
+                    meta:
+                      message: "Invalid or expired reset token"
+                      success: false
+                      status: 400
+                    data: null
+                validation_error:
+                  summary: Validation Error
+                  value:
+                    meta:
+                      message: "Password must be at least 8 characters"
+                      success: false
+                      status: 400
+                    data: null
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminErrorResponse"
+              example:
+                meta:
+                  message: "Admin password reset failed"
+                  success: false
+                  status: 500
+                data: null
+
+components:
+  schemas:
+    AdminSigninRequest:
+      type: object
+      required:
+        - email
+        - password
+      properties:
+        email:
+          type: string
+          format: email
+          description: Admin's email address
+          example: "admin@example.com"
+        password:
+          type: string
+          description: Admin's password
+          format: password
+          example: "AdminPassword123!"
+
+    AdminSigninSuccessResponse:
+      type: object
+      properties:
+        meta:
+          type: object
+          properties:
+            message:
+              type: string
+              description: Success message
+              example: "Admin sign in successful"
+            success:
+              type: boolean
+              example: true
+            status:
+              type: integer
+              example: 200
+          required:
+            - message
+            - success
+            - status
+        data:
+          type: object
+          properties:
+            admin:
+              type: object
+              properties:
+                id:
+                  type: integer
+                  format: int64
+                  description: Admin ID
+                  example: 1001
+                email:
+                  type: string
+                  format: email
+                  description: Admin's email address
+                  example: "admin@example.com"
+                first_name:
+                  type: string
+                  description: Admin's first name
+                  example: "Admin"
+                last_name:
+                  type: string
+                  description: Admin's last name
+                  example: "User"
+                  nullable: true
+                role:
+                  type: string
+                  description: Admin role
+                  example: "super_admin"
+                is_active:
+                  type: boolean
+                  description: Account activation status
+                  example: true
+              required:
+                - id
+                - email
+                - first_name
+                - role
+                - is_active
+            access_token:
+              type: string
+              description: JWT access token
+              example: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+            token_type:
+              type: string
+              description: Token type
+              example: "Bearer"
+            expires_in:
+              type: integer
+              description: Token expiration time in seconds
+              example: 86400
+          required:
+            - admin
+            - access_token
+            - token_type
+            - expires_in
+      required:
+        - meta
+        - data
+
+    AdminForgotPasswordRequest:
+      type: object
+      required:
+        - email
+      properties:
+        email:
+          type: string
+          format: email
+          description: Admin's email address
+          example: "admin@example.com"
+
+    AdminForgotPasswordSuccessResponse:
+      type: object
+      properties:
+        meta:
+          type: object
+          properties:
+            message:
+              type: string
+              description: Success message
+              example: "Admin password reset instructions sent to your email"
+            success:
+              type: boolean
+              example: true
+            status:
+              type: integer
+              example: 200
+          required:
+            - message
+            - success
+            - status
+        data:
+          type: object
+          properties:
+            email:
+              type: string
+              format: email
+              description: Admin's email address
+              example: "admin@example.com"
+            message:
+              type: string
+              description: Service response message
+              example: "Reset code sent successfully"
+          required:
+            - email
+            - message
+      required:
+        - meta
+        - data
+
+    AdminResendForgotPasswordOTPRequest:
+      type: object
+      required:
+        - email
+      properties:
+        email:
+          type: string
+          format: email
+          description: Admin's email address
+          example: "admin@example.com"
+
+    AdminResendForgotPasswordOTPSuccessResponse:
+      type: object
+      properties:
+        meta:
+          type: object
+          properties:
+            message:
+              type: string
+              description: Success message
+              example: "New admin password reset code sent to your email"
+            success:
+              type: boolean
+              example: true
+            status:
+              type: integer
+              example: 200
+          required:
+            - message
+            - success
+            - status
+        data:
+          type: object
+          properties:
+            email:
+              type: string
+              format: email
+              description: Admin's email address
+              example: "admin@example.com"
+            message:
+              type: string
+              description: Service response message
+              example: "Reset code sent successfully"
+          required:
+            - email
+            - message
+      required:
+        - meta
+        - data
+
+    AdminVerifyForgotOTPRequest:
+      type: object
+      required:
+        - email
+        - otp
+      properties:
+        email:
+          type: string
+          format: email
+          description: Admin's email address
+          example: "admin@example.com"
+        otp:
+          type: string
+          description: Password reset OTP code
+          minLength: 4
+          maxLength: 10
+          example: "123456"
+
+    AdminVerifyForgotOTPSuccessResponse:
+      type: object
+      properties:
+        meta:
+          type: object
+          properties:
+            message:
+              type: string
+              description: Success message
+              example: "Admin OTP verified successfully"
+            success:
+              type: boolean
+              example: true
+            status:
+              type: integer
+              example: 200
+          required:
+            - message
+            - success
+            - status
+        data:
+          type: object
+          properties:
+            email:
+              type: string
+              format: email
+              description: Admin's email address
+              example: "admin@example.com"
+            reset_token:
+              type: string
+              description: Password reset token
+              example: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+            message:
+              type: string
+              description: Service response message
+              example: "OTP verified. You can now reset your admin password."
+          required:
+            - email
+            - reset_token
+            - message
+      required:
+        - meta
+        - data
+
+    AdminResetPasswordRequest:
+      type: object
+      required:
+        - email
+        - reset_token
+        - new_password
+      properties:
+        email:
+          type: string
+          format: email
+          description: Admin's email address
+          example: "admin@example.com"
+        reset_token:
+          type: string
+          description: Password reset token from verify OTP step
+          example: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+        new_password:
+          type: string
+          description: New admin password
+          minLength: 8
+          format: password
+          example: "NewAdminPassword123!"
+
+    AdminResetPasswordSuccessResponse:
+      type: object
+      properties:
+        meta:
+          type: object
+          properties:
+            message:
+              type: string
+              description: Success message
+              example: "Admin password reset successfully"
+            success:
+              type: boolean
+              example: true
+            status:
+              type: integer
+              example: 200
+          required:
+            - message
+            - success
+            - status
+        data:
+          type: object
+          properties:
+            email:
+              type: string
+              format: email
+              description: Admin's email address
+              example: "admin@example.com"
+            message:
+              type: string
+              description: Service response message
+              example: "Your admin password has been successfully reset."
+          required:
+            - email
+            - message
+      required:
+        - meta
+        - data
+
+    AdminErrorResponse:
+      type: object
+      properties:
+        meta:
+          type: object
+          properties:
+            message:
+              type: string
+              description: Error message
+              example: "Admin authentication failed"
+            success:
+              type: boolean
+              example: false
+            status:
+              type: integer
+              example: 400
+          required:
+            - message
+            - success
+            - status
+        data:
+          type: object
+          nullable: true
+          example: null
+      required:
+        - meta
+        - data
+
+    Admin:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: Admin ID
+          example: 1001
+        email:
+          type: string
+          format: email
+          description: Admin's email address
+          example: "admin@example.com"
+        first_name:
+          type: string
+          description: Admin's first name
+          example: "Admin"
+        last_name:
+          type: string
+          description: Admin's last name
+          example: "User"
+          nullable: true
+        role:
+          type: string
+          description: Admin role
+          example: "super_admin"
+        is_active:
+          type: boolean
+          description: Account activation status
+          example: true
+        created_at:
+          type: string
+          format: date-time
+          description: Account creation timestamp
+          example: "2024-09-05T10:30:00Z"
+        updated_at:
+          type: string
+          format: date-time
+          description: Account last update timestamp
+          example: "2024-09-05T10:30:00Z"
+          nullable: true
+      required:
+        - id
+        - email
+        - first_name
+        - role
+        - is_active
+        - created_at

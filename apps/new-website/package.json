@@ -1,0 +1,54 @@
+{
+  "name": "mobpilot-website",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MobPilot website (Next.js App Router): landing, account sign-up/sign-in and the account page. Talks to apps/new_api through its own server (BFF).",
+  "engines": {
+    "node": ">=20.9.0"
+  },
+  "scripts": {
+    "antd:css": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/extract-antd-css.mts",
+    "predev": "npm run antd:css",
+    "dev": "next dev",
+    "prebuild": "npm run antd:css",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "analyze": "next experimental-analyze"
+  },
+  "dependencies": {
+    "antd": "6.7.2",
+    "clsx": "2.1.1",
+    "next": "16.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "server-only": "0.0.1",
+    "tailwind-merge": "3.7.2",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@ant-design/static-style-extract": "^2.1.0",
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.65.1",
+    "@tailwindcss/postcss": "^4.3.5",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.13",
+    "@types/node": "^22",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "6.3.0",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "16.4.6",
+    "jsdom": "31.0.1",
+    "msw": "3.0.8",
+    "tailwindcss": "4.3.5",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}

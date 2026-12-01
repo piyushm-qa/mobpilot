@@ -50,6 +50,12 @@ export function registerAgentRoutes(app: FastifyInstance, ctx: ServerContext): v
     };
   });
 
+  /** A session's open questions only, without its event log: polled by pages that show "waiting for your answer". */
+  app.get<{ Params: { pid: string; sid: string } }>('/api/v1/projects/:pid/sessions/:sid/questions', async (req) => {
+    const session = await store.sessions.get(req.params.pid, req.params.sid);
+    return agents.questions.pendingFor(session.id);
+  });
+
   /** Replays events after `since` then streams live ones (text deltas included). */
   app.get<{ Params: { pid: string; sid: string }; Querystring: { since?: string } }>(
     '/api/v1/projects/:pid/sessions/:sid/stream',
