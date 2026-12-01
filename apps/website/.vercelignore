@@ -1,0 +1,4 @@
+# Never upload local secrets or repo housekeeping to Vercel (this is a static site: anything uploaded is served).
+.env*
+.gitignore
+.vercelignore

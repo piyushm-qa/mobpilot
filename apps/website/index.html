@@ -103,6 +103,12 @@ ul { margin: 0; padding: 0; list-style: none; }
 .nav-links a:not(.btn)::after { content: ""; position: absolute; left: 0; right: 0; bottom: -4px; height: 2px; border-radius: 2px; background: var(--accent); transform: scaleX(0); transform-origin: right; transition: transform 0.35s var(--ease-out); }
 .nav-links a:not(.btn):hover::after { transform: scaleX(1); transform-origin: left; }
 @media (max-width: 900px) { .nav-links li:not(.keep) { display: none; } .nav { padding-left: 16px; } }
+.nav-links a { white-space: nowrap; }
+/* Phones: Sign in and Start free trial both stay in the header, so the wordmark gives way to the logo (still read out) */
+@media (max-width: 480px) {
+  .nav-links { gap: 12px; }
+  .site-head .brand-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
 
 /* Hero panel with funnel */
 .hero-panel { margin: calc(-1 * var(--gutter)) calc(-1 * var(--gutter)) 0; border-radius: 0 0 var(--radius-panel) var(--radius-panel); padding-top: 144px; overflow: hidden; background-color: var(--panel); background-image: repeating-linear-gradient(90deg, transparent 0 119px, rgba(26, 26, 24, 0.035) 119px 120px); }
@@ -764,14 +770,15 @@ footer.foot h4 { font: 600 14.5px var(--font-body); letter-spacing: 0; color: va
 
 <header class="site-head" id="site-head">
   <nav class="nav" aria-label="Main">
-    <a class="brand" href="#top"><svg class="logo" aria-hidden="true"><use href="#logo"/></svg>MobPilot</a>
+    <a class="brand" href="#top"><svg class="logo" aria-hidden="true"><use href="#logo"/></svg><span class="brand-name">MobPilot</span></a>
     <ul class="nav-links">
       <li><a href="#how">How it works</a></li>
       <li><a href="#platform">Platform</a></li>
       <li><a href="#features">Features</a></li>
       <li><a href="#pricing">Pricing</a></li>
       <li><a href="#faq">FAQ</a></li>
-      <li class="keep"><a class="btn btn-accent" href="#beta">Join the beta <svg aria-hidden="true"><use href="#i-arrow"/></svg></a></li>
+      <li class="keep"><a href="signin.html">Sign in</a></li>
+      <li class="keep"><a class="btn btn-accent" href="signup.html">Start free trial <svg aria-hidden="true"><use href="#i-arrow"/></svg></a></li>
     </ul>
   </nav>
 </header>
@@ -785,7 +792,7 @@ footer.foot h4 { font: 600 14.5px var(--font-body); letter-spacing: 0; color: va
       <form class="email" data-signup novalidate>
         <label for="email-hero" class="sr">Work email</label>
         <input id="email-hero" type="email" placeholder="Enter your work email" autocomplete="email">
-        <button class="btn btn-accent" type="submit">Join the beta</button>
+        <button class="btn btn-accent" type="submit">Start free trial</button>
       </form>
       <p class="form-note" aria-live="polite"></p>
       <div class="facts">
@@ -1117,21 +1124,21 @@ footer.foot h4 { font: 600 14.5px var(--font-body); letter-spacing: 0; color: va
         <div class="price">14 days<small>No card details needed</small></div>
         <dl class="lim"><div><dt>Users</dt><dd>Up to 3</dd></div><div><dt>Projects</dt><dd>1</dd></div><div><dt>AI usage</dt><dd>Limited</dd></div></dl>
         <ul class="inc"><li><svg><use href="#i-check"/></svg>Desktop app and web portal</li><li><svg><use href="#i-check"/></svg>Bug reports and PDF exports</li><li><svg><use href="#i-check"/></svg>Move to any plan later</li></ul>
-        <a class="btn plan-cta" href="#beta">Start free trial</a>
+        <a class="btn plan-cta" href="signup.html">Start free trial</a>
       </article>
       <article class="plan-card rv" style="--i:1">
         <div class="plan-head">Team</div>
         <div class="price">Coming soon<small>For small QA teams</small></div>
         <dl class="lim"><div><dt>Users</dt><dd>Up to 10</dd></div><div><dt>Projects</dt><dd>10</dd></div><div><dt>AI usage</dt><dd>Standard</dd></div></dl>
         <ul class="inc"><li><svg><use href="#i-check"/></svg>Jira and ClickUp integrations</li><li><svg><use href="#i-check"/></svg>Secure client report sharing</li></ul>
-        <a class="btn plan-cta" href="#beta">Join the beta</a>
+        <a class="btn plan-cta" href="signup.html">Join the beta</a>
       </article>
       <article class="plan-card dark rv" style="--i:2">
         <div class="plan-head">Business <span class="ptag">For growing teams</span></div>
         <div class="price">Coming soon<small>For QA across many products</small></div>
         <dl class="lim"><div><dt>Users</dt><dd>Up to 50</dd></div><div><dt>Projects</dt><dd>Unlimited*</dd></div><div><dt>AI usage</dt><dd>Higher limits</dd></div></dl>
         <ul class="inc"><li><svg><use href="#i-check"/></svg>Everything in Team</li><li><svg><use href="#i-check"/></svg>Priority support</li></ul>
-        <a class="btn plan-cta" href="#beta">Join the beta</a>
+        <a class="btn plan-cta" href="signup.html">Join the beta</a>
       </article>
       <article class="plan-card rv" style="--i:3">
         <div class="plan-head">Enterprise</div>
@@ -1183,7 +1190,7 @@ footer.foot h4 { font: 600 14.5px var(--font-body); letter-spacing: 0; color: va
         <h2 class="rv" style="--i:1" id="beta-h">Test MobPilot on a real project with us</h2>
         <p class="rv" style="--i:2">We're onboarding a small group of QA teams before public launch. Bring a live project, and your feedback shapes the product and the plans.</p>
         <div class="beta-actions rv" style="--i:3">
-          <a class="btn btn-light" href="#top" data-focus-signup>Request beta access <svg aria-hidden="true"><use href="#i-arrow"/></svg></a>
+          <a class="btn btn-light" href="signup.html">Request beta access <svg aria-hidden="true"><use href="#i-arrow"/></svg></a>
           <a class="btn btn-ghost-dark" href="#top" data-focus-signup data-note="Leave your email and mention a demo; we'll set up a 30-minute walkthrough.">Book a demo</a>
         </div>
       </div>
@@ -1200,7 +1207,7 @@ footer.foot h4 { font: 600 14.5px var(--font-body); letter-spacing: 0; color: va
       <div class="foot-brand"><a class="brand" href="#top"><svg class="logo" aria-hidden="true"><use href="#logo"/></svg>MobPilot</a><p>The AI QA agent that tests Android apps and websites on your own devices and shares the proof with your whole team.</p></div>
       <div><h4>Product</h4><ul><li><a href="#how">How it works</a></li><li><a href="#platform">Platform</a></li><li><a href="#features">Features</a></li><li><a href="#pricing">Pricing</a></li></ul></div>
       <div><h4>For teams</h4><ul><li><a href="#roles">Roles &amp; access</a></li><li><a href="#security">Security &amp; data</a></li><li><a href="#faq">FAQ</a></li></ul></div>
-      <div><h4>Get started</h4><ul><li><a href="#beta">Join the beta</a></li><li><a href="#beta">Book a demo</a></li></ul></div>
+      <div><h4>Get started</h4><ul><li><a href="signup.html">Start free trial</a></li><li><a href="signin.html">Sign in</a></li><li><a href="#beta">Book a demo</a></li></ul></div>
     </div>
     <div class="foot-bot"><span>© 2026 MobPilot. All rights reserved.</span><a class="totop" href="#top">Back to top <svg aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
   </footer>
@@ -1237,13 +1244,13 @@ footer.foot h4 { font: 600 14.5px var(--font-body); letter-spacing: 0; color: va
   };
   addEventListener("scroll", onScrollUI, { passive: true }); onScrollUI();
 
-  /* Sign-up forms: this preview does not send anything */
+  /* Hero email: check it, then carry it to the sign-up page, which fills it in */
   document.querySelectorAll("[data-signup]").forEach(f => f.addEventListener("submit", e => {
     e.preventDefault();
-    const input = f.querySelector("input"), note = f.nextElementSibling;
-    const ok = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.value.trim());
-    note.textContent = ok ? "Thanks. Beta sign-up opens with the public site; this preview doesn't send your email yet." : "Enter a work email like name@company.com.";
-    if (!ok) input.focus();
+    const input = f.querySelector("input"), note = f.nextElementSibling, email = input.value.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { note.textContent = "Enter a work email like name@company.com."; input.focus(); return; }
+    note.textContent = "";
+    location.assign("signup.html?email=" + encodeURIComponent(email));
   }));
 
   /* Scale the 1300px app mock to fit its column */

@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your account · MobPilot</title>
+<meta name="description" content="Your MobPilot account and organizations.">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<!-- Cloud API base URL. Change per environment. The CSP connect-src below must list the same origin. -->
+<meta name="mobpilot-api" content="http://localhost:8787">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src http://localhost:8787; form-action 'none'; base-uri 'none'; object-src 'none'">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%235b4bf0'/%3E%3Cpath d='M9 22 23 9l-4 15-4-5z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@600;700&family=Inter:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="assets/auth.css">
+<script src="assets/auth.js" defer></script>
+</head>
+<body data-page="account">
+<svg class="sprite" width="0" height="0" aria-hidden="true">
+  <defs>
+    <linearGradient id="mpg" x1="0.1" y1="0" x2="0.9" y2="1"><stop offset="0" stop-color="#8f7bff"/><stop offset="0.55" stop-color="#5b6cff"/><stop offset="1" stop-color="#1fc8e6"/></linearGradient>
+    <symbol id="logo" viewBox="0 0 512 512"><rect x="24" y="24" width="464" height="464" rx="116" fill="url(#mpg)"/><circle cx="256" cy="262" r="148" fill="none" stroke="#fff" stroke-opacity="0.28" stroke-width="16"/><g transform="rotate(38 256 262)"><path d="M256 128 L346 372 L256 320 L166 372 Z" fill="#fff" stroke="#fff" stroke-width="26" stroke-linejoin="round"/><path d="M256 128 L256 320 L166 372 Z" fill="#c9d4ff" opacity="0.55"/></g><circle cx="361" cy="367" r="21" fill="#fff"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-mail" viewBox="0 0 24 24"><path d="M4 6.5h16v11H4z M4.5 7l7.5 6 7.5-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4l9 16H3z M12 10v4 M12 17v.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  </defs>
+</svg>
+<main class="shell single">
+  <section class="panel">
+    <div class="account">
+      <div class="topbar">
+        <a class="brand" href="index.html"><svg aria-hidden="true"><use href="#logo"/></svg>MobPilot</a>
+        <div class="actions">
+          <button class="btn btn-quiet" type="button" id="logout">Sign out</button>
+          <button class="btn btn-quiet" type="button" id="logout-all">Sign out of all devices</button>
+        </div>
+      </div>
+      <div class="alert" id="page-alert" role="alert"></div>
+      <p class="loading" id="loading">Loading your account…</p>
+      <div id="content" hidden>
+        <h1 id="hello" class="hello"></h1>
+        <div class="alert info" id="verify-banner" hidden>
+          Verify your email to create an organization. <button class="btn-link" type="button" id="banner-resend">Send the link again</button>
+          <div class="alert" id="banner-alert" role="status"></div>
+        </div>
+        <div class="grid">
+          <section class="card" aria-labelledby="orgs-h">
+            <h2 id="orgs-h">Your organizations</h2>
+            <p class="lead" id="no-orgs">You're not in an organization yet. Create one to start your 14-day trial, or ask your admin for an invitation.</p>
+            <ul class="orgs" id="org-list"></ul>
+            <div class="setup" id="org-setup" role="status" aria-live="polite" hidden>
+              <span class="spinner" id="org-setup-spinner" aria-hidden="true"></span>
+              <span id="org-setup-text"></span>
+              <button class="btn-link" type="button" id="org-retry" hidden>Try again</button>
+            </div>
+            <form id="org-form" class="org-form" novalidate>
+              <div class="alert" id="org-alert" role="status"></div>
+        <div class="field">
+          <label for="name">New organization name</label>
+          <input id="name" name="name" type="text" autocomplete="organization" required aria-describedby="name-err" minlength="2" maxlength="80">
+          
+          <span class="err" id="name-err" data-err-for="name" aria-live="polite"></span>
+        </div>
+              <button class="btn btn-primary" type="submit">Create organization</button>
+            </form>
+          </section>
+          <section class="card" aria-labelledby="profile-h">
+            <h2 id="profile-h">Profile</h2>
+            <dl class="kv">
+              <dt>Name</dt><dd id="me-name"></dd>
+              <dt>Email</dt><dd id="me-email"></dd>
+              <dt>Member since</dt><dd id="me-since"></dd>
+            </dl>
+          </section>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+</body>
+</html>
