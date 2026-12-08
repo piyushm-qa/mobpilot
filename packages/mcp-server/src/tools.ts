@@ -1,6 +1,7 @@
 import { z, type ZodRawShape } from 'zod';
 import type { ApiClient } from './api-client.js';
 import { wrapUntrusted } from './untrusted.js';
+import { phonePerfText, webPerfText, type PhonePerf, type WebPerf } from './perf-text.js';
 
 export interface McpContent { type: 'text' | 'image'; text?: string; data?: string; mimeType?: string }
 export interface McpResult { content: McpContent[]; isError?: boolean }
@@ -483,6 +484,27 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
       },
     },
     {
+      name: 'measure_performance',
+      description: [
+        'Measured performance numbers, never estimates.',
+        isWeb ? 'Web page: reloads the current page and measures that fresh load (LCP, FCP, TTFB, CLS) plus the requests it made and the ones that failed.'
+          : `Android app: frames drawn and dropped while the app runs (jank), memory, CPU and battery.${dual ? ' With on:"web": the web panel page, measured as a fresh load (it is reloaded).' : ''}`,
+        isWeb || dual ? 'A web measurement reloads the page: what was typed is lost and refs are gone, so measure before filling a form, then take a new web_snapshot.' : '',
+        isWeb ? '' : 'For frames, scroll or animate the screen just before measuring: frames are counted over the last few seconds, and a still screen draws none.',
+        'A metric the device or browser did not report is listed under "Not measured" with the reason: report it as not measured, never as 0 or good.',
+      ].filter(Boolean).join(' '),
+      inputShape: {
+        ...(isWeb ? {} : { package: z.string().optional().describe('Android app to measure; default: the app in the foreground') }),
+        ...ON,
+      },
+      handler: async (a) => {
+        if (onWeb(a)) return outside('web-page', webPerfText(await api.call<WebPerf>('GET', `${w}/performance`)));
+        if (await onIphone()) return text('measure_performance works on Android phones and web pages. On an iPhone, report what you see (slow screens, stutter) with a screen recording as evidence.');
+        const q = a.package ? `?package=${enc(String(a.package))}` : '';
+        return text(phonePerfText(await api.call<PhonePerf>('GET', `${await d()}/performance${q}`)));
+      },
+    },
+    {
       name: 'get_logs',
       description: isWeb ? 'Recent browser console messages, page errors and failed requests.'
         : `Recent device log lines (Android logcat, or the iPhone's system log). Use level "E" to find crashes and exceptions.${dual ? ' With on:"web": the web panel console messages, page errors and failed requests.' : ''}`,
@@ -505,11 +527,14 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
     tools.push(
       {
         name: 'web_snapshot',
-        description: 'ARIA accessibility snapshot of the current page (roles + accessible names) — use it to choose getByRole/getByLabel locators.',
+        description: 'Accessibility snapshot of the current page: roles, accessible names and text, each element tagged [ref=e12]. '
+          + 'Act on an element with web_act ref:"e12". A ref lasts until the page loads again (a link, a submit, web_goto, web_nav, measure_performance): take a new snapshot after any of those before using refs. '
+          + 'Scripts need real locators: use the roles and names shown here for getByRole/getByLabel.',
         inputShape: {},
         handler: async () => {
-          const r = await api.call<{ url: string; title: string; snapshot: string }>('GET', `${w}/snapshot`);
-          return outside('web-page', `URL: ${r.url}\nTitle: ${r.title}\n\n${r.snapshot}`);
+          const r = await api.call<{ url: string; title: string; snapshot: string; driver?: string; reason?: string }>('GET', `${w}/snapshot`);
+          const driver = r.driver === 'playwright' ? `\nDriver: Playwright, no refs${r.reason ? ` (${r.reason})` : ' (set in Settings)'}: act by role, label, text, testId or css.` : '';
+          return outside('web-page', `URL: ${r.url}\nTitle: ${r.title}${driver}\n\n${r.snapshot}`);
         },
       },
       {
@@ -520,10 +545,11 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
       },
       {
         name: 'web_act',
-        description: 'Act on an element of the live page, located like Playwright: role+name, label, placeholder, text, testId or css.',
+        description: 'Act on an element of the live page: by ref from the latest web_snapshot (fastest, exact), or located like Playwright: role+name, label, placeholder, text, testId or css (text, label and name match a case-insensitive substring unless exact is true).',
         inputShape: {
           action: z.enum(['click', 'fill', 'press', 'check', 'uncheck', 'select', 'hover', 'text']),
           value: z.string().optional().describe('Text for fill, key for press, option for select'),
+          ref: z.string().regex(/^@?e\d{1,6}$/, 'a ref such as e12').optional().describe('From the latest web_snapshot, e.g. e12'),
           role: z.string().optional(), name: z.string().optional(), label: z.string().optional(),
           placeholder: z.string().optional(), text: z.string().optional(), testId: z.string().optional(),
           css: z.string().optional(), exact: z.boolean().optional(), nth: z.number().int().optional(),
@@ -593,7 +619,9 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
       },
       {
         name: 'get_ui_tree',
-        description: 'Compact outline of the current screen: every meaningful element with text/desc/id, tap coordinates (@x,y) and its best Appium locator (→ ~a11y / id= / android= on Android, ~a11y / -ios predicate string / -ios class chain on an iPhone). Use it before tapping and when writing locators. iPhone system pop-ups (permission requests) may be missing from it: read them with handle_alert.',
+        description: 'Compact outline of the current screen: every meaningful element with text/desc/id, tap coordinates (@x,y) and its best Appium locator (→ ~a11y / id= / android= on Android, ~a11y / -ios predicate string / -ios class chain on an iPhone). Use it before tapping and when writing locators. '
+          + 'On Android each element also has a ref (ref=e12): tap, long_press and type_text take it. A ref is good only until something acts on the screen: after any tap, typing, key press or launch, call get_ui_tree again before using a ref. '
+          + 'iPhone system pop-ups (permission requests) may be missing from it: read them with handle_alert.',
         inputShape: {},
         handler: async () => outside('app-screen', (await api.call<{ text: string }>('GET', `${await d()}/ui-tree?format=compact`)).text),
       },
@@ -605,9 +633,10 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
       },
       {
         name: 'tap',
-        description: 'Tap an element by selector (preferred) or at x,y screen pixels (from get_ui_tree).',
-        inputShape: { selector: z.string().optional(), x: z.number().optional(), y: z.number().optional(), index: z.number().int().optional() },
+        description: 'Tap an element by ref from the latest get_ui_tree (Android), by selector, or at x,y screen pixels (from get_ui_tree).',
+        inputShape: { ref: z.string().regex(/^@?e\d{1,6}$/, 'a ref such as e12').optional().describe('From the latest get_ui_tree, e.g. e12'), selector: z.string().optional(), x: z.number().optional(), y: z.number().optional(), index: z.number().int().optional() },
         handler: async (a) => {
+          if (a.ref) return outside('app-screen', await api.call('POST', `${await d()}/tap-element`, { ref: a.ref }));
           if (a.selector) return text(await api.call('POST', `${await d()}/tap-element`, { selector: a.selector, index: a.index }));
           if (typeof a.x !== 'number' || typeof a.y !== 'number') throw new Error('Pass selector or x and y');
           await api.call('POST', `${await d()}/input`, { action: 'tap', x: a.x, y: a.y });
@@ -640,14 +669,14 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
       },
       {
         name: 'long_press',
-        description: 'Press and hold an element (selector) or point (x,y), then release. Returns a screenshot taken WHILE the finger is still down, so you can see pressed-state problems: stray shadows/outlines, ripple drawn outside the button, wrong pressed colour, text shifting, a context menu or tooltip. Look at it closely and compare with the normal state. Pass the returned artifactId to report_bug as `screenshot` (with `highlights`) to report what it shows.',
+        description: 'Press and hold an element (ref from the latest get_ui_tree, or selector) or point (x,y), then release. Returns a screenshot taken WHILE the finger is still down, so you can see pressed-state problems: stray shadows/outlines, ripple drawn outside the button, wrong pressed colour, text shifting, a context menu or tooltip. Look at it closely and compare with the normal state. Pass the returned artifactId to report_bug as `screenshot` (with `highlights`) to report what it shows.',
         inputShape: {
-          selector: z.string().optional(), index: z.number().int().optional(), x: z.number().optional(), y: z.number().optional(),
+          ref: z.string().regex(/^@?e\d{1,6}$/, 'a ref such as e12').optional(), selector: z.string().optional(), index: z.number().int().optional(), x: z.number().optional(), y: z.number().optional(),
           durationMs: z.number().int().min(300).max(10000).optional().describe('How long to hold (default 2000)'),
         },
         handler: async (a) => {
           const r = await api.call<{ pressed: { x: number; y: number }; artifact?: { id: string }; base64?: string }>('POST', `${await d()}/long-press`, {
-            selector: a.selector, index: a.index, x: a.x, y: a.y, durationMs: a.durationMs, projectId: scope.projectId,
+            ref: a.ref, selector: a.selector, index: a.index, x: a.x, y: a.y, durationMs: a.durationMs, projectId: scope.projectId,
           });
           const note = `Held at ${r.pressed.x},${r.pressed.y} and released.${r.artifact ? ` Screenshot while held: artifactId ${r.artifact.id}` : ' (no screenshot)'}`;
           return r.base64
@@ -685,9 +714,13 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
       },
       {
         name: 'type_text',
-        description: 'Type text into the focused field (tap the field first).',
-        inputShape: { text: z.string() },
-        handler: async (a) => { await api.call('POST', `${await d()}/input`, { action: 'text', text: a.text }); return text('Typed'); },
+        description: 'Type text into the focused field, or into the field a ref from the latest get_ui_tree names (it is tapped first).',
+        inputShape: { text: z.string(), ref: z.string().regex(/^@?e\d{1,6}$/, 'a ref such as e12').optional().describe('Field to tap first, from the latest get_ui_tree') },
+        handler: async (a) => {
+          if (a.ref) await api.call('POST', `${await d()}/tap-element`, { ref: a.ref });
+          await api.call('POST', `${await d()}/input`, { action: 'text', text: a.text });
+          return text(a.ref ? `Tapped ${String(a.ref)} and typed` : 'Typed');
+        },
       },
       {
         name: 'press_key',

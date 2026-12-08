@@ -19,3 +19,6 @@ export { parseIosSource } from './ios/source';
 export { parseSyslogLine } from './ios/syslog';
 export { isUdid, assertUdid, isValidBundleId, assertBundleId } from './validate';
 export { parseProvisioningProfile, profileProblem, wdaBundleIdFor, parseXmlPlist, type ProvisioningProfile } from './ios/profile';
+export { AgentDeviceDriver, type AgentDeviceRun, type AgentDevicePerf } from './agent-device/driver';
+export { parseAgentDeviceSnapshot, type AgentDeviceNode, type AgentDeviceSnapshot } from './agent-device/snapshot';
+export type { PhoneDriverMode, PhoneDriverChoice, DeviceEngineOptions } from './device-engine';

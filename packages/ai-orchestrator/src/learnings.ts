@@ -9,7 +9,7 @@ export interface QaLearning {
   id: string;
   /** Date the team gave it (YYYY-MM-DD). */
   added: string;
-  area: 'Test cases' | 'UI' | 'Content' | 'Android' | 'iPhone' | 'App + web' | 'Security' | 'Bugs' | 'Product insights' | 'Forms';
+  area: 'Test cases' | 'UI' | 'Content' | 'Android' | 'iPhone' | 'App + web' | 'Security' | 'Bugs' | 'Product insights' | 'Forms' | 'Refs' | 'Performance';
   /** What to do, written as an instruction to the agent. */
   rule: string;
 }
@@ -81,6 +81,14 @@ export const QA_LEARNINGS: QaLearning[] = [
   {
     id: 'L017', added: '2026-12-08', area: 'iPhone',
     rule: 'On an iPhone, read the iphone-testing section of the MobPilot guide before acting. Permission requests and system alerts are drawn outside the app: after any step that can ask for a permission, and whenever a tap does nothing, check for a pop-up with handle_alert, and test both answers. iOS asks for each permission once per install, so test the first request and the "Don\'t Allow" path before anything else. There is no Back button: use the app\'s back arrow or the edge swipe. Ask which TestFlight version and build is installed and put it in every bug.',
+  },
+  {
+    id: 'L018', added: '2026-12-08', area: 'Refs',
+    rule: 'Act on a ref only from the screen you just read. On Android a ref from get_ui_tree is good until anything acts on the screen (a tap, typing, a key, a swipe, a launch); on the web a ref from web_snapshot is good until the page loads again. Read the screen again after each of those before using a ref, and never retry a ref MobPilot refused. Refs are for driving only: test steps and scripts use real locators (accessibility id, resource id, role and name, label).',
+  },
+  {
+    id: 'L019', added: '2026-12-08', area: 'Performance',
+    rule: 'Report performance only with the numbers measure_performance returned, with the screen or page, the action, the device and the driver. On a phone, produce the motion (scroll, animation) just before measuring; on the web, measuring reloads the page, so measure before filling a form. A metric listed as not measured stays not measured: never write it as 0, good or fine, and never judge speed from screenshots. Measure a slow reading again before calling it a bug.',
   },
 ];
 

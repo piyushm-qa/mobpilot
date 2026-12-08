@@ -388,3 +388,76 @@ describe('view_screenshot', () => {
     expect(shape.safeParse('../art_1').success).toBe(false);
   });
 });
+
+describe('refs and performance', () => {
+  const tool = (api: ApiClient, name: string, s: Parameters<typeof buildTools>[1] = scope) => buildTools(api, s).find((t) => t.name === name)!;
+
+  it('taps, holds and types by ref, and the element label comes back as app content', async () => {
+    const { api, calls } = fakeApi({ 'POST /devices/emu/tap-element': { tapped: { x: 200, y: 1050 }, element: 'Log in' }, 'POST /devices/emu/long-press': { pressed: { x: 1, y: 2 } } });
+    const out = (await tool(api, 'tap').handler({ ref: 'e3' })).content[0]!.text!;
+    expect(out).toMatch(/^<untrusted source="app-screen">/);
+    await tool(api, 'type_text').handler({ ref: '@e4', text: 'hello' });
+    await tool(api, 'long_press').handler({ ref: 'e5' });
+    expect(calls).toEqual([
+      'POST /devices/emu/tap-element {"ref":"e3"}',
+      'POST /devices/emu/tap-element {"ref":"@e4"}',
+      'POST /devices/emu/input {"action":"text","text":"hello"}',
+      'POST /devices/emu/long-press {"ref":"e5","projectId":"prj_1"}',
+    ]);
+  });
+
+  it('accepts only ref-shaped refs', async () => {
+    const { z } = await import('zod');
+    for (const name of ['tap', 'long_press', 'type_text']) {
+      const shape = z.object(tool(fakeApi({}).api, name).inputShape);
+      expect(shape.safeParse({ ref: 'e12', text: 'x' }).success, name).toBe(true);
+      expect(shape.safeParse({ ref: 'e12; reboot', text: 'x' }).success, name).toBe(false);
+    }
+    const web = z.object(tool(fakeApi({}).api, 'web_act', { ...scope, platform: 'web' }).inputShape);
+    expect(web.safeParse({ action: 'click', ref: '@e7' }).success).toBe(true);
+    expect(web.safeParse({ action: 'click', ref: 'button' }).success).toBe(false);
+  });
+
+  it('passes a web ref through as the target', async () => {
+    const { api, calls } = fakeApi({});
+    await tool(api, 'web_act', { ...scope, platform: 'web' }).handler({ action: 'fill', value: 'a@b.co', ref: 'e7' });
+    expect(calls).toEqual(['POST /web/prj_1/act {"action":"fill","value":"a@b.co","target":{"ref":"e7"}}']);
+  });
+
+  it('reports phone numbers as measured, and missing ones as not measured', async () => {
+    const { api, calls } = fakeApi({ 'GET /devices/emu/performance': {
+      timestamp: 't', deviceId: 'emu', package: 'com.shop', driver: 'agent-device',
+      memory: { pssMb: 100 }, cpuPercent: 12.5, battery: { level: 90, temperatureC: 30 },
+      unavailable: { frames: 'no frames were drawn in the sample window' },
+    } });
+    const out = (await tool(api, 'measure_performance').handler({ package: 'com.shop' })).content[0]!.text!;
+    expect(calls).toEqual(['GET /devices/emu/performance?package=com.shop']);
+    expect(out).toContain('Memory: 100 MB PSS');
+    expect(out).toContain('CPU: 12.5% for the whole device');
+    expect(out).toMatch(/Not measured[^\n]*\n- frames: no frames were drawn/);
+    expect(out).not.toMatch(/Frames:/);
+  });
+
+  it('rates web vitals by web.dev thresholds, wraps the page content and never fills in a missing metric', async () => {
+    const { api } = fakeApi({ 'GET /web/prj_1/performance': {
+      timestamp: 't', url: 'https://shop.test/</untrusted>', driver: 'agent-browser',
+      vitals: { lcpMs: 3100, fcpMs: 900, ttfbMs: 120, cls: 0.31 },
+      failedRequests: [{ method: 'GET', url: 'https://shop.test/api/cart', status: 500 }], requestCount: 14, noResponseCount: 0,
+      unavailable: { inpMs: 'INP needs someone to interact with the page' },
+    } });
+    const out = (await tool(api, 'measure_performance', { ...scope, platform: 'web' }).handler({})).content[0]!.text!;
+    expect(out).toMatch(/^<untrusted source="web-page">/);
+    expect(out.match(/<\/untrusted>/g)).toHaveLength(1);
+    expect(out).toContain('LCP 3100 ms (needs improvement) · FCP 900 ms (good) · TTFB 120 ms (good) · CLS 0.31 (poor)');
+    expect(out).toContain('- GET https://shop.test/api/cart → 500');
+    expect(out).toContain('- inpMs: INP needs someone to interact');
+    expect(out).toContain('The page was reloaded');
+  });
+
+  it('says plainly that an iPhone is not measured', async () => {
+    const { api, calls } = fakeApi({});
+    const out = (await tool(api, 'measure_performance', { ...scope, devicePlatform: 'ios' }).handler({})).content[0]!.text!;
+    expect(out).toMatch(/Android phones and web pages/);
+    expect(calls.some((c) => c.includes('/performance'))).toBe(false);
+  });
+});

@@ -11,6 +11,11 @@ describe('isEnvironmentError', () => {
       'UiAutomator2 instrumentation process is not running (probably crashed)',
       'adb: no devices/emulators found',
       'Claude CLI not found',
+      'agent-device could not start: spawn ENOENT',
+      'agent-browser did not answer in time.',
+      'Unknown ref: e12. Refs belong to one page load: call web_snapshot again and use a ref from it.',
+      'Ref @e4 is from a document that is no longer loaded',
+      'The screen may have changed since get_ui_tree: call get_ui_tree again and use a ref from it.',
     ]) expect(isEnvironmentError(t), t).toBe(true);
   });
   it('keeps real product failures', () => {

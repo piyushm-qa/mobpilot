@@ -163,6 +163,8 @@ export function helpFor(platform: NodeJS.Platform = process.platform) {
     wda: '**WebDriverAgent** is the helper app that lets MobPilot read and tap the iPhone screen. Install it once per iPhone in **Settings → iPhone**: choose the `.p12` certificate and the `.mobileprovision` profile your developer gave you (the profile must include this iPhone\'s UDID). Then on the iPhone open Settings → General → VPN & Device Management and trust the developer.',
     emulator: 'Install [Android Studio](https://developer.android.com/studio), open **Device Manager** and create a virtual device (Pixel, API 33+). It then appears under Devices in MobPilot. Optional if you test on a physical phone.',
     playwright: 'Click **Install Chromium** to download the browser Playwright uses (~150 MB, one time).',
+    agentDevice: '**agent-device** ships with MobPilot and drives Android phones: screen snapshots with refs, taps, typing, and frame and memory measurements. While it is missing or cannot run, MobPilot drives phones with adb directly, so testing still works. To choose adb on purpose, use **Settings → Drivers**. To restore it, reinstall MobPilot; in a developer checkout run `npm run runtime:install` in `apps/desktop`.',
+    agentBrowser: '**agent-browser** ships with MobPilot and drives the live web page: snapshots with refs, clicks, typing, Web Vitals and requests. While it is missing or cannot run, MobPilot drives the page with Playwright, so testing still works. To choose Playwright on purpose, use **Settings → Drivers**. To restore it, reinstall MobPilot; in a developer checkout run `npm run runtime:install` in `apps/desktop`.',
     scrcpy: pick({
       linux: 'Optional external high-FPS mirror: `sudo apt install scrcpy` ([releases](https://github.com/Genymobile/scrcpy/releases)).',
       darwin: 'Optional: `brew install scrcpy`.',
@@ -238,6 +240,7 @@ export async function runChecks(ctx: DoctorContext): Promise<DoctorCheck[]> {
       : browsers
         ? { id: 'playwright', label: 'Playwright Chromium', group: 'web', required: true, status: 'ok', detail: playwrightBrowsersDir(home) }
         : { id: 'playwright', label: 'Playwright Chromium', group: 'web', required: true, status: 'error', detail: 'Chromium is not downloaded yet', fix: { label: 'Install Chromium' }, help: HELP.playwright });
+    out.push(...(await driverChecks(ctx, exec, exists)));
     return out;
   })();
 
@@ -251,6 +254,46 @@ export async function runChecks(ctx: DoctorContext): Promise<DoctorCheck[]> {
   const iphone = (async (): Promise<DoctorCheck[]> => (ctx.goIosBin ? iosChecks(ctx.goIosBin, exec, ctx.wdaBundleId) : []))();
 
   return (await Promise.all([claude, android, iphone, runtime, optional])).flat();
+}
+
+/** agent-browser's native binary in the runtime folder, or null when this platform has none. */
+function agentBrowserBin(runtimeDir: string): string | null {
+  const a = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'x64' : null;
+  if (!a) return null;
+  const dir = join(runtimeDir, 'node_modules', '@agent-browser');
+  if (process.platform === 'win32') return a === 'x64' ? join(dir, 'cli-win32-x64-msvc', 'bin', 'agent-browser.exe') : null;
+  if (process.platform === 'darwin') return join(dir, `cli-darwin-${a}`, 'bin', 'agent-browser');
+  if (process.platform === 'linux') return join(dir, `cli-linux-${a}-gnu`, 'bin', 'agent-browser');
+  return null;
+}
+
+/**
+ * The default drivers: agent-device for Android phones, agent-browser for web pages. Neither is required: without
+ * them MobPilot drives phones with adb and pages with Playwright, so these warn and never block.
+ */
+export async function driverChecks(ctx: DoctorContext, exec: Exec, exists: (p: string) => boolean): Promise<DoctorCheck[]> {
+  const out: DoctorCheck[] = [];
+  const script = join(ctx.runtimeDir, 'node_modules', 'agent-device', 'bin', 'agent-device.mjs');
+  if (!exists(script)) {
+    out.push({ id: 'agent-device', label: 'agent-device (phone driver)', group: 'android', required: false, status: 'warn', detail: 'Not installed: Android phones use adb directly', help: HELP.agentDevice });
+  } else {
+    const v = await exec(ctx.nodeBin, [script, '--version'], { env: { ...process.env, ...ctx.nodeEnv } });
+    const version = /\d+\.\d+\.\d+/.exec(v.stdout)?.[0];
+    out.push(v.ok && version
+      ? { id: 'agent-device', label: 'agent-device (phone driver)', group: 'android', required: false, status: 'ok', detail: 'Drives Android phones; adb is the fallback', version }
+      : { id: 'agent-device', label: 'agent-device (phone driver)', group: 'android', required: false, status: 'warn', detail: `Cannot run here: Android phones use adb directly${first(v.stderr) ? ` (${first(v.stderr).slice(0, 160)})` : ''}`, help: HELP.agentDevice });
+  }
+  const bin = agentBrowserBin(ctx.runtimeDir);
+  if (!bin || !exists(bin)) {
+    out.push({ id: 'agent-browser', label: 'agent-browser (web driver)', group: 'web', required: false, status: 'warn', detail: bin ? 'Not installed: web pages use Playwright' : 'Not available for this computer: web pages use Playwright', help: HELP.agentBrowser });
+  } else {
+    const v = await exec(bin, ['--version']);
+    const version = /\d+\.\d+\.\d+/.exec(v.stdout)?.[0];
+    out.push(v.ok && version
+      ? { id: 'agent-browser', label: 'agent-browser (web driver)', group: 'web', required: false, status: 'ok', detail: 'Drives web pages; Playwright is the fallback', version }
+      : { id: 'agent-browser', label: 'agent-browser (web driver)', group: 'web', required: false, status: 'warn', detail: `Cannot run here: web pages use Playwright${first(v.stderr) ? ` (${first(v.stderr).slice(0, 160)})` : ''}`, help: HELP.agentBrowser });
+  }
+  return out;
 }
 
 const DEFAULT_WDA = 'com.facebook.WebDriverAgentRunner.xctrunner';

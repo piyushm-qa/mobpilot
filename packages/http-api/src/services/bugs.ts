@@ -16,6 +16,7 @@ export const Highlight = z.object({
   selector: z.string().max(2000).optional(),
   elementPath: z.string().regex(/^\d+(\.\d+)*$/).optional(),
   target: z.object({
+    ref: z.string().max(20).optional(),
     role: z.string().optional(), name: z.string().optional(), label: z.string().optional(), placeholder: z.string().optional(),
     text: z.string().optional(), testId: z.string().optional(), css: z.string().optional(), exact: z.boolean().optional(), nth: z.number().int().min(0).optional(),
   }).optional(),

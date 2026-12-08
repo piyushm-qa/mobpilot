@@ -67,8 +67,9 @@ export function statusFor(err: unknown): number {
     case 'NotFoundError': return 404;
     case 'ConflictError': return 409;
     case 'UnavailableError': return 503;
-    // The phone or its tools failed: adb on Android, go-ios or WebDriverAgent on an iPhone.
-    case 'AdbError': case 'GoIosError': case 'WdaError': case 'UsbmuxError': return 502;
+    // The phone or its tools failed: adb or agent-device on Android, go-ios or WebDriverAgent on an iPhone,
+    // agent-device or agent-browser on a web page.
+    case 'AdbError': case 'GoIosError': case 'WdaError': case 'UsbmuxError': case 'CliToolError': return 502;
     default: {
       const code = (err as { statusCode?: number }).statusCode;
       return typeof code === 'number' && code >= 400 && code < 600 ? code : 500;

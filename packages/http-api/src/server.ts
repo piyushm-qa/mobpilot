@@ -1,12 +1,13 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { DeviceEngine, DeviceWatcher, IosEngine, androidSdkRoot, goIosPath, sdkTool, setAndroidSdkRoot, setBundledGoIosDir, setGoIosPath } from '@mobpilot/core-engine';
-import { AppiumServer, type RuntimeEnv } from '@mobpilot/appium-runner';
+import { AgentDeviceDriver, DeviceEngine, DeviceWatcher, IosEngine, androidSdkRoot, goIosPath, sdkTool, setAndroidSdkRoot, setBundledGoIosDir, setGoIosPath, type PhoneDriverMode } from '@mobpilot/core-engine';
+import { AppiumServer, agentBrowserSpec, agentDeviceSpec, makeJsonCliRunner, type RuntimeEnv } from '@mobpilot/appium-runner';
 import { detectJavaHome, guessAndroidHome } from '@mobpilot/doctor';
 import type { ProcessRunner } from '@mobpilot/ai-orchestrator';
 import { Store } from '@mobpilot/store';
-import { closeAllLiveBrowsers } from '@mobpilot/web-runner';
+import { closeAllLiveBrowsers, configureLiveBrowsers, playwrightChromiumPath, type WebDriverMode } from '@mobpilot/web-runner';
 import { EventBus, WebhookDispatcher, WebhookStore } from '@mobpilot/webhooks';
 import type { ServerContext } from './context';
 import { registerAgentRoutes } from './routes/agent';
@@ -95,7 +96,10 @@ export async function createServer(opts: ServerOptions): Promise<MobPilotServer>
   setGoIosPath(s0.goIosPath);
   setBundledGoIosDir(opts.runtime.runtimeDir ? join(opts.runtime.runtimeDir, 'go-ios') : undefined);
   let wdaBundleId = s0.wdaBundleId;
-  const engine = opts.engine ?? new DeviceEngine(undefined, undefined, new IosEngine({ wdaBundleId: () => wdaBundleId }));
+  let phoneDriver: PhoneDriverMode = s0.phoneDriver ?? 'agent-device';
+  // Android phones: agent-device from the runtime folder, with its daemon and sessions in MobPilot's workspace.
+  const agentDevice = new AgentDeviceDriver(makeJsonCliRunner('agent-device', () => agentDeviceSpec(runtime, { stateDir: join(opts.workspaceRoot, 'tools', 'agent-device') })));
+  const engine = opts.engine ?? new DeviceEngine(undefined, undefined, new IosEngine({ wdaBundleId: () => wdaBundleId }), { agentDevice, phoneDriver: () => phoneDriver });
   const bus = new EventBus();
   const live = new EventBus();
   const recordings = new RecordingService(store, engine, live);
@@ -110,10 +114,35 @@ export async function createServer(opts: ServerOptions): Promise<MobPilotServer>
     runtime.androidHome = androidSdkRoot();
     setGoIosPath(s.goIosPath);
     wdaBundleId = s.wdaBundleId;
+    phoneDriver = s.phoneDriver ?? 'agent-device';
+    // Open pages keep the driver they started with; a new driver takes over when each project's browser restarts.
+    if ((s.webDriver ?? 'agent-browser') !== webDriver) {
+      webDriver = s.webDriver ?? 'agent-browser';
+      void closeAllLiveBrowsers();
+    }
+  });
+
+  // Web projects: agent-browser from the runtime folder, with a config file of MobPilot's own (so the user's
+  // ~/.agent-browser/config.json doesn't apply) and Playwright's Chromium as its browser.
+  let webDriver: WebDriverMode = s0.webDriver ?? 'agent-browser';
+  const abDir = join(opts.workspaceRoot, 'tools', 'agent-browser');
+  const abConfig = join(abDir, 'config.json');
+  try {
+    mkdirSync(abDir, { recursive: true });
+    writeFileSync(abConfig, '{}');
+  } catch { /* agent-browser then fails to start and the browser falls back to Playwright */ }
+  configureLiveBrowsers({
+    mode: () => webDriver,
+    agentBrowser: makeJsonCliRunner('agent-browser', () => agentBrowserSpec(runtime, { configPath: abConfig, executablePath: playwrightChromiumPath() })),
   });
 
   const appium = new AppiumServer(runtime, s0.appiumPort);
-  const runs = new RunManager(store, runtime, appium, bus, (id, on) => engine.setShowTouches(id, on));
+  // Before an Appium run: free the phone from agent-device (both need UiAutomation; the session reopens on the
+  // agent's next action), then show touches for the run.
+  const runs = new RunManager(store, runtime, appium, bus, async (id, on) => {
+    if (on) await engine.releaseAgentDevice(id).catch(() => undefined);
+    return engine.setShowTouches(id, on);
+  });
   const agentOpts = opts.agent;
   const agents = new AgentManager(store, async () => {
     if (!agentOpts) return undefined;
@@ -251,6 +280,7 @@ export async function createServer(opts: ServerOptions): Promise<MobPilotServer>
     recordings.stopAll();
     engine.ios?.stopAll();
     appium.stop();
+    await engine.releaseAllAgentDevice().catch(() => undefined);
     await closeAllLiveBrowsers();
   });
 

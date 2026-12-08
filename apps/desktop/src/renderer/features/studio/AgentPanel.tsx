@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowDown, ArrowUp, Bot, Brain, Bug, BugPlay, Camera, Check, CheckCircle2, ChevronRight, Circle, ClipboardList, Code2, Compass, FileText, Hand, Keyboard, ListChecks,
-  ListRestart, Loader2, MessageSquare, MousePointerClick, Play, Plus, ScanSearch, Smartphone, Sparkles, Square, Trash2, Wand2, XCircle, Globe, HelpCircle, ShieldCheck,
+  Gauge, ListRestart, Loader2, MessageSquare, MousePointerClick, Play, Plus, ScanSearch, Smartphone, Sparkles, Square, Trash2, Wand2, XCircle, Globe, HelpCircle, ShieldCheck,
 } from 'lucide-react';
 import {
   BUG_ACTIONS, BUG_RETEST_LABEL, LIMITS, appIdFor, canTestOnWeb, projectUrlName, projectUrls,
@@ -380,6 +380,7 @@ const TOOL_META: Record<string, { label: string; icon: ReactNode }> = {
   screenshot: { label: 'Screenshot', icon: <Camera size={13} /> },
   view_screenshot: { label: 'Viewed a saved screenshot', icon: <Camera size={13} /> },
   get_logs: { label: 'Read logs', icon: <FileText size={13} /> },
+  measure_performance: { label: 'Measured performance', icon: <Gauge size={13} /> },
   get_ui_tree: { label: 'Read UI hierarchy', icon: <ScanSearch size={13} /> },
   check_locator: { label: 'Checked locator', icon: <ScanSearch size={13} /> },
   tap: { label: 'Tap', icon: <MousePointerClick size={13} /> },
@@ -406,11 +407,12 @@ function summarizeInput(name: string, input: unknown): string {
   switch (name) {
     case 'Read': return s(a['file_path']).split(/[\\/]/).pop() ?? '';
     case 'Skill': return s(a['skill'] ?? a['name']);
-    case 'tap': return a['selector'] ? s(a['selector']) : `${s(a['x'])}, ${s(a['y'])}`;
+    case 'tap': return a['ref'] ? s(a['ref']) : a['selector'] ? s(a['selector']) : `${s(a['x'])}, ${s(a['y'])}`;
     case 'type_text': return `“${s(a['text'])}”`;
     case 'press_key': return s(a['key']);
     case 'web_goto': return s(a['url']);
-    case 'web_act': return `${s(a['action'])} ${s(a['name'] ?? a['label'] ?? a['text'] ?? a['placeholder'] ?? a['testId'] ?? a['css'] ?? '')}`;
+    case 'web_act': return `${s(a['action'])} ${s(a['name'] ?? a['label'] ?? a['text'] ?? a['placeholder'] ?? a['testId'] ?? a['css'] ?? a['ref'] ?? '')}`;
+    case 'measure_performance': return a['on'] === 'web' ? 'web page' : s(a['package']);
     case 'swipe': return s(a['direction']);
     case 'save_test_cases': return `${(a['cases'] as unknown[] | undefined)?.length ?? 0} cases`;
     case 'update_test_case': return `${s(a['code'])} → ${s(a['status'])}`;

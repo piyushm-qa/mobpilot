@@ -8,7 +8,9 @@ import { parseGetprop, parseWmSize, parseWmDensity } from './parse/props';
 import { parseUiTree } from './parse/ui-tree';
 import { KEYCODES, escapeInputText } from './parse/input';
 import { parseLogLine, matchesFilter } from './parse/logcat';
-import { parseCpuTotal, parseBattery, parseMeminfoTotal } from './parse/metrics';
+import { parseCpuTotal, parseBattery, parseMeminfoTotal, cpuTotalOrNull, batteryOrNull } from './parse/metrics';
+import type { AgentDeviceDriver } from './agent-device/driver';
+import type { PhonePerfReport } from '@mobpilot/shared';
 import { delay } from './util';
 import { ScreenRecorder } from './recorder';
 import { execFile } from 'node:child_process';
@@ -21,19 +23,91 @@ import type { WdaAlert } from './ios/wda';
 
 const ON_IPHONE = (what: string): BadRequestError => new BadRequestError(`${what} is not available on an iPhone.`);
 
+/** Which tool drives Android phones: agent-device (default) or MobPilot's own adb commands. */
+export type PhoneDriverMode = 'agent-device' | 'adb';
+
+/** The tool working one phone, and why it is adb when agent-device was wanted. */
+export interface PhoneDriverChoice {
+  driver: 'agent-device' | 'adb' | 'ios';
+  reason?: string;
+}
+
+export interface DeviceEngineOptions {
+  agentDevice?: AgentDeviceDriver;
+  /** Read on every call, so a Settings change applies to the next action. */
+  phoneDriver?: () => PhoneDriverMode;
+}
+
+const errCode = (e: unknown): string | undefined => (e && typeof e === 'object' && 'code' in e ? String((e as { code: unknown }).code) : undefined);
+
 /**
- * Every connected phone behind one API. Android goes through adb; an iPhone (when an IosEngine is
- * given) through go-ios and WebDriverAgent. Callers pass the device id and don't need to know which.
+ * Every connected phone behind one API. Android goes through agent-device when it can drive the phone, else
+ * adb; an iPhone (when an IosEngine is given) through go-ios and WebDriverAgent. Callers pass the device id and
+ * don't need to know which. Some Android reads stay on adb because agent-device has no equivalent or is less
+ * exact: show touches, device properties, exact permission names, package lists and APK pulls, logcat,
+ * dumpsys CPU/battery, emulators and the live mirror's frames.
  */
 export class DeviceEngine {
   readonly recorder: ScreenRecorder;
+  private readonly agentDevice?: AgentDeviceDriver;
+  private readonly mode: () => PhoneDriverMode;
+  /** Per phone: can agent-device drive it? A failure is re-checked after a minute (the user may fix it). */
+  private readonly probes = new Map<string, { ok: boolean; reason?: string; at: number }>();
 
   constructor(
     private readonly adb: AdbClient = new AdbClient(),
     private readonly streamer: LineStreamer = spawnLines,
     readonly ios?: IosEngine,
+    opts: DeviceEngineOptions = {},
   ) {
     this.recorder = new ScreenRecorder(adb);
+    this.agentDevice = opts.agentDevice;
+    this.mode = opts.phoneDriver ?? (() => 'agent-device');
+  }
+
+  /** Which tool works this phone right now (agent-device is checked once per phone). */
+  async driverFor(id: string): Promise<PhoneDriverChoice> {
+    if (this.iphone(id)) return { driver: 'ios' };
+    if (!this.agentDevice) return { driver: 'adb' };
+    if (this.mode() !== 'agent-device') return { driver: 'adb', reason: 'phone driver set to adb in Settings' };
+    const p = this.probes.get(id);
+    if (p && (p.ok || Date.now() - p.at < 60_000)) return p.ok ? { driver: 'agent-device' } : { driver: 'adb', reason: p.reason };
+    let ok = false;
+    let reason: string | undefined;
+    try {
+      ok = await this.agentDevice.sees(id);
+      if (!ok) reason = 'agent-device does not list this phone';
+    } catch (e) {
+      reason = `agent-device can't run here: ${(e as Error).message}`;
+    }
+    this.probes.set(id, { ok, reason, at: Date.now() });
+    return ok ? { driver: 'agent-device' } : { driver: 'adb', reason };
+  }
+
+  /**
+   * Runs `act` through agent-device when it drives this phone; null means "use adb". A failed action is not
+   * repeated with adb (it may have reached the phone). Only "agent-device could not start" falls back, because
+   * then nothing was sent.
+   */
+  private async withAgentDevice<T>(id: string, act: (d: AgentDeviceDriver) => Promise<T>): Promise<{ value: T } | null> {
+    if (!this.agentDevice || (await this.driverFor(id)).driver !== 'agent-device') return null;
+    assertSerial(id); // becomes a --serial value: never one that reads as a flag
+    try {
+      return { value: await act(this.agentDevice) };
+    } catch (e) {
+      if (errCode(e) !== 'UNAVAILABLE') throw e;
+      this.probes.set(id, { ok: false, reason: `agent-device could not start: ${(e as Error).message}`, at: Date.now() });
+      return null;
+    }
+  }
+
+  /** Frees the phone from agent-device (an Appium run needs UiAutomation to itself). */
+  async releaseAgentDevice(id: string): Promise<void> {
+    await this.agentDevice?.release(id);
+  }
+
+  async releaseAllAgentDevice(): Promise<void> {
+    await this.agentDevice?.releaseAll();
   }
 
   /** True when the id is a connected (or UDID-shaped) iPhone. */
@@ -95,7 +169,16 @@ export class DeviceEngine {
     };
   }
 
+  /** A screenshot for evidence (agent-device waits for the screen to settle first). */
   async screenshot(id: string): Promise<Buffer> {
+    const ios = this.iphone(id);
+    if (ios) return ios.screenshot(id);
+    const r = await this.withAgentDevice(id, (d) => d.screenshot(id));
+    return r ? r.value : this.adb.shellRaw(id, ['screencap', '-p']);
+  }
+
+  /** One frame for the Studio's live mirror: the fastest capture, no settling (it is pulled back-to-back). */
+  async mirrorFrame(id: string): Promise<Buffer> {
     const ios = this.iphone(id);
     if (ios) return ios.screenshot(id);
     return this.adb.shellRaw(id, ['screencap', '-p']);
@@ -108,10 +191,12 @@ export class DeviceEngine {
     return this.adb.shell(id, ['uiautomator', 'dump', '/dev/tty']);
   }
 
+  /** The screen's element tree; through agent-device each node also carries its ref. */
   async uiTree(id: string): Promise<UiNode> {
     const ios = this.iphone(id);
     if (ios) return ios.uiTree(id);
-    return parseUiTree(await this.uiXml(id));
+    const r = await this.withAgentDevice(id, (d) => d.uiTree(id));
+    return r ? r.value : parseUiTree(await this.uiXml(id));
   }
 
   /** Package + activity currently in the foreground, when it can be determined. */
@@ -126,12 +211,14 @@ export class DeviceEngine {
   async tap(id: string, x: number, y: number): Promise<void> {
     const ios = this.iphone(id);
     if (ios) return ios.tap(id, x, y);
+    if (await this.withAgentDevice(id, (d) => d.tap(id, x, y))) return;
     await this.adb.shell(id, ['input', 'tap', String(x), String(y)]);
   }
 
   async swipe(id: string, from: Point, to: Point, durationMs = 300): Promise<void> {
     const ios = this.iphone(id);
     if (ios) return ios.swipe(id, from, to, durationMs);
+    if (await this.withAgentDevice(id, (d) => d.swipe(id, from, to, durationMs))) return;
     await this.adb.shell(id, [
       'input', 'swipe',
       String(from.x), String(from.y), String(to.x), String(to.y),
@@ -146,6 +233,7 @@ export class DeviceEngine {
   async inputText(id: string, text: string): Promise<void> {
     const ios = this.iphone(id);
     if (ios) return ios.inputText(id, text);
+    if (await this.withAgentDevice(id, (d) => d.inputText(id, text.replace(/\0/g, '')))) return;
     const lines = text.replace(/\0/g, '').split(/\r\n|\r|\n/);
     for (let i = 0; i < lines.length; i++) {
       if (i > 0) await this.pressKey(id, 'ENTER');
@@ -158,6 +246,7 @@ export class DeviceEngine {
     const ios = this.iphone(id);
     if (ios) return ios.longPress(id, x, y, durationMs);
     const ms = Math.max(300, Math.min(10_000, Math.round(durationMs)));
+    if (await this.withAgentDevice(id, (d) => d.longPress(id, x, y, ms))) return;
     await this.adb.shell(id, ['input', 'swipe', String(Math.round(x)), String(Math.round(y)), String(Math.round(x)), String(Math.round(y)), String(ms)]);
   }
 
@@ -176,6 +265,8 @@ export class DeviceEngine {
   async pressKey(id: string, key: KeyCode): Promise<void> {
     const ios = this.iphone(id);
     if (ios) return ios.pressKey(id, key);
+    // MENU, DEL and TAB have no agent-device command; those go through adb.
+    if ((await this.withAgentDevice(id, (d) => d.pressKey(id, key)))?.value) return;
     await this.adb.shell(id, ['input', 'keyevent', String(KEYCODES[key])]);
   }
 
@@ -231,27 +322,32 @@ export class DeviceEngine {
   async installApp(id: string, apkPath: string): Promise<void> {
     const ios = this.iphone(id);
     if (ios) return ios.installApp(id, apkPath);
+    if (await this.withAgentDevice(id, (d) => d.installApp(id, apkPath))) return;
     await this.adb.run(['-s', id, 'install', '-r', apkPath]);
   }
 
   async uninstallApp(id: string, pkg: string): Promise<void> {
     const ios = this.iphone(id);
     if (ios) return ios.uninstallApp(id, pkg);
-    await this.adb.run(['-s', id, 'uninstall', assertPackageName(pkg)]);
+    assertPackageName(pkg);
+    if (await this.withAgentDevice(id, (d) => d.uninstallApp(id, pkg))) return;
+    await this.adb.run(['-s', id, 'uninstall', pkg]);
   }
 
   async launchApp(id: string, pkg: string): Promise<void> {
     const ios = this.iphone(id);
     if (ios) return ios.launchApp(id, pkg);
-    await this.adb.shell(id, [
-      'monkey', '-p', assertPackageName(pkg), '-c', 'android.intent.category.LAUNCHER', '1',
-    ]);
+    assertPackageName(pkg);
+    if (await this.withAgentDevice(id, (d) => d.launchApp(id, pkg))) return;
+    await this.adb.shell(id, ['monkey', '-p', pkg, '-c', 'android.intent.category.LAUNCHER', '1']);
   }
 
   async killApp(id: string, pkg: string): Promise<void> {
     const ios = this.iphone(id);
     if (ios) return ios.killApp(id, pkg);
-    await this.adb.shell(id, ['am', 'force-stop', assertPackageName(pkg)]);
+    assertPackageName(pkg);
+    if (await this.withAgentDevice(id, (d) => d.killApp(id, pkg))) return;
+    await this.adb.shell(id, ['am', 'force-stop', pkg]);
   }
 
   listAvds(): Promise<Avd[]> {
@@ -330,6 +426,64 @@ export class DeviceEngine {
       batteryLevel: battery.level,
       batteryTemperature: battery.temperature,
     };
+  }
+
+  /**
+   * `measure_performance` for a phone app: frame health and memory from agent-device, whole-device CPU and battery
+   * from dumpsys. A metric that can't be read is listed in `unavailable` with the reason, never given as 0.
+   */
+  async performance(id: string, pkg: string): Promise<PhonePerfReport> {
+    if (this.iphone(id)) throw ON_IPHONE('Performance measurement');
+    assertPackageName(pkg);
+    const report: PhonePerfReport = { timestamp: new Date().toISOString(), deviceId: id, package: pkg, driver: 'adb', unavailable: {} };
+    const ad = await this.withAgentDevice(id, (d) => d.perf(id, pkg));
+    if (ad) {
+      report.driver = 'agent-device';
+      const f = ad.value.frames;
+      if (f && f.totalFrameCount === 0) {
+        report.unavailable['frames'] = 'no frames were drawn in the sample window: scroll or animate the screen, then measure again';
+      } else if (f && typeof f.totalFrameCount === 'number' && typeof f.droppedFrameCount === 'number') {
+        report.frames = {
+          totalFrames: f.totalFrameCount,
+          droppedFrames: f.droppedFrameCount,
+          droppedPercent: typeof f.droppedFramePercent === 'number' ? f.droppedFramePercent : Math.round((f.droppedFrameCount / f.totalFrameCount) * 1000) / 10,
+          ...(typeof f.sampleWindowMs === 'number' ? { windowMs: f.sampleWindowMs } : {}),
+          ...(typeof f.refreshRateHz === 'number' ? { refreshRateHz: f.refreshRateHz } : {}),
+        };
+      } else {
+        report.unavailable['frames'] = ad.value.unavailable.frames ?? 'agent-device returned no frame counts';
+      }
+      const m = ad.value.memory;
+      if (m && typeof m.totalPssKb === 'number') {
+        const mb = (kb: number): number => Math.round(kb / 102.4) / 10;
+        report.memory = {
+          pssMb: mb(m.totalPssKb),
+          ...(typeof m.totalRssKb === 'number' ? { rssMb: mb(m.totalRssKb) } : {}),
+          ...(Array.isArray(m.topConsumers) ? { top: m.topConsumers.slice(0, 5).map((t) => ({ name: t.name, mb: mb(t.pssKb) })) } : {}),
+        };
+      } else {
+        report.unavailable['memory'] = ad.value.unavailable.memory ?? 'agent-device returned no memory reading';
+      }
+    } else {
+      report.unavailable['frames'] = 'frame health needs agent-device (the phone is driven with adb)';
+    }
+    const [cpuOut, batteryOut, memOut] = await Promise.all([
+      this.adb.shell(id, ['dumpsys', 'cpuinfo']).catch((e: Error) => { report.unavailable['cpu'] = e.message; return ''; }),
+      this.adb.shell(id, ['dumpsys', 'battery']).catch((e: Error) => { report.unavailable['battery'] = e.message; return ''; }),
+      report.memory ? Promise.resolve('') : this.adb.shell(id, ['dumpsys', 'meminfo', pkg]).catch(() => ''),
+    ]);
+    const cpu = cpuTotalOrNull(cpuOut);
+    if (cpu !== null) report.cpuPercent = cpu;
+    else report.unavailable['cpu'] ??= 'dumpsys cpuinfo had no TOTAL line';
+    const battery = batteryOrNull(batteryOut);
+    if (battery) report.battery = { level: battery.level, temperatureC: battery.temperature };
+    else report.unavailable['battery'] ??= 'dumpsys battery had no level/temperature';
+    if (!report.memory) {
+      const pss = parseMeminfoTotal(memOut);
+      if (pss !== null) { report.memory = { pssMb: pss }; delete report.unavailable['memory']; }
+      else report.unavailable['memory'] ??= `${pkg} is not running (no dumpsys meminfo total)`;
+    }
+    return report;
   }
 
   async *streamMetrics(

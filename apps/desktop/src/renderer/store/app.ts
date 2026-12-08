@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 
 export type View = 'projects' | 'insights' | 'studio' | 'audit' | 'testcases' | 'bugs' | 'scripts' | 'runs' | 'devices' | 'settings';
-export type SettingsSection = 'environment' | 'iphone' | 'agent' | 'integrations' | 'webhooks' | 'appearance';
+export type SettingsSection = 'environment' | 'iphone' | 'drivers' | 'agent' | 'integrations' | 'webhooks' | 'appearance';
 
 interface AppState {
   view: View;

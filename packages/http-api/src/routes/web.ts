@@ -8,6 +8,7 @@ import { actionSource } from './devices';
 import { checkNavigationUrl } from '../security/url-policy';
 
 const Target = z.object({
+  ref: z.string().max(20).optional(),
   role: z.string().optional(), name: z.string().optional(), label: z.string().optional(), placeholder: z.string().optional(),
   text: z.string().optional(), testId: z.string().optional(), css: z.string().optional(), exact: z.boolean().optional(), nth: z.number().int().min(0).optional(),
 });
@@ -21,7 +22,7 @@ export function registerWebRoutes(app: FastifyInstance, ctx: ServerContext): voi
   };
   const state = async (projectId: string) => {
     const b = liveBrowser(projectId);
-    return { running: b.isRunning(), url: b.url(), title: await b.title().catch(() => ''), viewport: b.viewport };
+    return { running: b.isRunning(), url: b.url(), title: await b.title().catch(() => ''), viewport: b.viewport, ...b.driver() };
   };
 
   app.get<{ Params: { pid: string } }>('/api/v1/web/:pid', async (req) => state(req.params.pid));
@@ -113,7 +114,7 @@ export function registerWebRoutes(app: FastifyInstance, ctx: ServerContext): voi
     const result = await page.act(b.target, { type: b.action, value: b.value });
     if (b.action !== 'text') {
       const t = b.target;
-      const what = t.name ?? t.label ?? t.placeholder ?? t.text ?? t.testId ?? t.css ?? t.role ?? 'element';
+      const what = t.name ?? t.label ?? t.placeholder ?? t.text ?? t.testId ?? t.css ?? t.role ?? (t.ref ? `ref ${t.ref.replace(/^@/, '')}` : 'element');
       const verb = { click: 'Click', fill: 'Fill', press: 'Press', check: 'Check', uncheck: 'Uncheck', select: 'Select', hover: 'Hover' }[b.action];
       ctx.live.publish({
         type: 'web.action', timestamp: new Date().toISOString(), target: req.params.pid, source: actionSource(req),
@@ -126,8 +127,12 @@ export function registerWebRoutes(app: FastifyInstance, ctx: ServerContext): voi
 
   app.get<{ Params: { pid: string } }>('/api/v1/web/:pid/snapshot', async (req) => {
     const b = await browser(req.params.pid);
-    return { url: b.url(), title: await b.title(), snapshot: await b.ariaSnapshot() };
+    const snapshot = await b.ariaSnapshot();
+    return { url: b.url(), title: await b.title(), snapshot, ...b.driver() };
   });
+
+  /** Web Vitals of the current page and the requests since the last reading (measure_performance). */
+  app.get<{ Params: { pid: string } }>('/api/v1/web/:pid/performance', async (req) => (await browser(req.params.pid)).performance());
 
   app.get<{ Params: { pid: string } }>('/api/v1/web/:pid/console', async (req) => liveBrowser(req.params.pid).console(200));
 

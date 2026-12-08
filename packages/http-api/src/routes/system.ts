@@ -14,6 +14,8 @@ const SettingsPatch = z.object({
   // Letters, digits, hyphens and periods, like every bundle ID (empty = Appium's default).
   wdaBundleId: z.string().max(155).regex(/^([A-Za-z0-9][A-Za-z0-9-]*(\.[A-Za-z0-9-]+)*)?$/, 'Enter a bundle ID like com.company.WebDriverAgentRunner.xctrunner').optional(),
   agentModel: z.string().max(100).optional(),
+  phoneDriver: z.enum(['agent-device', 'adb']).optional(),
+  webDriver: z.enum(['agent-browser', 'playwright']).optional(),
   appiumPort: z.number().int().min(1024).max(65535).optional(),
   onboardingDone: z.boolean().optional(),
   autoSaveBugs: z.boolean().optional(),

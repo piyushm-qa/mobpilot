@@ -1,4 +1,12 @@
+import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
+import { CliToolError, sessionName, type JsonCliRunner } from '@mobpilot/appium-runner';
+import type { WebPerfReport } from '@mobpilot/shared';
+import { AgentBrowserCli, refSelector } from './agent-browser';
+import { NoMatchError, WebInputError } from './errors';
+
+export { NoMatchError, WebInputError } from './errors';
 
 /** One change for an "after" preview: new text, or cleaned HTML put relative to the element. */
 export interface PreviewEdit {
@@ -34,22 +42,40 @@ export interface ConsoleEntry {
   text: string;
 }
 
-/**
- * Nothing on the page matches the target: a wrong or early locator, not a crash. `statusCode` makes the API
- * answer 404 with this message; as a plain Error it became "Internal error" and the agent lost the hint.
- */
-export class NoMatchError extends Error {
-  readonly statusCode = 404;
-  constructor(message: string) {
-    super(message);
-    this.name = 'NoMatchError';
+export type WebDriverMode = 'agent-browser' | 'playwright';
+
+/** The Chromium Playwright installed, for agent-browser to use; undefined when it isn't there. */
+export function playwrightChromiumPath(): string | undefined {
+  try {
+    const p = chromium.executablePath();
+    return existsSync(p) ? p : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Query values that look like credentials are hidden before a URL reaches the agent. */
+const SECRET_PARAM = /token|key|secret|pass|auth|sig|session|code|credential/i;
+export function redactUrl(raw: string): string {
+  try {
+    const u = new URL(raw);
+    for (const k of [...u.searchParams.keys()]) if (SECRET_PARAM.test(k)) u.searchParams.set(k, 'REDACTED');
+    if (u.username || u.password) { u.username = ''; u.password = ''; }
+    return u.toString().slice(0, 300);
+  } catch {
+    return raw.slice(0, 300);
   }
 }
 
 /**
- * The live, headless browser behind a Web project's Studio mirror. The agent
- * and the user drive the same page: screenshots feed the mirror, clicks on the
- * mirror become page.mouse clicks.
+ * The live, headless browser behind a Web project's Studio mirror. The agent and the user drive the same page.
+ *
+ * Two drivers. With agent-browser (the default), agent-browser launches Chrome and does what the agent asks:
+ * opening pages, snapshots with refs, clicks, typing, Web Vitals and requests. Playwright attaches to that same
+ * Chrome over CDP for what agent-browser has no fast or equal way to do: mirror frames and evidence screenshots
+ * (one call, not a 0.8 s file round trip), the console and failed-request log as events happen, WebM recording,
+ * and the Product insights pictures. With Playwright (Settings → Drivers, or when agent-browser can't run here),
+ * Playwright does everything, as before.
  */
 export class LiveBrowser {
   private browser: Browser | null = null;
@@ -58,7 +84,22 @@ export class LiveBrowser {
   private launching: Promise<Page> | null = null;
   private readonly consoleLog: ConsoleEntry[] = [];
   private recording: { path: string; startedAt: string } | null = null;
+  /** CDP target id of `page`, so a page agent-browser opens elsewhere is followed. */
+  private targetId: string | undefined;
+  /** A separate Playwright Chrome for concept pictures, so agent-browser's Chrome never gets a stray tab. */
+  private conceptBrowser: Browser | null = null;
+  /** Playwright driver only: responses since the last performance reading started. */
+  private responses: { method: string; url: string; status?: number; startedAt: number }[] = [];
+  /** Why agent-browser is not driving this browser although it was chosen. */
+  private fallback: string | undefined;
   readonly viewport = { width: 1280, height: 800 };
+
+  constructor(private ab?: AgentBrowserCli) {}
+
+  /** Which tool drives the page, and why it is Playwright when agent-browser was chosen. */
+  driver(): { driver: WebDriverMode; reason?: string } {
+    return this.ab ? { driver: 'agent-browser' } : { driver: 'playwright', ...(this.fallback ? { reason: this.fallback } : {}) };
+  }
 
   /** Returns the page, launching Chromium once even under concurrent callers. */
   ensure(startUrl?: string): Promise<Page> {
@@ -68,18 +109,70 @@ export class LiveBrowser {
   }
 
   private async launch(startUrl?: string): Promise<Page> {
-    this.browser = await chromium.launch({ headless: true });
-    this.context = await this.browser.newContext({ viewport: this.viewport });
-    const page = await this.context.newPage();
-    page.on('console', (m) => this.pushConsole(m.type(), m.text()));
-    page.on('pageerror', (e) => this.pushConsole('pageerror', e.message));
-    page.on('requestfailed', (r) => this.pushConsole('network', `${r.method()} ${r.url()} — ${r.failure()?.errorText ?? 'failed'}`));
+    let page: Page | undefined;
+    if (this.ab) {
+      try {
+        const cdpUrl = await this.ab.start(this.viewport);
+        const browser = await chromium.connectOverCDP(cdpUrl);
+        this.browser = browser;
+        page = browser.contexts().flatMap((c) => c.pages()).find((p) => !p.url().startsWith('chrome://')) ?? (await (browser.contexts()[0] ?? (await browser.newContext())).newPage());
+        this.context = page.context();
+      } catch (e) {
+        // Only "agent-browser can't run here" falls back; any other failure is reported as it is.
+        if (!(e instanceof CliToolError && e.code === 'UNAVAILABLE')) throw e;
+        this.fallback = `agent-browser can't run here: ${e.message.slice(0, 200)}`;
+        this.ab = undefined;
+      }
+    }
+    if (!page) {
+      this.browser = await chromium.launch({ headless: true });
+      this.context = await this.browser.newContext({ viewport: this.viewport });
+      page = await this.context.newPage();
+    }
+    const browser = this.browser!;
+    // agent-browser's daemon ends after an hour idle: its Chrome goes with it, and the next call starts afresh.
+    browser.on('disconnected', () => { if (this.browser === browser) { this.browser = null; this.context = null; this.page = null; } });
+    this.watch(page);
     this.page = page;
-    // Playwright's action annotations: every click/fill is highlighted on the
-    // page itself, so the mirror and recordings show what the agent did.
-    await page.screencast.showActions({ duration: 900, position: 'top-right', fontSize: 18 }).catch(() => undefined);
+    this.targetId = undefined;
+    // Playwright's action annotations highlight its own clicks/fills on the page, so the mirror and recordings
+    // show what the agent did. agent-browser's actions are shown by the Studio overlay instead.
+    if (!this.ab) await page.screencast.showActions({ duration: 900, position: 'top-right', fontSize: 18 }).catch(() => undefined);
     if (startUrl) await this.goto(startUrl).catch((e: Error) => this.pushConsole('error', e.message));
     return page;
+  }
+
+  private watch(page: Page): void {
+    page.on('console', (m) => this.pushConsole(m.type(), m.text()));
+    page.on('pageerror', (e) => this.pushConsole('pageerror', e.message));
+    page.on('requestfailed', (r) => {
+      this.pushConsole('network', `${r.method()} ${redactUrl(r.url())} — ${r.failure()?.errorText ?? 'failed'}`);
+      if (!this.ab) this.trackResponse({ method: r.method(), url: r.url(), startedAt: r.timing().startTime });
+    });
+    page.on('response', (r) => {
+      const status = r.status();
+      if (status >= 400) this.pushConsole('network', `${r.request().method()} ${redactUrl(r.url())} — HTTP ${status}`);
+      if (!this.ab) this.trackResponse({ method: r.request().method(), url: r.url(), status, startedAt: r.request().timing().startTime });
+    });
+  }
+
+  private trackResponse(r: { method: string; url: string; status?: number; startedAt: number }): void {
+    this.responses.push(r);
+    if (this.responses.length > 5000) this.responses.splice(0, this.responses.length - 5000);
+  }
+
+  /** agent-browser opened the page in another tab: watch that tab from now on. */
+  private async follow(targetId: string): Promise<void> {
+    if (!this.browser || targetId === this.targetId) return;
+    for (const p of this.browser.contexts().flatMap((c) => c.pages())) {
+      const s = await p.context().newCDPSession(p).catch(() => null);
+      const info = await s?.send('Target.getTargetInfo').catch(() => null);
+      await s?.detach().catch(() => undefined);
+      if (info?.targetInfo.targetId !== targetId) continue;
+      if (p !== this.page) { this.watch(p); this.page = p; this.context = p.context(); }
+      this.targetId = targetId;
+      return;
+    }
   }
 
   private pushConsole(type: string, text: string): void {
@@ -88,7 +181,7 @@ export class LiveBrowser {
   }
 
   isRunning(): boolean {
-    return this.page !== null && !this.page.isClosed();
+    return this.page !== null && !this.page.isClosed() && !!this.browser?.isConnected();
   }
 
   url(): string {
@@ -105,11 +198,17 @@ export class LiveBrowser {
 
   async goto(url: string): Promise<void> {
     const page = await this.ensure();
+    if (this.ab) {
+      const target = await this.ab.goto(url);
+      if (target) await this.follow(target);
+      return;
+    }
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   }
 
   async nav(action: 'back' | 'forward' | 'reload'): Promise<void> {
     const page = await this.ensure();
+    if (this.ab) return this.ab.nav(action);
     if (action === 'back') await page.goBack({ waitUntil: 'domcontentloaded' });
     else if (action === 'forward') await page.goForward({ waitUntil: 'domcontentloaded' });
     else await page.reload({ waitUntil: 'domcontentloaded' });
@@ -221,8 +320,15 @@ export class LiveBrowser {
    * the site's own origins (so the concept can reuse its logo, photos and fonts). Nothing on the site changes.
    */
   async renderConcept(spec: ConceptSpec): Promise<Buffer> {
-    if (!this.browser) await this.ensure();
-    const context = await this.browser!.newContext({ viewport: { width: spec.width, height: spec.height ?? 800 }, javaScriptEnabled: false, serviceWorkers: 'block' });
+    let host: Browser;
+    if (this.ab || this.fallback !== undefined) {
+      this.conceptBrowser = this.conceptBrowser?.isConnected() ? this.conceptBrowser : await chromium.launch({ headless: true });
+      host = this.conceptBrowser;
+    } else {
+      if (!this.browser) await this.ensure();
+      host = this.browser!;
+    }
+    const context = await host.newContext({ viewport: { width: spec.width, height: spec.height ?? 800 }, javaScriptEnabled: false, serviceWorkers: 'block' });
     try {
       const origins = new Set(spec.allowOrigins);
       await context.route('**/*', (route) => {
@@ -244,28 +350,83 @@ export class LiveBrowser {
 
   async click(x: number, y: number): Promise<void> {
     const page = await this.ensure();
+    if (this.ab) return this.ab.clickAt(x, y);
     await page.mouse.click(x, y);
   }
 
   async scroll(dy: number): Promise<void> {
     const page = await this.ensure();
+    if (this.ab) return this.ab.wheel(dy);
     await page.mouse.wheel(0, dy);
   }
 
   async type(text: string): Promise<void> {
     const page = await this.ensure();
+    if (this.ab) return this.ab.typeText(text);
     await page.keyboard.type(text, { delay: 10 });
   }
 
   async press(key: string): Promise<void> {
     const page = await this.ensure();
+    if (this.ab) return this.ab.press(key);
     await page.keyboard.press(key);
   }
 
-  /** Accessibility (ARIA) snapshot — the agent's structured view of the page. */
+  /**
+   * The agent's structured view of the page: agent-browser's full accessibility snapshot with a `[ref=eN]` on
+   * each element, or Playwright's ARIA snapshot (no refs) with the Playwright driver.
+   */
   async ariaSnapshot(): Promise<string> {
     const page = await this.ensure();
+    if (this.ab) return this.ab.snapshot();
     return page.locator('body').ariaSnapshot({ timeout: 10_000 });
+  }
+
+  /**
+   * Measures a fresh load of the current page: reloads it (so what was typed is lost and refs from before are
+   * gone), then reads Core Web Vitals and the requests that load made. A value the browser did not report is
+   * listed in `unavailable` with the reason, never given as 0.
+   */
+  async performance(): Promise<WebPerfReport> {
+    const page = await this.ensure();
+    const since = new Date().toISOString();
+    let vitals: WebPerfReport['vitals'];
+    let requests: { method: string; url: string; status?: number }[];
+    if (this.ab) {
+      await this.ab.clearRequests();
+      vitals = await this.ab.vitals();
+      requests = await this.ab.requests();
+    } else {
+      this.responses = [];
+      const reloadAt = Date.now();
+      await page.reload({ waitUntil: 'load', timeout: 45_000 });
+      await page.waitForTimeout(1000);
+      vitals = await pageVitals(page);
+      // Only requests this load started: a late answer to a request from before the reload is not counted.
+      requests = this.responses.splice(0).filter((r) => r.startedAt >= reloadAt);
+    }
+    const unavailable: Record<string, string> = {};
+    const why: Record<string, string> = {
+      lcpMs: 'the page reported no largest contentful paint (nothing large was drawn, or it was still loading).',
+      fcpMs: 'the page reported no first contentful paint.',
+      ttfbMs: 'the browser has no navigation timing for this page.',
+      cls: 'the browser reported no layout-shift data for this page.',
+      inpMs: 'INP needs someone to interact with the page after it loads; this measurement reloads the page, so there was no interaction to time.',
+    };
+    for (const [k, reason] of Object.entries(why)) {
+      if (vitals[k as keyof WebPerfReport['vitals']] === undefined) unavailable[k] ??= reason;
+    }
+    return {
+      timestamp: new Date().toISOString(),
+      url: redactUrl(page.url()),
+      driver: this.ab ? 'agent-browser' : 'playwright',
+      vitals,
+      failedRequests: requests.filter((r) => r.status !== undefined && r.status >= 400).slice(0, 50).map((r) => ({ method: r.method, url: redactUrl(r.url), status: r.status! })),
+      requestCount: requests.length,
+      noResponseCount: requests.filter((r) => r.status === undefined).length,
+      requestsSince: since,
+      unavailable,
+    };
   }
 
   /** Starts a WebM screen recording of the live page. */
@@ -291,12 +452,22 @@ export class LiveBrowser {
 
   /** Bounding box (viewport px) of the element a target resolves to. */
   async boundingBox(target: WebTarget): Promise<{ x: number; y: number; width: number; height: number } | null> {
+    if (target.ref) {
+      await this.ensure();
+      if (!this.ab) throw this.noRefs();
+      return this.ab.box(refSelector(target.ref));
+    }
     const loc = await this.locate(target);
     return (await loc.count()) ? loc.first().boundingBox({ timeout: 5_000 }).catch(() => null) : null;
   }
 
+  private noRefs(): WebInputError {
+    return new WebInputError(`Refs come from agent-browser, and this browser is driven by Playwright${this.fallback ? ` (${this.fallback})` : ' (Settings → Drivers)'}. Name the element by role and name, label, placeholder, text, testId or css.`);
+  }
+
   private async locate(target: WebTarget) {
     const page = await this.ensure();
+    if (target.ref) throw new WebInputError('A ref works with web_act and bug marks. For this, name the element by role and name, label, placeholder, text, testId or css.');
     let loc;
     if (target.role) loc = page.getByRole(target.role as Parameters<Page['getByRole']>[0], target.name ? { name: target.name, exact: target.exact } : undefined);
     else if (target.label) loc = page.getByLabel(target.label, { exact: target.exact });
@@ -314,6 +485,13 @@ export class LiveBrowser {
    * { role, name } / { label } / { text } / { testId } / { css } — never eval'd code.
    */
   async act(target: WebTarget, action: WebAction): Promise<string> {
+    if (target.ref) {
+      await this.ensure();
+      if (!this.ab) throw this.noRefs();
+      const sel = refSelector(target.ref);
+      const text = await this.ab.act(sel, action.type, action.value);
+      return action.type === 'text' ? (text ?? '').slice(0, 4000) : `${action.type} ok (ref ${sel.slice(1)})`;
+    }
     let loc = await this.locate(target);
     // Like Playwright's auto-wait: give a page that is still rendering (after a click/navigation) a moment.
     await loc.first().waitFor({ state: 'attached', timeout: 5_000 }).catch(() => undefined);
@@ -323,6 +501,21 @@ export class LiveBrowser {
       throw new NoMatchError(`no element matches the target on ${page.url()} (waited 5 s). Call web_snapshot to see the page's roles and names; text/label/name match a case-insensitive substring unless exact is true.`);
     }
     if (count > 1 && target.nth === undefined) loc = loc.first();
+    if (this.ab) {
+      // Located with Playwright's rules (the ones the exported tests use: case-insensitive substrings unless
+      // exact), then marked so agent-browser acts on exactly that element.
+      const ab = this.ab;
+      const mark = randomBytes(6).toString('hex');
+      const sel = `[data-mobpilot-target="${mark}"]`;
+      await loc.evaluate((el: any, m: string) => el.setAttribute('data-mobpilot-target', m), mark, { timeout: 10_000 });
+      try {
+        const text = await ab.act(sel, action.type, action.value);
+        if (action.type === 'text') return (text ?? '').slice(0, 4000);
+      } finally {
+        await this.page?.evaluate((s: string) => (globalThis as any).document.querySelector(s)?.removeAttribute('data-mobpilot-target'), sel).catch(() => undefined);
+      }
+      return `${action.type} ok (${count} match${count === 1 ? '' : 'es'})`;
+    }
     switch (action.type) {
       case 'click': await loc.click({ timeout: 10_000 }); break;
       case 'fill': await loc.fill(action.value ?? '', { timeout: 10_000 }); break;
@@ -338,14 +531,43 @@ export class LiveBrowser {
 
   async close(): Promise<void> {
     if (this.recording) await this.stopRecording().catch(() => undefined);
-    try { await this.browser?.close(); } catch { /* already gone */ }
+    const browser = this.browser;
     this.browser = null;
     this.context = null;
     this.page = null;
+    // With agent-browser this only disconnects Playwright; closing the session below ends its Chrome.
+    try { await browser?.close(); } catch { /* already gone */ }
+    if (this.ab) await this.ab.close().catch(() => undefined);
+    try { await this.conceptBrowser?.close(); } catch { /* already gone */ }
+    this.conceptBrowser = null;
   }
 }
 
+/** Web Vitals read in the page with the Playwright driver. CLS here is the sum of all shifts without input. */
+async function pageVitals(page: Page): Promise<WebPerfReport['vitals']> {
+  const r = await page.evaluate(async () => {
+    const g = globalThis as any;
+    const nav = g.performance.getEntriesByType('navigation')[0];
+    const fcp = g.performance.getEntriesByName('first-contentful-paint')[0];
+    const observe = (type: string, pick: (entries: any[]) => number | undefined) => new Promise<number | undefined>((done) => {
+      try {
+        const seen: any[] = [];
+        const po = new g.PerformanceObserver((l: any) => seen.push(...l.getEntries()));
+        po.observe({ type, buffered: true });
+        g.setTimeout(() => { po.disconnect(); done(pick(seen)); }, 150);
+      } catch { done(undefined); }
+    });
+    const lcp = await observe('largest-contentful-paint', (e) => e.at(-1)?.startTime);
+    const cls = await observe('layout-shift', (e) => e.reduce((s: number, x: any) => (x.hadRecentInput ? s : s + x.value), 0));
+    return { ttfb: nav?.responseStart, fcp: fcp?.startTime, lcp, cls } as Record<string, number | undefined>;
+  }).catch(() => ({} as Record<string, number | undefined>));
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v * 1000) / 1000 : undefined);
+  return { ttfbMs: n(r['ttfb']), fcpMs: n(r['fcp']), lcpMs: n(r['lcp']), cls: n(r['cls']) };
+}
+
 export interface WebTarget {
+  /** A ref from web_snapshot (`e12` or `@e12`): agent-browser driver only. */
+  ref?: string;
   role?: string;
   name?: string;
   label?: string;
@@ -365,9 +587,26 @@ export interface WebAction {
 /** One live browser per project. */
 const browsers = new Map<string, LiveBrowser>();
 
+interface LiveSetup {
+  /** The driver chosen in Settings; read when a project's browser is created. */
+  mode: () => WebDriverMode;
+  /** Runs agent-browser (adds --json, no shell). Without it every browser uses Playwright. */
+  agentBrowser?: JsonCliRunner;
+}
+let setup: LiveSetup = { mode: () => 'playwright' };
+
+/** Called once by the server: which driver new browsers use and how to run agent-browser. */
+export function configureLiveBrowsers(s: LiveSetup): void {
+  setup = s;
+}
+
 export function liveBrowser(projectId: string): LiveBrowser {
   let b = browsers.get(projectId);
-  if (!b) { b = new LiveBrowser(); browsers.set(projectId, b); }
+  if (!b) {
+    const ab = setup.mode() === 'agent-browser' && setup.agentBrowser ? new AgentBrowserCli(setup.agentBrowser, sessionName('mobpilot-web', projectId)) : undefined;
+    b = new LiveBrowser(ab);
+    browsers.set(projectId, b);
+  }
   return b;
 }
 

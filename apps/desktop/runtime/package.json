@@ -2,8 +2,10 @@
   "name": "mobpilot-runtime",
   "version": "1.0.0",
   "private": true,
-  "description": "Test runtime shipped next to MobPilot (outside app.asar): Appium + UiAutomator2 for Android, WebdriverIO for generated Appium specs, Playwright Test for generated web specs. Executed with Electron's bundled Node (ELECTRON_RUN_AS_NODE=1).",
+  "description": "Test runtime shipped next to MobPilot (outside app.asar): agent-device drives Android phones and agent-browser drives web pages for the agent; Appium + UiAutomator2 and WebdriverIO run generated Appium specs, Playwright Test runs generated web specs. Executed with Electron's bundled Node (ELECTRON_RUN_AS_NODE=1).",
   "dependencies": {
+    "agent-browser": "0.45.0",
+    "agent-device": "0.21.47",
     "@playwright/test": "1.60.0",
     "appium": "2.19.0",
     "appium-uiautomator2-driver": "^4.2.0",

@@ -336,7 +336,7 @@ export function compactTree(root: UiNode, maxNodes = 250): string {
       `@${n.bounds.x + Math.round(n.bounds.width / 2)},${n.bounds.y + Math.round(n.bounds.height / 2)}`,
       best && `→ ${best.wdio}${best.matches === 1 ? '' : ` (${best.matches} matches)`}`,
     ].filter(Boolean).join(' ');
-    lines.push(`${'  '.repeat(Math.min(depth, 12))}[${path}] ${label}`);
+    lines.push(`${'  '.repeat(Math.min(depth, 12))}[${path}]${n.ref ? ` ref=${n.ref}` : ''} ${label}`);
   });
   if (lines.length >= maxNodes) lines.push(`… truncated at ${maxNodes} nodes`);
   return lines.join('\n');

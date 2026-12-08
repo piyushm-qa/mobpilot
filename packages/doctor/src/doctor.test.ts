@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { runChecks, type Exec } from './index';
+import { driverChecks, runChecks, type Exec } from './index';
 
 // Paths are built with the platform's separator, like the code under test does.
 const javaBin = join('/jdk', 'bin', process.platform === 'win32' ? 'java.exe' : 'java');
@@ -90,5 +90,31 @@ describe('auto-detection', () => {
     expect(helpFor('win32').claude).toContain('install.ps1');
     expect(helpFor('linux').adb).toContain('platform-tools-latest-linux.zip');
     expect(helpFor('linux').java).toContain('openjdk-17-jdk');
+  });
+});
+
+describe('driver checks', () => {
+  const script = join('/rt', 'node_modules', 'agent-device', 'bin', 'agent-device.mjs');
+  const abDir = join('/rt', 'node_modules', '@agent-browser');
+  const browserBin = process.platform === 'win32' ? join(abDir, 'cli-win32-x64-msvc', 'bin', 'agent-browser.exe')
+    : join(abDir, `cli-${process.platform}-${process.arch}${process.platform === 'linux' ? '-gnu' : ''}`, 'bin', 'agent-browser');
+
+  it('shows both drivers with their versions when they run', async () => {
+    const checks = await driverChecks({ ...base }, fakeExec({
+      [`node ${script} --version`]: { ok: true, stdout: '0.21.47\n' },
+      [`${browserBin} --version`]: { ok: true, stdout: 'agent-browser 0.45.0\n' },
+    }), () => true);
+    expect(checks.map((c) => [c.id, c.status, c.version])).toEqual([['agent-device', 'ok', '0.21.47'], ['agent-browser', 'ok', '0.45.0']]);
+    expect(checks.every((c) => !c.required)).toBe(true);
+  });
+
+  it('warns, never blocks, and names the fallback when a driver is missing or cannot run', async () => {
+    const missing = await driverChecks({ ...base }, fakeExec({}), () => false);
+    expect(missing.map((c) => [c.id, c.status])).toEqual([['agent-device', 'warn'], ['agent-browser', 'warn']]);
+    expect(missing[0]!.detail).toMatch(/adb/);
+    expect(missing[1]!.detail).toMatch(/Playwright/);
+    expect(missing[0]!.help).toMatch(/Settings → Drivers/);
+    const broken = await driverChecks({ ...base }, fakeExec({ [`node ${script} --version`]: { ok: false, stderr: 'Node.js 22.12 or newer is required' } }), () => true);
+    expect(broken[0]!.detail).toBe('Cannot run here: Android phones use adb directly (Node.js 22.12 or newer is required)');
   });
 });

@@ -42,6 +42,31 @@ const nodeLabel = (n: UiNode): string => n.text || n.contentDesc || n.resourceId
 
 /** Last UI dump per device so node clicks in the inspector don't re-dump. */
 const treeCache = new Map<string, { tree: UiNode; at: number }>();
+/**
+ * The tree the agent last read with get_ui_tree, kept apart from the Inspector's reads: a ref the agent gives
+ * is looked up in the tree it was shown, never in one the user's Inspector fetched since.
+ */
+const agentTree = new Map<string, { tree: UiNode; at: number }>();
+/** When something last acted on each device's screen; a ref from a tree read before that is refused. */
+const lastInputAt = new Map<string, number>();
+
+const REF = /^@?(e\d{1,6})$/;
+
+/** The node a ref names in the agent's last tree, or an HTTP error saying how to get a fresh one. */
+export function resolveRef(deviceId: string, ref: string): UiNode {
+  const m = REF.exec(ref.trim());
+  if (!m) throw new HttpError(400, `"${ref}" is not a ref. Use the ref=eN value from get_ui_tree, e.g. "e12".`);
+  const read = agentTree.get(deviceId);
+  if (!read) throw new HttpError(409, 'No screen read yet: call get_ui_tree, then use a ref from it.');
+  if ((lastInputAt.get(deviceId) ?? 0) >= read.at) {
+    throw new HttpError(409, 'The screen may have changed since get_ui_tree (an action ran after it). Call get_ui_tree again and use the new ref.');
+  }
+  let found: UiNode | undefined;
+  const visit = (n: UiNode): void => { if (found) return; if (n.ref === m[1]) found = n; else n.children.forEach(visit); };
+  visit(read.tree);
+  if (!found) throw new HttpError(404, `No element has ref=${m[1]} in the last get_ui_tree. Call get_ui_tree again.`);
+  return found;
+}
 
 export function registerDeviceRoutes(app: FastifyInstance, ctx: ServerContext): void {
   const { engine } = ctx;
@@ -54,6 +79,18 @@ export function registerDeviceRoutes(app: FastifyInstance, ctx: ServerContext): 
   async function cachedTree(id: string): Promise<UiNode> {
     const c = treeCache.get(id);
     return c && Date.now() - c.at < 60_000 ? c.tree : freshTree(id);
+  }
+  const acted = (id: string): void => { lastInputAt.set(id, Date.now()); };
+  /** The element a request names by ref or selector (+ index) and, for a selector, how many matched; undefined for a point. */
+  async function targetNode(id: string, b: { ref?: string; selector?: string; index?: number }): Promise<{ node: UiNode; matches?: number } | undefined> {
+    if (b.ref) return { node: resolveRef(id, b.ref) };
+    if (!b.selector) return undefined;
+    const parsed = fromWdioSelector(b.selector);
+    if (!parsed) throw new HttpError(400, 'Unsupported selector');
+    const hits = (findMatches(await freshTree(id), parsed.strategy, parsed.value) ?? []).map((h) => h.node);
+    const n = hits[b.index ?? 0];
+    if (!n) throw new HttpError(404, `No element matches ${b.selector} on the current screen`);
+    return { node: n, matches: hits.length };
   }
 
   const announce = (e: Omit<ActionEvent, 'type' | 'timestamp'>): void => {
@@ -73,8 +110,9 @@ export function registerDeviceRoutes(app: FastifyInstance, ctx: ServerContext): 
   // ?screen=1: an iPhone starts WebDriverAgent to report its screen size (the agent's swipe needs it).
   app.get<{ Params: { id: string }; Querystring: { screen?: string } }>('/api/v1/devices/:id', (req) => engine.getDevice(req.params.id, { screen: req.query.screen === '1' }));
 
+  /** The Studio mirror's frames: the fastest capture (evidence screenshots below wait for the screen to settle). */
   app.get<{ Params: { id: string } }>('/api/v1/devices/:id/screenshot', async (req, reply) => {
-    const png = await engine.screenshot(req.params.id);
+    const png = await engine.mirrorFrame(req.params.id);
     return reply.header('cache-control', 'no-store').type('image/png').send(png);
   });
 
@@ -88,11 +126,19 @@ export function registerDeviceRoutes(app: FastifyInstance, ctx: ServerContext): 
 
   // ─── Inspector ────────────────────────────────────────────────────────────
   app.get<{ Params: { id: string }; Querystring: { format?: string } }>('/api/v1/devices/:id/ui-tree', async (req) => {
+    const readStarted = Date.now();
     const tree = await freshTree(req.params.id);
     if (req.query.format === 'compact') {
-      const activity = await engine.currentActivity(req.params.id).catch(() => null);
+      // The agent's read: refs it uses later are looked up in exactly this tree. An action that ran while it was
+      // being read (or after) makes its refs stale, so the read's start time is kept.
+      agentTree.set(req.params.id, { tree, at: readStarted });
+      const [activity, driver] = await Promise.all([
+        engine.currentActivity(req.params.id).catch(() => null),
+        engine.driverFor(req.params.id).catch(() => null),
+      ]);
       const head = activity ? `Foreground: ${activity.packageName}${activity.activity ? `/${activity.activity}` : ''}\n` : '';
-      return { text: head + compactTree(tree) };
+      const via = driver?.driver === 'adb' && driver.reason ? `Driver: adb (${driver.reason})\n` : '';
+      return { text: head + via + compactTree(tree) };
     }
     return tree;
   });
@@ -125,19 +171,17 @@ export function registerDeviceRoutes(app: FastifyInstance, ctx: ServerContext): 
     };
   });
 
+  /** Taps an element named by a ref from get_ui_tree or by a WebdriverIO selector: the centre of its bounds. */
   app.post<{ Params: { id: string } }>('/api/v1/devices/:id/tap-element', async (req) => {
-    const { selector, index } = parse(z.object({ selector: z.string().min(1), index: z.number().int().min(0).optional() }), req.body);
-    const parsed = fromWdioSelector(selector);
-    if (!parsed) throw new HttpError(400, 'Unsupported selector');
-    const tree = await freshTree(req.params.id);
-    const hits = (findMatches(tree, parsed.strategy, parsed.value) ?? []).map((h) => h.node);
-    const n = hits[index ?? 0];
-    if (!n) throw new HttpError(404, `No element matches ${selector} on the current screen`);
-    const x = n.bounds.x + n.bounds.width / 2;
-    const y = n.bounds.y + n.bounds.height / 2;
-    await engine.tap(req.params.id, Math.round(x), Math.round(y));
-    announce({ target: req.params.id, action: 'tap', x: Math.round(x), y: Math.round(y), bounds: n.bounds, label: `Tap ${quote(nodeLabel(n))}`, source: actionSource(req) });
-    return { tapped: { x: Math.round(x), y: Math.round(y) }, matches: hits.length };
+    const b = parse(z.object({ selector: z.string().min(1).optional(), ref: z.string().min(1).max(20).optional(), index: z.number().int().min(0).optional() })
+      .refine((v) => !!v.selector !== !!v.ref, 'Give either a ref or a selector.'), req.body);
+    const { node: n, matches } = (await targetNode(req.params.id, b))!;
+    const x = Math.round(n.bounds.x + n.bounds.width / 2);
+    const y = Math.round(n.bounds.y + n.bounds.height / 2);
+    acted(req.params.id);
+    await engine.tap(req.params.id, x, y);
+    announce({ target: req.params.id, action: 'tap', x, y, bounds: n.bounds, label: `Tap ${quote(nodeLabel(n))}`, source: actionSource(req) });
+    return { tapped: { x, y }, ...(b.ref ? { element: nodeLabel(n) } : { matches }) };
   });
 
   /**
@@ -147,24 +191,22 @@ export function registerDeviceRoutes(app: FastifyInstance, ctx: ServerContext): 
    */
   app.post<{ Params: { id: string } }>('/api/v1/devices/:id/long-press', async (req) => {
     const b = parse(z.object({
-      selector: z.string().min(1).optional(), index: z.number().int().min(0).optional(),
+      selector: z.string().min(1).optional(), ref: z.string().min(1).max(20).optional(), index: z.number().int().min(0).optional(),
       x: z.number().optional(), y: z.number().optional(),
       durationMs: z.number().int().min(300).max(10_000).default(2000),
       projectId: z.string().optional(), label: z.string().max(200).optional(),
     }), req.body);
     let x: number; let y: number; let what = 'point';
     let bounds: UiNode['bounds'] | undefined;
-    if (b.selector) {
-      const parsed = fromWdioSelector(b.selector);
-      if (!parsed) throw new HttpError(400, 'Unsupported selector');
-      const hits = (findMatches(await freshTree(req.params.id), parsed.strategy, parsed.value) ?? []).map((h) => h.node);
-      const n = hits[b.index ?? 0];
-      if (!n) throw new HttpError(404, `No element matches ${b.selector} on the current screen`);
+    const hit = await targetNode(req.params.id, b);
+    if (hit) {
+      const n = hit.node;
       x = Math.round(n.bounds.x + n.bounds.width / 2); y = Math.round(n.bounds.y + n.bounds.height / 2);
       bounds = n.bounds; what = nodeLabel(n);
     } else if (b.x !== undefined && b.y !== undefined) {
       x = Math.round(b.x); y = Math.round(b.y);
-    } else throw new HttpError(400, 'Give a selector, or x and y.');
+    } else throw new HttpError(400, 'Give a ref, a selector, or x and y.');
+    acted(req.params.id);
     announce({ target: req.params.id, action: 'press', x, y, bounds, label: `Long press ${quote(what)}`, source: actionSource(req) });
     const press = engine.longPress(req.params.id, x, y, b.durationMs);
     // Capture mid-hold: late enough for pressed-state effects to appear, early enough to finish before release.
@@ -181,6 +223,7 @@ export function registerDeviceRoutes(app: FastifyInstance, ctx: ServerContext): 
   app.get<{ Params: { id: string; pkg: string } }>('/api/v1/devices/:id/apps/:pkg/permissions', (req) => engine.permissions(req.params.id, req.params.pkg));
   app.post<{ Params: { id: string; pkg: string } }>('/api/v1/devices/:id/apps/:pkg/permissions', async (req) => {
     const { permission, grant } = parse(z.object({ permission: z.string().min(3).max(200), grant: z.boolean() }), req.body);
+    acted(req.params.id); // revoking stops the app
     await engine.setPermission(req.params.id, req.params.pkg, permission, grant);
     const now = (await engine.permissions(req.params.id, req.params.pkg)).find((p) => p.name === permission);
     return { permission, granted: now?.granted ?? grant, runtime: now?.runtime ?? true };
@@ -188,6 +231,7 @@ export function registerDeviceRoutes(app: FastifyInstance, ctx: ServerContext): 
 
   app.post<{ Params: { id: string } }>('/api/v1/devices/:id/input', async (req) => {
     const cmd = parse(Input, req.body) as InputCommand;
+    acted(req.params.id);
     await dispatch(req.params.id, cmd);
     const source = actionSource(req);
     const target = req.params.id;
@@ -217,10 +261,12 @@ export function registerDeviceRoutes(app: FastifyInstance, ctx: ServerContext): 
     return { ok: true };
   });
   app.post<{ Params: { id: string; pkg: string } }>('/api/v1/devices/:id/apps/:pkg/launch', async (req) => {
+    acted(req.params.id);
     await engine.launchApp(req.params.id, req.params.pkg);
     return { ok: true };
   });
   app.post<{ Params: { id: string; pkg: string } }>('/api/v1/devices/:id/apps/:pkg/stop', async (req) => {
+    acted(req.params.id);
     await engine.killApp(req.params.id, req.params.pkg);
     return { ok: true };
   });
@@ -236,6 +282,7 @@ export function registerDeviceRoutes(app: FastifyInstance, ctx: ServerContext): 
     if (button && alert.buttons.length && !alert.buttons.includes(button)) {
       throw new HttpError(400, `The pop-up has no ${quote(button)} button. Its buttons: ${alert.buttons.map((x) => quote(x)).join(', ')}.`);
     }
+    acted(req.params.id);
     await engine.answerAlert(req.params.id, accept, button);
     announce({ target: req.params.id, action: 'tap', label: `Pop-up: ${button ? quote(button) : accept ? 'accept' : 'dismiss'}`, source: actionSource(req) });
     return { answered: button ?? (accept ? 'accept' : 'dismiss'), alert };
@@ -248,6 +295,16 @@ export function registerDeviceRoutes(app: FastifyInstance, ctx: ServerContext): 
   app.get<{ Params: { id: string }; Querystring: Record<string, string | undefined> }>('/api/v1/devices/:id/logs', (req, reply) => {
     reply.hijack();
     void sendSse(reply, engine.streamLogcat(req.params.id, logFilter(req.query)));
+  });
+
+  /**
+   * measure_performance on a phone: frame health and memory of an app (default: the one in the foreground),
+   * plus device CPU and battery. Missing metrics are named with the reason, never reported as 0.
+   */
+  app.get<{ Params: { id: string }; Querystring: { package?: string } }>('/api/v1/devices/:id/performance', async (req) => {
+    const pkg = req.query.package || (await engine.currentActivity(req.params.id).catch(() => null))?.packageName;
+    if (!pkg) throw new HttpError(400, 'No app is in the foreground: launch the app (or give its package) first.');
+    return engine.performance(req.params.id, pkg);
   });
 
   app.get<{ Params: { id: string }; Querystring: { package?: string } }>('/api/v1/devices/:id/metrics', (req, reply) => {

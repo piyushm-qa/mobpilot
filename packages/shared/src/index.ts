@@ -64,6 +64,8 @@ export interface UiNode {
   checkable?: boolean;
   checked?: boolean;
   password?: boolean;
+  /** agent-device's ref for this node (e.g. "e12"), when the screen was read through agent-device. */
+  ref?: string;
   children: UiNode[];
 }
 
@@ -113,6 +115,43 @@ export interface MetricSample {
   memoryMb: number | null;    // app PSS in MB; null when no package is given
   batteryLevel: number;       // 0–100
   batteryTemperature: number; // degrees Celsius
+}
+
+/**
+ * `measure_performance` on a phone. Every number is as measured; a metric that could not be measured is
+ * absent and named in `unavailable` with the reason — never reported as 0.
+ */
+export interface PhonePerfReport {
+  timestamp: string;
+  deviceId: string;
+  package: string;
+  /** How the phone was read: agent-device (frames + memory) or adb only (memory, no frames). */
+  driver: 'agent-device' | 'adb';
+  /** Frame health over agent-device's sample window (since the app's last frame-stats reset). */
+  frames?: { totalFrames: number; droppedFrames: number; droppedPercent: number; windowMs?: number; refreshRateHz?: number };
+  /** App memory (proportional set size), in MB. */
+  memory?: { pssMb: number; rssMb?: number; top?: { name: string; mb: number }[] };
+  /** Whole-device CPU use from `dumpsys cpuinfo`. */
+  cpuPercent?: number;
+  battery?: { level: number; temperatureC: number };
+  unavailable: Record<string, string>;
+}
+
+/** `measure_performance` on a web page: Core Web Vitals plus the requests that failed or were slowest. */
+export interface WebPerfReport {
+  timestamp: string;
+  url: string;
+  driver: 'agent-browser' | 'playwright';
+  /** Milliseconds, except CLS (unitless). Absent = not measured on this page (e.g. INP needs an interaction). */
+  vitals: { lcpMs?: number; fcpMs?: number; ttfbMs?: number; cls?: number; inpMs?: number };
+  /** HTTP 400 and above, up to 50. Query values that look like credentials are shown as REDACTED. */
+  failedRequests: { method: string; url: string; status: number }[];
+  requestCount: number;
+  /** Requests with no response: still loading, or failed before an answer (blocked, DNS, connection). */
+  noResponseCount: number;
+  /** The page was reloaded at this time to measure a fresh load; the requests are those of that load. */
+  requestsSince: string;
+  unavailable: Record<string, string>;
 }
 
 export type DeviceEventType = 'device.connected' | 'device.disconnected';
@@ -1037,6 +1076,10 @@ export interface AppSettings {
   wdaBundleId?: string;
   /** Claude model alias passed with --model; empty = CLI default. */
   agentModel?: string;
+  /** What drives Android phones: agent-device (default) or MobPilot's own adb commands. */
+  phoneDriver?: 'agent-device' | 'adb';
+  /** What drives the live web page: agent-browser (default) or Playwright. */
+  webDriver?: 'agent-browser' | 'playwright';
   appiumPort: number;
   onboardingDone: boolean;
   /** Save bugs the agent reports straight away (true, default) instead of pausing for the user's review. */
@@ -1094,6 +1137,8 @@ const ENVIRONMENT_PATTERNS: RegExp[] = [
   /compile error|SyntaxError|TypeError: .* is not a function|ReferenceError|Cannot find module/i,
   /spec failed to load|registered no tests|no tests found/i, /browserType\.launch|Executable doesn't exist|playwright install/i,
   /claude cli|not logged in|mcp server|mobpilot (api|token)/i, /run timed out|harness/i, /socket hang up/i,
+  // The drivers and the agent's own refs: an old or unknown ref is the agent's mistake, like a wrong locator.
+  /agent-device|agent-browser|SESSION_NOT_FOUND/i, /Unknown ref:|from a document that is no longer loaded|screen may have changed since get_ui_tree|No screen read yet/i,
 ];
 
 /**

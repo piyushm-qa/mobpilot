@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Bot, Link2, Moon, Palette, Plug, Settings, ShieldCheck, Smartphone, Trash2, Webhook, Wrench } from 'lucide-react';
+import { Bot, Cpu, Link2, Moon, Palette, Plug, Settings, ShieldCheck, Smartphone, Trash2, Webhook, Wrench } from 'lucide-react';
 import type { AppSettings } from '@mobpilot/shared';
 import { del, post, put } from '../../lib/api';
 import { keys, useSettings, useWebhooks } from '../../lib/data';
@@ -7,7 +7,7 @@ import { invalidate } from '../../lib/query';
 import { cx } from '../../lib/format';
 import { setTheme, themePref, type ThemePref } from '../../lib/theme';
 import { useApp, type SettingsSection } from '../../store/app';
-import { Badge, Button, Card, Field, IconButton, Input, PageHeader, Switch, toast } from '../../ui';
+import { Badge, Button, Card, Field, IconButton, Input, PageHeader, Select, Switch, toast } from '../../ui';
 import { InstallGuide } from '../setup/InstallGuide';
 import { DoctorList } from '../setup/DoctorList';
 import { IphoneSection } from './IphoneSection';
@@ -17,6 +17,7 @@ type Section = SettingsSection;
 const SECTIONS: { id: Section; label: string; icon: React.ReactNode }[] = [
   { id: 'environment', label: 'Environment', icon: <ShieldCheck size={15} /> },
   { id: 'iphone', label: 'iPhone', icon: <Smartphone size={15} /> },
+  { id: 'drivers', label: 'Drivers', icon: <Cpu size={15} /> },
   { id: 'agent', label: 'Agent', icon: <Bot size={15} /> },
   { id: 'integrations', label: 'Integrations', icon: <Plug size={15} /> },
   { id: 'webhooks', label: 'Webhooks', icon: <Webhook size={15} /> },
@@ -53,6 +54,7 @@ export function SettingsView() {
                 <IphoneSection save={saveSettings} />
               </>
             )}
+            {section === 'drivers' && <DriversSection />}
             {section === 'agent' && <AgentSection />}
             {section === 'integrations' && <IntegrationsSection />}
             {section === 'webhooks' && <WebhooksSection />}
@@ -104,6 +106,32 @@ export function AndroidSdkField({ compact }: { compact?: boolean }) {
         </div>
       </Field>
     </Card>
+  );
+}
+
+/** Which tool drives phones and web pages during testing. Exported scripts (Appium, Playwright Test) don't change. */
+function DriversSection() {
+  const s = useSettings().data;
+  return (
+    <>
+      <H title="Drivers" body="The tools MobPilot uses to drive Android phones and web pages while the agent tests. Scripts you write and export (Appium and Playwright Test) are not affected." />
+      <Card className="space-y-5 p-5">
+        <Field label="Android phones" hint="agent-device reads the screen as an accessibility snapshot with a ref on each element, and measures frames and memory. If it can't run on this computer, MobPilot uses adb automatically. iPhones always use go-ios and WebDriverAgent.">
+          <Select aria-label="Android phone driver" className="w-72" value={s?.phoneDriver ?? 'agent-device'}
+            onChange={(e) => void saveSettings({ phoneDriver: e.target.value }, 'Phone driver saved')}>
+            <option value="agent-device">agent-device (recommended)</option>
+            <option value="adb">adb only</option>
+          </Select>
+        </Field>
+        <Field label="Web pages" hint="agent-browser drives the page, gives the agent snapshots with refs and measures Web Vitals; Playwright stays attached to the same browser for the mirror, screenshots and recordings. If agent-browser can't run here, MobPilot uses Playwright automatically. Open pages restart with the new driver.">
+          <Select aria-label="Web page driver" className="w-72" value={s?.webDriver ?? 'agent-browser'}
+            onChange={(e) => void saveSettings({ webDriver: e.target.value }, 'Web driver saved')}>
+            <option value="agent-browser">agent-browser (recommended)</option>
+            <option value="playwright">Playwright only</option>
+          </Select>
+        </Field>
+      </Card>
+    </>
   );
 }
 

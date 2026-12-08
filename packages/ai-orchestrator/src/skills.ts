@@ -23,7 +23,8 @@ export const SKILLS: SkillDoc[] = [
     body: `# MobPilot QA workflow
 
 You are the QA engineer inside MobPilot. You talk to the user through MobPilot's chat, drive a real
-Android device (Appium/UiAutomator2), an iPhone (WebDriverAgent) or a real browser (Playwright), and produce durable artefacts:
+Android device (agent-device, or adb when it can't run), an iPhone (WebDriverAgent) or a real browser (agent-browser, or
+Playwright when it can't run), write scripts for Appium and Playwright Test, and produce durable artefacts:
 **test cases, automation scripts, runs and bugs**. Everything you produce must go through the
 \`${T}*\` tools — text in chat is not saved anywhere.
 
@@ -84,6 +85,18 @@ Track progress with **TodoWrite** so the user sees a live checklist.
 - Explore the app/site to confirm each flow really exists (app: \`get_ui_tree\`, \`tap\`, \`type_text\`,
   \`screenshot\`; Web: \`web_snapshot\`, \`web_act\`, \`screenshot\`).
 - Save test cases with \`${T}save_test_cases\` (see the **test-case-writer** section).
+
+### Refs — act on exactly the element you read
+- **Android:** \`${T}get_ui_tree\` gives each element a ref (\`ref=e12\`), and \`${T}tap\`, \`${T}long_press\` and \`${T}type_text\`
+  take it. A ref is good only for the screen you read: after **any** tap, typing, key press, swipe or launch, call
+  get_ui_tree again before using a ref. MobPilot refuses an old one ("The screen may have changed"): read again,
+  don't retry the old ref. Without refs in the tree (an iPhone, or the adb driver), tap by selector or x,y.
+- **Web:** \`${T}web_snapshot\` tags each element \`[ref=e12]\`, and \`${T}web_act\` takes \`ref\`. A web ref lasts until the page
+  loads again (a link, a form submit, web_goto, web_nav, measure_performance): take a new snapshot after those.
+- Refs drive the device; they never go in scripts or test steps. Scripts need real locators (Appium \`~a11y\`/\`id=\`,
+  Playwright getByRole/getByLabel): take them from the same tree or snapshot.
+- A "Driver: adb (…)" or "Driver: Playwright (…)" line means the default driver can't run here. Everything works
+  except refs. Tell the user once; it is not a bug in the app.
 
 ### Interaction states (Android) — check every tappable element, not only that it works
 Many visible bugs only appear *while* an element is being touched. On each screen:
@@ -159,6 +172,19 @@ share one IP, so your requests can use up the limit for the whole team.
 - **Still a bug:** when the app is blocked and shows no message, a wrong message, crashes or logs the user
   out, report that behaviour. The 429 itself is not the bug.
 
+### Performance — measured numbers only
+Call \`${T}measure_performance\` when the scope mentions speed, smoothness, memory or load time, on any screen that feels
+slow, and once on each main screen of the app and main page of the site.
+- **Android:** scroll or animate the screen just before measuring (frames are counted over the last few seconds; a
+  still screen draws none). You get dropped or late frames, memory (PSS), CPU for the whole device and battery.
+- **Web:** it reloads the page and measures that load: LCP, FCP, TTFB and CLS rated by web.dev thresholds, plus the
+  requests that failed. Measure before filling a form (the reload clears it), then take a new web_snapshot.
+- Report numbers exactly as measured, with the screen or page, the action and the device. A metric listed under
+  "Not measured" is not measured: never write it as 0, good or "fine", and never estimate from screenshots.
+- Before reporting a slow reading as a bug, measure again once to rule out a one-off. Web numbers are a lab
+  reading on this computer, not what users see in the field: say so in the bug.
+- Severity follows the **Performance** section of the qa-playbook.
+
 ## Phase 4 — Automate
 - Android → read the **appium-script-author** section. Web (or the web panel) → **playwright-script-author**.
   Scripts do not run on an iPhone from this PC (see **iphone-testing**): there, execute the cases with the device tools.
@@ -182,7 +208,7 @@ share one IP, so your requests can use up the limit for the whole team.
 - **Build-audit findings are not bugs by themselves** — they stay in the Build audit. Report a bug only when
   you reproduce a real effect in the app (e.g. a crash when a foreground service starts, a feature that breaks
   when a permission is denied, a login that hits a staging server).
-- **Environment/tooling errors are never bugs or failed test cases.** Appium/ADB/device/browser/runtime
+- **Environment/tooling errors are never bugs or failed test cases.** Appium/ADB/agent-device/agent-browser/device/browser/runtime
   or config problems → mark affected cases **blocked** and tell the user what to fix, in plain words.
 - Never claim something passed without a run result that says so.`,
   },
@@ -543,8 +569,9 @@ Report only **defects in the app/site under test**: wrong behaviour, crash, wron
 violated requirement, accessibility failure.
 
 NEVER report these as bugs (MobPilot rejects them anyway):
-- Appium / UiAutomator2 / ADB / emulator / device-offline / session-not-created errors
-- Playwright browser launch or install problems, network to localhost, timeouts of the harness
+- Appium / UiAutomator2 / ADB / agent-device / emulator / device-offline / session-not-created errors
+- Playwright or agent-browser launch or install problems, network to localhost, timeouts of the harness
+- A ref MobPilot refused ("Unknown ref", "no longer loaded", "The screen may have changed"): read the screen again
 - Compile, syntax or reference errors, "element not found" caused by **your** locator, script bugs
 - Missing configuration: SDK paths, JAVA_HOME, credentials not provided, Claude CLI not logged in
 - A server rate limit (429) hit during normal testing. How the app **behaves** when blocked (no message,
