@@ -4,6 +4,7 @@ import * as handlebars from "handlebars";
 import { createTransport, Transporter } from "nodemailer";
 import envs from "../utils/envConfig";
 import { queueListEnum, queueProcessList } from "./queue";
+import { redirectMail } from "./mailRedirect";
 
 // One SMTP transport per process, created on first use (no credentials needed at import time).
 let transporter: Transporter | null = null;
@@ -46,15 +47,19 @@ export const sendMail = async (
   templateName?: string
 ) => {
   const htmlToSend = loadTemplate(templateName)({ ...context });
+  // MAIL_REDIRECT_TO (testing): every email goes to that one inbox; the real recipients stay in
+  // the subject and the X-Original-* headers (src/helpers/mailRedirect.ts).
+  const routed = redirectMail({ to: email, cc, subject }, envs.MAIL_REDIRECT_TO);
   const info = await getTransporter().sendMail({
     from: `${envs.MAIL_FROM_NAME} <${envs.MAIL_FROM}>`,
-    to: email,
-    subject,
-    cc: cc ? cc : undefined,
+    to: routed.to,
+    subject: routed.subject,
+    cc: routed.cc,
+    headers: routed.headers,
     html: htmlToSend,
     attachments: attachment ? attachment : undefined,
   });
-  console.log("Email sent: " + info.messageId);
+  console.log("Email sent: " + info.messageId + (envs.MAIL_REDIRECT_TO ? " (redirected to the test inbox)" : ""));
   return true;
 };
 

@@ -29,6 +29,23 @@ server, never from the browser; see its README. Its email links (`PUBLIC_WEB_URL
 Do not run the old `apps/cloud-api` at the same time: it uses port 8787 too.
 The local `.env` sets Bull Board credentials; open http://localhost:8787/admin/queues to see the queues.
 
+## Email
+
+Every email is built by Nodemailer from a Handlebars template in `src/helpers/templates/` and sent
+through the mail queue (`queueMail` in `src/helpers/sendEmail.ts`, retried on failure) over the
+SMTP server in `MAIL_HOST`/`MAIL_PORT` (Mailpit locally: inbox at http://localhost:8025).
+
+- **Test inbox (`MAIL_REDIRECT_TO`).** While it is set, every email (sign-up verification, OTP,
+  password reset, invites, project and bug notices) goes to that one address instead of its
+  recipient. The real recipient is kept in the subject (`[To: …]`) and in `X-Original-To` /
+  `X-Original-Cc`, and CC is dropped. The API logs a warning at start-up if it is set outside
+  development. Clear it to email real users. It only changes who receives the email: reaching a real
+  inbox still needs a real SMTP server in `MAIL_HOST` (Mailpit keeps everything locally).
+- **Project and bug notices.** `src/services/notificationEmailService.ts` has
+  `sendProjectMemberAddedEmail` and `sendBugAssignedEmail` (generic template, http(s) links only).
+  Nothing calls them yet: call them from the services that add a project member and assign a bug
+  once those exist.
+
 ## Processes and database roles
 
 | Process | Entry | Database role | Does |

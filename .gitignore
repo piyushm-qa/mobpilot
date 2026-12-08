@@ -33,5 +33,9 @@ apps/desktop/runtime/package-lock.json
 # Voice input (speech to text): faster-whisper and whisper.cpp, installed by apps/desktop/scripts/faster-whisper.mjs and whisper.mjs
 apps/desktop/runtime/whisper/
 apps/desktop/runtime/faster-whisper/
+apps/desktop/runtime/go-ios/
+# Written by go-ios at run time: the host's iPhone pairing identity (holds a private key) and Apple's developer disk images
+**/selfIdentity.plist
+**/devimages/
 # Packaged desktop builds (electron-builder output)
 apps/desktop/dist-next/

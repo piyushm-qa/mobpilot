@@ -13,6 +13,7 @@ const APPLE = 'https://developer.apple.com/app-store/review/guidelines/';
 const play = (name: string, id: string): PolicyRef => ({ source: 'Google Play', name, url: `${PLAY}${id}` });
 const android = (name: string, url: string): PolicyRef => ({ source: 'Android', name, url });
 const apple = (name: string, anchor: string): PolicyRef => ({ source: 'Apple', name, url: `${APPLE}#${anchor}` });
+const appleDoc = (name: string, path: string): PolicyRef => ({ source: 'Apple', name, url: `https://developer.apple.com/documentation/${path}` });
 
 export const POLICY = {
   targetApi: play('Target API level requirements', '11926878'),
@@ -61,6 +62,18 @@ export const POLICY = {
   applePrivacyManifest: { source: 'Apple', name: 'Privacy manifest files', url: 'https://developer.apple.com/documentation/bundleresources/privacy-manifest-files' } as PolicyRef,
   appleSdkList: { source: 'Apple', name: 'Third-party SDK requirements', url: 'https://developer.apple.com/support/third-party-SDK-requirements/' } as PolicyRef,
   appleRequirements: { source: 'Apple', name: 'Upcoming requirements (Xcode / SDK)', url: 'https://developer.apple.com/news/upcoming-requirements/' } as PolicyRef,
+  appleBackground: apple('2.5.4 Background services', '2.5.4'),
+  appleAppPrivacy: { source: 'Apple', name: 'App privacy details on the App Store', url: 'https://developer.apple.com/app-store/app-privacy-details/' } as PolicyRef,
+  appleAts: appleDoc('NSAppTransportSecurity (App Transport Security)', 'bundleresources/information-property-list/nsapptransportsecurity'),
+  appleRequiredReasonApi: appleDoc('Describing use of required reason API', 'bundleresources/describing-use-of-required-reason-api'),
+  appleProtectedResources: appleDoc('Protected resources (purpose strings)', 'bundleresources/protected-resources'),
+  appleUrlScheme: appleDoc('Defining a custom URL scheme for your app', 'xcode/defining-a-custom-url-scheme-for-your-app'),
+  appleUniversalLinks: appleDoc('Supporting universal links in your app', 'xcode/supporting-universal-links-in-your-app'),
+  appleApsEnvironment: appleDoc('APS Environment entitlement', 'bundleresources/entitlements/aps-environment'),
+  appleFileSharing: appleDoc('UIFileSharingEnabled', 'bundleresources/information-property-list/uifilesharingenabled'),
+  appleBackgroundModes: appleDoc('UIBackgroundModes', 'bundleresources/information-property-list/uibackgroundmodes'),
+  appleMinimumOS: appleDoc('MinimumOSVersion', 'bundleresources/information-property-list/minimumosversion'),
+  appleDistribution: appleDoc('Distributing your app for beta testing and releases', 'xcode/distributing-your-app-for-beta-testing-and-releases'),
 } satisfies Record<string, PolicyRef>;
 
 export type PolicyKey = keyof typeof POLICY;

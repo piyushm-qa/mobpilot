@@ -1,6 +1,6 @@
 # MobPilot — Architecture
 
-MobPilot is an Electron desktop app for QA on **Android apps** and **websites**. A Claude Code agent
+MobPilot is an Electron desktop app for QA on **Android and iOS apps** and **websites**. A Claude Code agent
 reads project documents, asks clarifying questions, writes test cases, generates and runs
 Appium (WebdriverIO) or Playwright scripts, heals failures and files bugs. Every action the agent
 takes goes through MobPilot's own MCP server, which calls MobPilot's local HTTP API.
@@ -44,12 +44,14 @@ takes goes through MobPilot's own MCP server, which calls MobPilot's local HTTP 
          │          │           │            │           │
          ▼          ▼           ▼            ▼           ▼
    core-engine  appium-runner  web-runner  build-audit  store (JSON files)
-   (ADB, UI     (Appium +      (Playwright  (APK static  integrations
-    tree, logs,  WebdriverIO    live browser analysis)    (Jira, ClickUp)
-    input, AVD)  runs)          + test runs)              webhooks, doctor
+   (ADB, go-ios (Appium +      (Playwright  (APK / IPA   integrations
+    + WDA, UI    WebdriverIO    live browser static       (Jira, ClickUp)
+    tree, logs,  runs)          + test runs) analysis)    webhooks, doctor
+    input, AVD)
          │          │           │
          ▼          ▼           ▼
    Android device / emulator    Chromium
+   iPhone over USB
 
       AgentManager ──spawn──► Claude CLI (headless, stream-json over stdio)
                                    │  cwd = <userData>/workspace
@@ -77,14 +79,14 @@ npm workspaces (`packages/*`, `apps/*`), TypeScript, Vitest.
 | [@mobpilot/http-api](../packages/http-api/) | Fastify server, all REST routes, SSE streams, `AgentManager`, question broker | every other package |
 | [@mobpilot/ai-orchestrator](../packages/ai-orchestrator/) | Spawns Claude CLI, builds args/system prompt/run prompt, writes skills into the workspace, parses stream-json events | shared |
 | [@mobpilot/mcp-server](../packages/mcp-server/) | MCP stdio server exposing the 30 `mcp__mobpilot__*` tools; bundled to `dist/bundle.mjs` | @modelcontextprotocol/sdk, zod |
-| [@mobpilot/core-engine](../packages/core-engine/) | `DeviceEngine` (ADB), `DeviceWatcher`, UI-tree parsing, locator ranking, logcat, metrics, AVD control, screen recorder | fast-xml-parser |
+| [@mobpilot/core-engine](../packages/core-engine/) | `DeviceEngine` (ADB; routes iPhone UDIDs to `IosEngine`), `DeviceWatcher`, UI-tree parsing, locator ranking, logcat, metrics, AVD control, screen recorder. `IosEngine` (`src/ios/`): go-ios runner, WebDriverAgent client reached through Apple's USB service (`usbmux.ts`, no port opened on this computer), iOS screen source, syslog, provisioning-profile checks, iOS 17+ userspace tunnel | fast-xml-parser |
 | [@mobpilot/appium-runner](../packages/appium-runner/) | Manages the Appium server, writes script files, runs WebdriverIO specs, exports Appium projects | shared |
 | [@mobpilot/web-runner](../packages/web-runner/) | `LiveBrowser` (Playwright browser the agent drives), Playwright Test runs, project export | playwright |
-| [@mobpilot/build-audit](../packages/build-audit/) | Static APK audit: parses ZIP, AXML manifest, ARSC, DEX, ELF; checks SDKs, permissions, endpoints, secrets against Google Play / Android / Apple policies | shared |
+| [@mobpilot/build-audit](../packages/build-audit/) | Static APK and IPA audit: parses ZIP (including ZIP64), AXML manifest, ARSC, DEX, ELF; for an IPA, Info.plist, the embedded provisioning profile, Mach-O headers, entitlements, the privacy manifest and bundled frameworks; checks SDKs, permissions, endpoints, secrets against Google Play / Android / Apple policies | shared |
 | [@mobpilot/store](../packages/store/) | File-based persistence (JSON + NDJSON, per-key locks). No database, no native modules | shared |
 | [@mobpilot/integrations](../packages/integrations/) | File bugs to Jira and ClickUp | shared |
 | [@mobpilot/webhooks](../packages/webhooks/) | `EventBus`, webhook subscriptions and dispatcher | shared |
-| [@mobpilot/doctor](../packages/doctor/) | Environment checks and fixes: Java, Android SDK, Claude CLI, Playwright browsers | shared |
+| [@mobpilot/doctor](../packages/doctor/) | Environment checks and fixes: Java, Android SDK, Claude CLI, Playwright browsers; for iPhones, go-ios, Apple's USB service, a trusted iPhone and WebDriverAgent | shared |
 
 ---
 
@@ -230,23 +232,27 @@ The tool set depends on the project platform:
 | Tool | Purpose |
 |---|---|
 | `get_context` | Project, target, documents (file paths to Read), test cases, scripts, recent runs, open bugs |
-| `get_build_audit` | Static audit of the installed Android build (returns a notice on web projects) |
+| `get_build_audit` | Static audit of the installed Android build, or on an iPhone of the `.ipa` chosen in Build audit (returns a notice on web projects) |
 | `resolve_audit_finding` | Record the user's decision on an audit finding |
 | `ask_user` | Ask the user a question in the UI and wait for the answer |
 | `request_approval` | Show a markdown plan and wait for Approve / Request changes |
 | `save_test_cases` | Save test cases in a batch (auto-numbers `TC_<MODULE>_<NNN>`) |
 | `update_test_case` | Record a test case's execution result |
 | `report_bug` | File a bug with screenshot, highlight region, steps, severity, etc. |
-| `start_recording` / `stop_recording` | Screen recording (Android MP4 / browser WebM) for motion bugs |
+| `start_recording` / `stop_recording` | Screen recording (Android MP4 / browser WebM; not on an iPhone yet) for motion bugs |
 | `write_script` | Save an Appium (WDIO) or Playwright script as a file map |
 | `run_script` | Run a script and return per-test results |
 | `screenshot` | Capture the device or browser screen |
-| `get_logs` | Android logcat or browser console / page errors / failed requests |
+| `get_logs` | Android logcat, the iPhone's system log, or browser console / page errors / failed requests |
 
 **Web (4)**: `web_snapshot`, `web_goto`, `web_act`, `web_nav`
 
 **Android (12)**: `list_devices`, `select_device`, `list_emulators`, `start_emulator`, `launch_app`,
 `install_app`, `get_ui_tree`, `check_locator`, `tap`, `type_text`, `press_key`, `swipe`
+
+**iPhone**: the device tools above also drive an iPhone (emulators aside; `launch_app` takes the bundle ID,
+`install_app` an `.ipa`, and `press_key` has no Back key), plus `handle_alert` to read and answer iOS system
+pop-ups such as permission requests.
 
 ---
 
@@ -259,7 +265,8 @@ Fastify on `127.0.0.1:8686`, all routes under `/api/v1`.
 | [projects.ts](../packages/http-api/src/routes/projects.ts) | Projects and documents | `/projects`, `/projects/:id/summary`, `/projects/:id/docs` |
 | [agent.ts](../packages/http-api/src/routes/agent.ts) | Agent sessions and MCP bridge | `/projects/:pid/sessions`, `/sessions/:sid/messages`, `/sessions/:sid/stream` (SSE), `/questions/:qid/answer`, `/mcp/context`, `/mcp/ask`, `/mcp/bug`, `/mcp/audit` |
 | [qa.ts](../packages/http-api/src/routes/qa.ts) | Test cases, bugs, scripts, runs, artifacts | `/testcases`, `/testcases.csv`, `/bugs/:id/file`, `/scripts/:id/run`, `/scripts/:id/export`, `/runs/:id/stream`, `/runs/:id/report` |
-| [devices.ts](../packages/http-api/src/routes/devices.ts) | Android devices | `/devices/:id/ui-tree`, `/check-locator`, `/input`, `/recording`, `/apps`, `/metrics`, `/emulators` |
+| [devices.ts](../packages/http-api/src/routes/devices.ts) | Android devices and iPhones | `/devices/:id/ui-tree`, `/check-locator`, `/input`, `/alert`, `/recording`, `/apps`, `/metrics`, `/emulators` |
+| [ios.ts](../packages/http-api/src/routes/ios.ts) | iPhone setup | `/ios/profile` (preview a picked provisioning profile), `/ios/wda/install` (install WebDriverAgent) |
 | [web.ts](../packages/http-api/src/routes/web.ts) | Live browser | `/web/:pid/goto`, `/act`, `/snapshot`, `/console`, `/recording` |
 | [audits.ts](../packages/http-api/src/routes/audits.ts) | Build audits | `/projects/:id/audits`, `/audits/:aid/report.md`, `/findings/:fid` |
 | [mirror.ts](../packages/http-api/src/routes/mirror.ts) | Device mirror | `/mirror/status` (scrcpy in an external window) |
@@ -282,6 +289,7 @@ no native modules, so packaged builds work everywhere.
     ├── project.json
     ├── testcases/   bugs/   scripts/   runs/   audits/   sessions/   docs/   artifacts/
     ├── sessions/<sid>.events.ndjson      # full agent event log
+    ├── sessions/<sid>.images/            # screenshots from the agent's tool results (the log keeps file names only)
     ├── docs/files/                        # uploaded documents (+ extracted .txt)
     ├── artifacts/files/                   # screenshots, videos, traces, logs, reports
     └── work/<name>/                       # materialised script projects for runs

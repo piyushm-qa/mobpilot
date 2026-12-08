@@ -13,6 +13,8 @@ async function main(): Promise<void> {
     webPanel: env['MOBPILOT_WEB_PANEL'] === '1',
     insights: env['MOBPILOT_PURPOSE'] === 'insights',
     deviceId: env['MOBPILOT_DEVICE_ID'] || undefined,
+    mode: env['MOBPILOT_MODE'] || undefined,
+    devicePlatform: env['MOBPILOT_DEVICE_PLATFORM'] === 'ios' ? 'ios' : env['MOBPILOT_DEVICE_PLATFORM'] === 'android' ? 'android' : undefined,
   });
   await server.connect(new StdioServerTransport());
 }

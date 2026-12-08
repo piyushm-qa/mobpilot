@@ -47,7 +47,7 @@ const securityHeaders = [
 const tokenPages = ["/verify-email", "/reset-password"];
 
 /** The old static site's addresses, still in emails already sent: 308 keeps the #token fragment. */
-const legacyPages = ["signup", "signin", "verify-email", "forgot-password", "reset-password", "account"];
+const legacyPages = ["signup", "signin", "verify-email", "forgot-password", "reset-password", "account", "terms", "privacy"];
 
 const nextConfig: NextConfig = {
   cacheComponents: true,

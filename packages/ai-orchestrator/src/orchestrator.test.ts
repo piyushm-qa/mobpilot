@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { UNTRUSTED_RULE } from '@mobpilot/shared';
 import { parseAgentEvent } from './stream-json';
 import { buildClaudeArgs } from './config';
-import { startAgent } from './session';
+import { missingMcpServer, startAgent } from './session';
 import { ensureAgentWorkspace } from './workspace';
 import { SKILLS } from './skills';
 import { buildRunPrompt } from './prompt';
@@ -34,6 +34,13 @@ describe('parseAgentEvent', () => {
     ] }] } }))).toEqual([{ kind: 'tool_result', toolUseId: 'tu_1', isError: false, text: 'done', images: [{ data: 'AAA', mimeType: 'image/jpeg' }] }]);
     expect(parseAgentEvent(j({ type: 'result', is_error: false, result: 'fin', total_cost_usd: 0.1, duration_ms: 5 })))
       .toEqual([{ kind: 'result', isError: false, summary: 'fin', costUsd: 0.1, durationMs: 5 }]);
+  });
+
+  it('keeps the MCP server statuses the CLI reports at init', () => {
+    // As claude 2.1.335 printed it when the mobpilot server timed out on a resume.
+    expect(parseAgentEvent(j({ type: 'system', subtype: 'init', session_id: 's1', tools: ['Read'],
+      mcp_servers: [{ name: 'mobpilot', status: 'failed', source: 'dynamic' }, { bad: 1 }] })))
+      .toEqual([{ kind: 'init', claudeSessionId: 's1', model: undefined, tools: ['Read'], mcpServers: [{ name: 'mobpilot', status: 'failed' }] }]);
   });
 
   it('ignores noise', () => {
@@ -153,6 +160,60 @@ describe('startAgent', () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  /** A runner whose CLI prints `init` with this mobpilot status, then the turn the model would take. */
+  const initRunner = (status: string, killed: { n: number }, seen: { env?: NodeJS.ProcessEnv } = {}): ProcessRunner => (_c, _a, _s, opts) => {
+    seen.env = opts.env;
+    async function* lines(): AsyncGenerator<string> {
+      yield j({ type: 'system', subtype: 'init', session_id: 'c1', tools: ['Read'], mcp_servers: [{ name: 'mobpilot', status }] });
+      yield j({ type: 'assistant', message: { content: [{ type: 'text', text: 'The MobPilot tools are disconnected.' }] } });
+      yield j({ type: 'result', is_error: false, result: 'done' });
+    }
+    return { lines: lines(), send: () => {}, endInput: () => {}, kill: () => { killed.n++; }, exited: Promise.resolve({ code: 1, error: 'killed' }) };
+  };
+
+  const collect = async (runner: ProcessRunner): Promise<unknown[]> => {
+    const dir = await mkdtemp(join(tmpdir(), 'mp-ag-'));
+    try {
+      const s = await startAgent({ claudeBin: 'claude', mcpServerPath: '/b.mjs', mcpEnv: {}, workspaceDir: dir },
+        { prompt: 'continue', sessionEnv: {}, resume: 'c1' }, runner);
+      const evs: unknown[] = [];
+      for await (const e of s.events) evs.push(e);
+      return evs;
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  };
+
+  it('stops a session whose mobpilot tools did not connect, before the model works without them', async () => {
+    const killed = { n: 0 };
+    const evs = await collect(initRunner('failed', killed));
+    expect(evs).toHaveLength(2);
+    expect(evs[0]).toMatchObject({ kind: 'init', claudeSessionId: 'c1' });
+    expect(evs[1]).toMatchObject({ kind: 'error' });
+    expect((evs[1] as { message: string }).message).toMatch(/tools did not connect/);
+    expect(killed.n).toBeGreaterThan(0);
+  });
+
+  it('reads the mobpilot status: only a settled failure, or no mobpilot entry at all, counts as missing', () => {
+    expect(missingMcpServer([{ name: 'mobpilot', status: 'failed' }])).toBe('failed');
+    expect(missingMcpServer([{ name: 'other', status: 'connected' }])).toBe('not registered');
+    expect(missingMcpServer([{ name: 'mobpilot', status: 'connected' }])).toBeUndefined();
+    expect(missingMcpServer([{ name: 'mobpilot', status: 'pending' }])).toBeUndefined();
+    expect(missingMcpServer(undefined)).toBeUndefined(); // an older CLI that reports no statuses
+  });
+
+  it('runs normally when the mobpilot tools connected', async () => {
+    const evs = await collect(initRunner('connected', { n: 0 }));
+    expect(evs.map((e) => (e as { kind: string }).kind)).toEqual(['init', 'text', 'result']);
+  });
+
+  it('gives the MCP server time to connect while a long conversation is loaded for --resume', async () => {
+    // A 2.1 GB transcript kept the CLI busy ~48 s, past the old 30 s limit, and the session lost its tools.
+    const seen: { env?: NodeJS.ProcessEnv } = {};
+    await collect(initRunner('connected', { n: 0 }, seen));
+    expect(Number(seen.env?.MCP_TIMEOUT)).toBeGreaterThanOrEqual(120_000);
+  });
 });
 
 describe('buildRunPrompt', () => {
@@ -166,6 +227,19 @@ describe('buildRunPrompt', () => {
     expect(p).toContain('SOW.pdf (sow) → /x/SOW.pdf');
     expect(p).toContain('KICKOFF');
     expect(p).toContain('Use test user A');
+  });
+
+  it('names the app for the device: the iOS bundle ID on an iPhone, both IDs before a device is picked', () => {
+    const project = { id: 'p', name: 'Shop', platform: 'android' as const, appPackage: 'com.shop', iosBundleId: 'com.shop.ios', env: 'UAT' as const, module: 'CART', description: '', agentInstructions: '', createdAt: '', updatedAt: '' };
+    const udid = '00008110-001A2C3E0E12801E';
+    const onIphone = buildRunPrompt({ project, docs: [], mode: 'explore', goal: '', deviceId: udid, devicePlatform: 'ios' });
+    expect(onIphone).toContain(`iPhone app com.shop.ios on iPhone ${udid}`);
+    expect(onIphone).toContain('iphone-testing section');
+    expect(onIphone).not.toContain('Android app');
+    expect(buildRunPrompt({ project, docs: [], mode: 'explore', goal: '', deviceId: 'emulator-5554', devicePlatform: 'android' })).toContain('Android app com.shop on device emulator-5554');
+    expect(buildRunPrompt({ project, docs: [], mode: 'explore', goal: '' })).toContain('Mobile app (Android com.shop, iOS com.shop.ios) (no device selected');
+    const iosOnly = { ...project, appPackage: undefined };
+    expect(buildRunPrompt({ project: iosOnly, docs: [], mode: 'explore', goal: '', deviceId: 'emulator-5554', devicePlatform: 'android' })).toContain('Android app (Android package not set — ask me)');
   });
 });
 

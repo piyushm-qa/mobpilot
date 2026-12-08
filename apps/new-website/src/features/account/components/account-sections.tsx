@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { getCurrentUser, listOrganizations } from "../server/queries";
+import { BrandLoader } from "@/components/ui/brand-loader";
 import s from "./account.module.css";
 import { OrganizationsPanel } from "./organizations-panel";
 import { VerifyBanner } from "./verify-banner";
@@ -41,25 +42,11 @@ export async function AccountSections() {
   );
 }
 
-/** Same layout as AccountSections, without data: no shift when the content arrives. */
-export function AccountSkeleton() {
+/** While the account loads: the 3D loader, in the space the content will fill. */
+export function AccountLoading() {
   return (
-    <div aria-busy="true">
-      <span className="sr-only" role="status">
-        Loading your account…
-      </span>
-      <div className={s.skeleton} style={{ marginTop: 32, width: 220, height: 38 }} aria-hidden="true" />
-      <div className={s.grid} aria-hidden="true">
-        <div className={s.card}>
-          <div className={s.skeleton} style={{ width: 200, height: 26 }} />
-          <div className={s.skeleton} style={{ height: 64 }} />
-          <div className={s.skeleton} style={{ height: 48 }} />
-        </div>
-        <div className={s.card}>
-          <div className={s.skeleton} style={{ width: 90, height: 26 }} />
-          <div className={s.skeleton} style={{ height: 80 }} />
-        </div>
-      </div>
+    <div className={s.loading}>
+      <BrandLoader size={80} label="Loading your account…" />
     </div>
   );
 }

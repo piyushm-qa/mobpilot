@@ -2,12 +2,13 @@ import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { FileCode2, FolderOutput, Play, Plus, Save, Square, Trash2, Wand2, FileText, CheckCircle2, XCircle } from 'lucide-react';
 import { hasCompanionWeb, type Project, type Run, type Script } from '@mobpilot/shared';
 import { del, post, subscribe } from '../../lib/api';
-import { keys, useScripts } from '../../lib/data';
+import { keys, useDevicePlatform, useScripts } from '../../lib/data';
 import { invalidate } from '../../lib/query';
 import { cx, duration, timeAgo } from '../../lib/format';
 import { first, rules, useValidation } from '../../lib/validate';
 import { useApp } from '../../store/app';
-import { Badge, Button, Dialog, EmptyState, Field, IconButton, Input, PageHeader, Select, Spinner, confirmDialog, toast } from '../../ui';
+import { Badge, Button, Dialog, EmptyState, Field, IconButton, Input, PageHeader, Select, confirmDialog, toast } from '../../ui';
+import { BrandLoader } from '../../brand/Loader';
 
 // Monaco is ~5 MB — load it only when a script is opened.
 const CodeEditor = lazy(() => import('../../ui/CodeEditor').then((m) => ({ default: m.CodeEditor })));
@@ -24,7 +25,7 @@ export function ScriptsView({ project }: { project: Project }) {
     <div className="flex h-full flex-col">
       <PageHeader icon={<FileCode2 size={17} />} title="Scripts" subtitle={`${framework} · each save creates a new version`}
         actions={<Button icon={<Plus size={14} />} onClick={() => setCreating(true)}>New script</Button>} />
-      {scripts.loading && !scripts.data ? <div className="p-6"><Spinner /></div> : list.length === 0 ? (
+      {scripts.loading && !scripts.data ? <div className="flex flex-1 items-center justify-center"><BrandLoader size={64} label="Loading scripts…" /></div> : list.length === 0 ? (
         <EmptyState icon={<FileCode2 size={20} />} title="No scripts yet"
           body={`Ask the agent to automate your test cases (Studio → New session → Automate test cases). It writes ${framework} code with Page Objects and runs it.`}
           action={<div className="flex gap-2"><Button variant="primary" icon={<Wand2 size={14} />} onClick={() => go('studio')}>Open Studio</Button><Button onClick={() => setCreating(true)}>Start from a template</Button></div>} />
@@ -33,9 +34,9 @@ export function ScriptsView({ project }: { project: Project }) {
           <div className="min-h-0 overflow-y-auto border-r border-line p-2">
             {list.map((s) => (
               <button key={s.id} type="button" onClick={() => go('scripts', { scriptId: s.id })}
-                className={cx('mb-0.5 block w-full rounded-lg px-3 py-2 text-left', current?.id === s.id ? 'bg-surface-3' : 'hover:bg-surface-2')}>
-                <div className="flex items-center gap-2"><span className="truncate text-[13px] font-medium">{s.name}</span><span className="ml-auto font-mono text-[11px] text-fg-3">v{s.version}</span></div>
-                <div className="mt-0.5 truncate text-[11.5px] text-fg-3">{Object.keys(s.files).length} files · {s.covers.length ? s.covers.join(', ') : 'no linked cases'} · {timeAgo(s.updatedAt)}</div>
+                className={cx('mb-0.5 block w-full rounded-control px-3 py-2 text-left', current?.id === s.id ? 'bg-surface-3' : 'hover:bg-surface-2')}>
+                <div className="flex items-center gap-2"><span className="truncate text-body-s font-medium">{s.name}</span><span className="ml-auto font-mono text-caption text-fg-3">v{s.version}</span></div>
+                <div className="mt-0.5 truncate text-caption text-fg-3">{Object.keys(s.files).length} files · {s.covers.length ? s.covers.join(', ') : 'no linked cases'} · {timeAgo(s.updatedAt)}</div>
               </button>
             ))}
           </div>
@@ -62,6 +63,9 @@ function ScriptEditor({ project, script }: { project: Project; script: Script })
   useEffect(() => () => unsub.current?.(), []);
   const dirty = files.some((f) => draft[f] !== script.files[f]);
   const needsDevice = script.framework === 'appium-wdio' && !deviceId;
+  // Appium scripts run on Android here; on an iPhone they need a Mac (export the project and run it there).
+  const platform = useDevicePlatform(deviceId);
+  const onIphone = script.framework === 'appium-wdio' && platform === 'ios';
 
   useEffect(() => { if (outRef.current) outRef.current.scrollTop = outRef.current.scrollHeight; }, [output]);
 
@@ -118,7 +122,7 @@ function ScriptEditor({ project, script }: { project: Project; script: Script })
         <div className="flex min-w-0 flex-1 gap-0.5 overflow-x-auto">
           {files.map((f) => (
             <button key={f} type="button" onClick={() => setFile(f)} title={f}
-              className={cx('flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 font-mono text-[12px]', file === f ? 'bg-surface-3 text-fg' : 'text-fg-3 hover:text-fg-2')}>
+              className={cx('flex shrink-0 items-center gap-1.5 rounded-tag px-2.5 py-1 font-mono text-caption', file === f ? 'bg-surface-3 text-fg' : 'text-fg-3 hover:text-fg-2')}>
               <FileText size={12} />{f.split('/').pop()}{draft[f] !== script.files[f] && <span className="h-1.5 w-1.5 rounded-full bg-warning" />}
             </button>
           ))}
@@ -128,20 +132,20 @@ function ScriptEditor({ project, script }: { project: Project; script: Script })
         <Button size="sm" icon={<Save size={13} />} disabled={!dirty} loading={saving} onClick={() => void save()}>Save v{script.version + 1}</Button>
         {running
           ? <Button size="sm" variant="danger" icon={<Square size={11} className="fill-current" />} onClick={() => void cancel()}>Stop</Button>
-          : <Button size="sm" variant="primary" icon={<Play size={12} />} disabled={needsDevice || dirty} title={dirty ? 'Save first' : needsDevice ? 'Select a device in Studio' : ''} onClick={() => void start()}>Run</Button>}
+          : <Button size="sm" variant="primary" icon={<Play size={12} />} disabled={needsDevice || onIphone || dirty} title={dirty ? 'Save first' : needsDevice ? 'Select a device in Studio' : onIphone ? 'On an iPhone, Appium needs a Mac: export the scripts and run them there, or select an Android device in Studio' : ''} onClick={() => void start()}>Run</Button>}
       </div>
       <div className="min-h-0 flex-1">
-        <Suspense fallback={<div className="flex h-full items-center justify-center"><Spinner /></div>}>
+        <Suspense fallback={<div className="flex h-full items-center justify-center"><BrandLoader size={48} /></div>}>
           <CodeEditor path={`${script.id}/${file}`} value={draft[file] ?? ''} onChange={(v) => setDraft((d) => ({ ...d, [file]: v }))} />
         </Suspense>
       </div>
       {showPanel && (
         <div className="flex h-[38%] min-h-[180px] flex-col border-t border-line bg-surface-1">
           <div className="flex items-center gap-2 border-b border-line px-3 py-1.5">
-            <span className="text-[12px] font-semibold">Run output</span>
+            <span className="text-caption font-semibold">Run output</span>
             {running && <Badge tone="accent" dot>running</Badge>}
             {run && !running && <RunBadge run={run} />}
-            {run && !running && run.tests.length > 0 && <span className="text-[12px] text-fg-3">{run.tests.filter((t) => t.status === 'passed').length}/{run.tests.length} passed · {duration(run.durationMs)}</span>}
+            {run && !running && run.tests.length > 0 && <span className="text-caption text-fg-3">{run.tests.filter((t) => t.status === 'passed').length}/{run.tests.length} passed · {duration(run.durationMs)}</span>}
             <div className="flex-1" />
             {run && !running && run.status === 'failed' && <Button size="sm" variant="primary" icon={<Wand2 size={13} />} onClick={() => void heal()}>Heal with agent</Button>}
             {run && !running && <Button size="sm" variant="ghost" onClick={() => go('runs', { runId: run.id })}>Open run</Button>}
@@ -149,13 +153,13 @@ function ScriptEditor({ project, script }: { project: Project; script: Script })
           {run && !running && run.tests.length > 0 && (
             <div className="flex flex-wrap gap-1.5 border-b border-line px-3 py-2">
               {run.tests.map((t, i) => (
-                <span key={i} className={cx('inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11.5px]', t.status === 'passed' ? 'bg-success-soft text-success' : t.status === 'failed' ? 'bg-danger-soft text-danger' : 'bg-surface-3 text-fg-3')}>
+                <span key={i} className={cx('inline-flex items-center gap-1 rounded-tag px-2 py-0.5 text-caption', t.status === 'passed' ? 'bg-success-soft text-success' : t.status === 'failed' ? 'bg-danger-soft text-danger' : 'bg-surface-3 text-fg-3')}>
                   {t.status === 'passed' ? <CheckCircle2 size={11} /> : <XCircle size={11} />}{t.title.split(' › ').pop()}
                 </span>
               ))}
             </div>
           )}
-          <pre ref={outRef} className="min-h-0 flex-1 overflow-auto px-3 py-2 font-mono text-[11.5px] leading-[1.55] whitespace-pre-wrap text-fg-2">{output || (running ? 'Starting…' : run?.output || run?.error || '')}</pre>
+          <pre ref={outRef} className="min-h-0 flex-1 overflow-auto px-3 py-2 font-mono text-caption leading-[1.55] whitespace-pre-wrap text-fg-2">{output || (running ? 'Starting…' : run?.output || run?.error || '')}</pre>
         </div>
       )}
     </div>
@@ -163,7 +167,7 @@ function ScriptEditor({ project, script }: { project: Project; script: Script })
 }
 
 export function RunBadge({ run }: { run: Run }) {
-  const tone = run.status === 'passed' ? 'success' : run.status === 'running' || run.status === 'queued' ? 'accent' : run.status === 'cancelled' ? 'neutral' : run.status === 'error' ? 'warning' : 'danger';
+  const tone = run.status === 'passed' ? 'success' : run.status === 'running' ? 'running' : run.status === 'queued' ? 'queued' : run.status === 'cancelled' ? 'skipped' : run.status === 'error' ? 'warning' : 'danger';
   return <Badge tone={tone} dot className="capitalize">{run.status === 'error' ? 'environment error' : run.status}{run.flaky ? ' · flaky' : ''}</Badge>;
 }
 

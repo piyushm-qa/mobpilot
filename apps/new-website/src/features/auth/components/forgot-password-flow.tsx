@@ -3,7 +3,7 @@
 import { Input } from "antd";
 import Link from "next/link";
 import { useEffect, useRef } from "react";
-import { IconMail } from "@/components/icons";
+import { IconFieldMail, IconMail } from "@/components/icons";
 import s from "@/components/layout/auth.module.css";
 import { FormField, fieldAria } from "@/components/ui/form-field";
 import { FormMessage } from "@/components/ui/form-message";
@@ -62,7 +62,8 @@ export function ForgotPasswordFlow() {
             type="email"
             autoComplete="email"
             inputMode="email"
-            placeholder="Enter your email address"
+            prefix={<IconFieldMail />}
+            placeholder="Enter your email"
             defaultValue={form.state.values?.email}
             onChange={() => form.clear("email")}
             {...emailLimit.inputProps}

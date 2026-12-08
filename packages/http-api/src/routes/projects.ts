@@ -12,6 +12,8 @@ const ProjectBody = z.object({
   platform: z.enum(['android', 'web']),
   appPackage: z.string().trim().regex(/^[A-Za-z][\w]*(\.[A-Za-z_][\w]*)+$/, 'must look like com.example.app').optional().or(z.literal('').transform(() => undefined)),
   appActivity: z.string().trim().max(200).optional().or(z.literal('').transform(() => undefined)),
+  // Apple's rule: letters, digits, hyphens and periods.
+  iosBundleId: z.string().trim().max(155).regex(/^[A-Za-z0-9][A-Za-z0-9-]*(\.[A-Za-z0-9-]+)+$/, 'must look like com.example.app').optional().or(z.literal('').transform(() => undefined)),
   startUrl: z.string().trim().url().optional().or(z.literal('').transform(() => undefined)),
   webUrls: z.array(z.object({
     kind: z.enum(['web', 'admin', 'other']),
@@ -86,7 +88,9 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ServerContext):
 
   app.post('/api/v1/projects', async (req) => {
     const body = withUrls(parse(ProjectBody, req.body), req.body);
-    if (body.platform === 'android' && !body.appPackage) throw new HttpError(400, 'appPackage: required for Android projects');
+    if (body.platform === 'android' && !body.appPackage && !body.iosBundleId) {
+      throw new HttpError(400, 'appPackage: enter the Android package, the iOS bundle ID, or both');
+    }
     if (body.platform === 'web' && !body.startUrl) throw new HttpError(400, 'startUrl: required for web projects');
     return store.createProject(body);
   });
@@ -96,6 +100,15 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ServerContext):
     const patch = withUrls(parse(ProjectBody.partial(), req.body), req.body, current);
     if (current.platform === 'web' && ('webUrls' in patch || 'startUrl' in patch) && !patch.startUrl) {
       throw new HttpError(400, 'startUrl: a web project needs the URL of the site under test');
+    }
+    const sent = (req.body ?? {}) as Record<string, unknown>;
+    if (current.platform === 'android' && ('appPackage' in sent || 'iosBundleId' in sent)) {
+      const appPackage = 'appPackage' in sent ? patch.appPackage : current.appPackage;
+      const iosBundleId = 'iosBundleId' in sent ? patch.iosBundleId : current.iosBundleId;
+      if (!appPackage && !iosBundleId) throw new HttpError(400, 'appPackage: a mobile project needs the Android package, the iOS bundle ID, or both');
+      // An emptied field is saved as removed, not left at its old value.
+      if ('appPackage' in sent && !patch.appPackage) patch.appPackage = undefined;
+      if ('iosBundleId' in sent && !patch.iosBundleId) patch.iosBundleId = undefined;
     }
     return store.updateProject(req.params.id, patch);
   });

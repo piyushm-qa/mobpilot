@@ -1,7 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
 import { join } from 'node:path';
-import { DeviceEngine, DeviceWatcher, androidSdkRoot, sdkTool, setAndroidSdkRoot } from '@mobpilot/core-engine';
+import { DeviceEngine, DeviceWatcher, IosEngine, androidSdkRoot, goIosPath, sdkTool, setAndroidSdkRoot, setBundledGoIosDir, setGoIosPath } from '@mobpilot/core-engine';
 import { AppiumServer, type RuntimeEnv } from '@mobpilot/appium-runner';
 import { detectJavaHome, guessAndroidHome } from '@mobpilot/doctor';
 import type { ProcessRunner } from '@mobpilot/ai-orchestrator';
@@ -13,10 +13,13 @@ import { registerAgentRoutes } from './routes/agent';
 import { registerAuditRoutes } from './routes/audits';
 import { registerDeviceRoutes } from './routes/devices';
 import { registerInsightRoutes } from './routes/insights';
+import { registerIosRoutes } from './routes/ios';
 import { registerMirrorRoutes } from './routes/mirror';
 import { registerProjectRoutes } from './routes/projects';
 import { registerQaRoutes } from './routes/qa';
 import { registerRegenerateRoutes } from './routes/regenerate';
+import { registerPassRoutes } from './routes/passes';
+import { recordScriptResults } from './services/passes';
 import { registerSpeechRoutes } from './routes/speech';
 import { groqTranscriber, localTranscriber, speechTranscriber } from './services/speech';
 import { registerSystemRoutes } from './routes/system';
@@ -27,8 +30,8 @@ import { RecordingService } from './services/recordings';
 import { AuditService } from './services/audits';
 import { RunManager } from './services/runs';
 import { plainCodec, SettingsService, type SecretCodec } from './services/settings';
-import { sendSse } from './sse';
-import { statusFor } from './util';
+import { closeSseStreams, sendSse } from './sse';
+import { HttpError, statusFor } from './util';
 import { loggerOptions } from './logging';
 import { makeHostPathCheck } from './security/host-paths';
 import { makeSafeFetch } from './security/outbound';
@@ -86,21 +89,27 @@ export interface MobPilotServer {
 export async function createServer(opts: ServerOptions): Promise<MobPilotServer> {
   const app = Fastify({ logger: loggerOptions(opts.logDir), bodyLimit: 60 * 1024 * 1024 });
   const store = new Store(opts.workspaceRoot);
-  const engine = opts.engine ?? new DeviceEngine();
+  const settings = new SettingsService(store, opts.secretCodec ?? plainCodec);
+  const s0 = await settings.get();
+  // iPhones: go-ios from the settings, else the copy in the runtime folder, else PATH.
+  setGoIosPath(s0.goIosPath);
+  setBundledGoIosDir(opts.runtime.runtimeDir ? join(opts.runtime.runtimeDir, 'go-ios') : undefined);
+  let wdaBundleId = s0.wdaBundleId;
+  const engine = opts.engine ?? new DeviceEngine(undefined, undefined, new IosEngine({ wdaBundleId: () => wdaBundleId }));
   const bus = new EventBus();
   const live = new EventBus();
   const recordings = new RecordingService(store, engine, live);
   const audits = new AuditService({ store, engine, live });
-  const settings = new SettingsService(store, opts.secretCodec ?? plainCodec);
 
   // Android SDK: settings override → env → common install locations.
-  const s0 = await settings.get();
   setAndroidSdkRoot(s0.androidHome || androidSdkRoot() || guessAndroidHome());
   const runtime: RuntimeEnv = { ...opts.runtime, androidHome: androidSdkRoot() };
   runtime.javaHome ??= await detectJavaHome().catch(() => undefined);
   settings.onChange((s) => {
     setAndroidSdkRoot(s.androidHome || process.env['ANDROID_HOME'] || guessAndroidHome());
     runtime.androidHome = androidSdkRoot();
+    setGoIosPath(s.goIosPath);
+    wdaBundleId = s.wdaBundleId;
   });
 
   const appium = new AppiumServer(runtime, s0.appiumPort);
@@ -135,12 +144,16 @@ export async function createServer(opts: ServerOptions): Promise<MobPilotServer>
         adbBin: sdkTool('adb'),
         emulatorBin: sdkTool('emulator'),
         androidHome: androidSdkRoot(),
+        goIosBin: goIosPath(),
+        wdaBundleId: s.wdaBundleId,
         nodeBin: runtime.nodeBin,
         nodeEnv: runtime.nodeEnv ?? {},
         runtimeDir: runtime.runtimeDir,
       };
     },
   };
+  // A script run started by a regression pass's agent records its case results in that pass.
+  runs.onCaseResults = (run, results) => recordScriptResults(ctx, run, results);
 
   await app.register(cors, {
     origin: (origin, cb) => cb(null, !origin || LOCAL_ORIGIN.test(origin)),
@@ -174,15 +187,17 @@ export async function createServer(opts: ServerOptions): Promise<MobPilotServer>
       void reply.status(500).send({ error: 'Internal error. Details are in the MobPilot log.', requestId: req.id });
       return;
     }
-    void reply.status(status).send({ error: redactSecrets(message, secrets) });
+    void reply.status(status).send({ ...(err instanceof HttpError ? err.data : undefined), error: redactSecrets(message, secrets) });
   });
 
   registerSystemRoutes(app, ctx, opts.version ?? '0.0.0');
   registerDeviceRoutes(app, ctx);
+  registerIosRoutes(app, ctx);
   registerMirrorRoutes(app);
   registerProjectRoutes(app, ctx);
   registerQaRoutes(app, ctx);
   registerRegenerateRoutes(app, ctx);
+  registerPassRoutes(app, ctx);
   registerReportRoutes(app, ctx);
   registerWebRoutes(app, ctx);
   registerAgentRoutes(app, ctx);
@@ -216,11 +231,25 @@ export async function createServer(opts: ServerOptions): Promise<MobPilotServer>
   })();
   const stopDispatcher = new WebhookDispatcher(bus, webhooks, { fetchImpl: safeFetch }).start();
 
+  // Before close() waits for open connections. The agents' calls and question polls and the window's live-update
+  // streams do not end by themselves: with a window open MobPilot never quit, and its agents kept running.
+  let closing = false;
+  app.addHook('preClose', async () => {
+    closing = true;
+    agents.stopAll();
+    closeSseStreams(app.server);
+  });
+  // close() ends only the connections idle when it starts: a request still being answered (a cancelled question
+  // poll) left its keep-alive connection open for 72 s. While closing, each answer closes its connection.
+  app.addHook('onSend', async (_req, reply, payload) => {
+    if (closing) reply.header('connection', 'close');
+    return payload;
+  });
   app.addHook('onClose', async () => {
     ac.abort();
     stopDispatcher();
-    agents.stopAll();
     recordings.stopAll();
+    engine.ios?.stopAll();
     appium.stop();
     await closeAllLiveBrowsers();
   });

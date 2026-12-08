@@ -4,7 +4,7 @@ import {
   ShieldAlert, ShieldCheck, Smartphone, Trash2,
 } from 'lucide-react';
 import type {
-  AuditArea, AuditEndpoint, AuditFinding, AuditPermission, AuditSeverity, BuildAudit, PolicyRef, Project, SdkCategory,
+  AuditArea, AuditEndpoint, AuditFinding, AuditPermission, AuditSeverity, BuildAudit, IosBuildInfo, IosDistribution, PolicyRef, Project, SdkCategory,
 } from '@mobpilot/shared';
 import { api, del, get, post, put } from '../../lib/api';
 import { useDevices } from '../../lib/data';
@@ -15,7 +15,10 @@ import { useApp } from '../../store/app';
 import { Badge, Button, EmptyState, ErrorNote, IconButton, Input, PageHeader, Select, Skeleton, Spinner, Tabs, confirmDialog, toast, type Tone } from '../../ui';
 
 interface Job { running: boolean; step?: string; error?: string; auditId?: string }
-type Summary = Pick<BuildAudit, 'id' | 'createdAt' | 'source' | 'counts'> & { app: Pick<BuildAudit['app'], 'packageName' | 'versionName' | 'versionCode' | 'targetSdk'> };
+type Summary = Pick<BuildAudit, 'id' | 'createdAt' | 'source' | 'counts'> & {
+  platform?: 'android' | 'ios';
+  app: Pick<BuildAudit['app'], 'packageName' | 'versionName' | 'versionCode' | 'targetSdk'> & { build?: string };
+};
 
 export const SEVERITY_TONE: Record<AuditSeverity, Tone> = { blocker: 'danger', high: 'danger', medium: 'warning', low: 'info', info: 'neutral' };
 const SEVERITY_LABEL: Record<AuditSeverity, string> = { blocker: 'Blocker', high: 'High', medium: 'Medium', low: 'Low', info: 'Info' };
@@ -28,6 +31,9 @@ const CATEGORY_LABEL: Record<SdkCategory, string> = {
   framework: 'Framework', analytics: 'Analytics', attribution: 'Attribution', ads: 'Advertising', crash: 'Crash & monitoring', push: 'Push & engagement',
   payments: 'Payments', auth: 'Login & identity', 'session-replay': 'Session replay', networking: 'Networking', database: 'Data & storage', maps: 'Maps & location',
   media: 'Media', chat: 'Chat, voice & video', security: 'Security', ml: 'Machine learning', 'ota-updates': 'Over-the-air updates', other: 'Other',
+};
+const DISTRIBUTION_LABEL: Record<IosDistribution, string> = {
+  development: 'Development', 'ad-hoc': 'Ad hoc', enterprise: 'Enterprise', 'app-store': 'App Store / TestFlight', unknown: 'Unknown signing',
 };
 const DECISIONS: { value: NonNullable<AuditFinding['status']>; label: string }[] = [
   { value: 'fix', label: 'Needs fix' }, { value: 'accepted', label: 'Accepted' }, { value: 'not-applicable', label: 'Not applicable' },
@@ -46,7 +52,8 @@ export function BuildAuditView({ project }: { project: Project }) {
   const audit = useQuery(auditId ? `${base}/${auditId}` : null, () => get<BuildAudit>(`${base}/${auditId}`));
   const devices = useDevices();
   const deviceId = useApp((s) => s.deviceId);
-  const ready = (devices.data ?? []).filter((d) => d.state === 'device');
+  // Only an Android phone can hand over its app; an iPhone build is audited from its .ipa file.
+  const ready = (devices.data ?? []).filter((d) => d.state === 'device' && d.platform !== 'ios');
   const device = ready.find((d) => d.id === deviceId) ?? ready[0];
 
   useLiveEvents((e) => {
@@ -64,8 +71,8 @@ export function BuildAuditView({ project }: { project: Project }) {
   };
   const fromDevice = () => start({ deviceId: device?.id });
   const fromFile = async () => {
-    const path = await window.mobpilot?.chooseFile('Choose an APK to audit', ['apk']);
-    if (path) await start({ apkPath: path });
+    const path = await window.mobpilot?.chooseFile('Choose an .apk or .ipa to audit', ['apk', 'ipa']);
+    if (path) await start({ path });
   };
   const running = job.data?.running ?? false;
 
@@ -73,7 +80,7 @@ export function BuildAuditView({ project }: { project: Project }) {
     return (
       <div className="flex h-full flex-col">
         <PageHeader icon={<ShieldCheck size={17} />} title="Build audit" />
-        <EmptyState icon={<Globe size={20} />} title="Build audits are for Android apps" body="This project tests a website. Build audits inspect an APK's permissions, SDKs, endpoints, credentials and store-policy compliance." />
+        <EmptyState icon={<Globe size={20} />} title="Build audits are for mobile apps" body="This project tests a website. Build audits inspect an Android or iPhone build's permissions, SDKs, endpoints, credentials and store-policy compliance." />
       </div>
     );
   }
@@ -82,14 +89,20 @@ export function BuildAuditView({ project }: { project: Project }) {
     <>
       {(list.data?.length ?? 0) > 1 && (
         <Select value={auditId ?? ''} onChange={(e) => setSelected(e.target.value)} className="w-[230px]" aria-label="Audit history">
-          {list.data!.map((a) => <option key={a.id} value={a.id}>{a.app.versionName ?? a.app.packageName} · {new Date(a.createdAt).toLocaleString()}</option>)}
+          {list.data!.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.platform === 'ios' ? 'iOS' : 'Android'} {a.app.versionName ?? a.app.packageName}{a.app.build ? ` (${a.app.build})` : ''} · {new Date(a.createdAt).toLocaleString()}
+            </option>
+          ))}
         </Select>
       )}
-      <Button icon={<FileSearch size={14} />} disabled={running} onClick={() => void fromFile()}>Audit APK file…</Button>
-      <Button variant="primary" icon={<Smartphone size={14} />} disabled={running || !device || !project.appPackage} onClick={() => void fromDevice()}
-        title={!project.appPackage ? 'Set the app package in the project first' : !device ? 'Connect a device, or audit an APK file' : `Copy ${project.appPackage} from ${device.name || device.id} and audit it`}>
-        {list.data?.length ? 'Re-audit installed app' : 'Audit installed app'}
-      </Button>
+      <Button icon={<FileSearch size={14} />} disabled={running} onClick={() => void fromFile()} title="An .apk, or the .ipa of an iPhone build">Audit a build file…</Button>
+      {project.appPackage && (
+        <Button variant="primary" icon={<Smartphone size={14} />} disabled={running || !device} onClick={() => void fromDevice()}
+          title={!device ? 'Connect an Android phone, or audit a build file' : `Copy ${project.appPackage} from ${device.name || device.id} and audit it`}>
+          {list.data?.length ? 'Re-audit installed app' : 'Audit installed app'}
+        </Button>
+      )}
     </>
   );
 
@@ -98,31 +111,34 @@ export function BuildAuditView({ project }: { project: Project }) {
       <PageHeader icon={<ShieldCheck size={17} />} title="Build audit"
         subtitle="Review the build before testing: APIs, credentials, packages, permissions, security and Google Play / Apple guidelines." actions={actions} />
       {running && (
-        <div className="mx-6 mt-4 flex items-center gap-3 rounded-xl border border-accent/30 bg-accent-soft/40 px-4 py-3 text-[13px] animate-fade-in">
+        <div className="mx-8 mt-4 flex items-center gap-3 rounded-tile border border-accent/30 bg-accent-soft/40 px-4 py-3 text-body-s animate-fade-in">
           <Spinner size={16} className="text-accent" />
           <span className="font-medium">{job.data?.step ?? 'Auditing…'}</span>
-          <span className="text-fg-3">Large apps take a minute to copy over wireless adb.</span>
+          <span className="text-fg-3">Large builds take a minute or two.</span>
         </div>
       )}
-      {list.loading && !list.data ? <div className="space-y-3 p-6">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-20" />)}</div>
-        : list.error ? <div className="p-6"><ErrorNote error={list.error} /></div>
+      {list.loading && !list.data ? <div className="space-y-3 px-8 py-6">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-20" />)}</div>
+        : list.error ? <div className="px-8 py-6"><ErrorNote error={list.error} /></div>
         : !list.data?.length ? (
           !running && (
             <EmptyState icon={<ShieldCheck size={20} />} title="No audit yet"
-              body={<>Copies <b>{project.appPackage || 'the app'}</b> from the connected phone (or reads an APK you pick) and checks its manifest, code, SDKs, endpoints and hard-coded credentials against Google Play and Apple rules. Nothing is installed or tapped. The agent also runs this before it plans tests.</>}
+              body={project.appPackage
+                ? <>Copies <b>{project.appPackage}</b> from a connected Android phone, or reads an .apk or .ipa you pick, and checks its manifest, code, SDKs, endpoints and hard-coded credentials against Google Play and Apple rules. An iPhone can’t hand over its app, so audit an iPhone build from its .ipa. Nothing is installed or tapped. The agent also reads the audit before it plans tests.</>
+                : <>Reads the .ipa you pick (an iPhone can’t hand over its app) and checks its Info.plist, signing, code, SDKs, endpoints and hard-coded credentials against Apple rules. Ask the developer for the .ipa of the build under test. Nothing is installed or tapped. The agent also reads the audit before it plans tests.</>}
               action={<div className="flex gap-2">{actions}</div>} />
           )
-        ) : audit.data ? <AuditBody key={audit.data.id} audit={audit.data} projectPackage={project.appPackage} onChanged={() => void audit.refetch()} onDeleted={() => { setSelected(null); invalidate(base); }} />
-        : <div className="space-y-3 p-6">{[0, 1].map((i) => <Skeleton key={i} className="h-24" />)}</div>}
+        ) : audit.data ? <AuditBody key={audit.data.id} audit={audit.data} projectAppId={audit.data.platform === 'ios' ? project.iosBundleId : project.appPackage} onChanged={() => void audit.refetch()} onDeleted={() => { setSelected(null); invalidate(base); }} />
+        : <div className="space-y-3 px-8 py-6">{[0, 1].map((i) => <Skeleton key={i} className="h-24" />)}</div>}
     </div>
   );
 }
 
-function AuditBody({ audit, projectPackage, onChanged, onDeleted }: { audit: BuildAudit; projectPackage?: string; onChanged: () => void; onDeleted: () => void }) {
+function AuditBody({ audit, projectAppId, onChanged, onDeleted }: { audit: BuildAudit; projectAppId?: string; onChanged: () => void; onDeleted: () => void }) {
   const [tab, setTab] = useState<Tab>('findings');
   const [sev, setSev] = useState<AuditSeverity | 'clarify' | null>(null);
   const a = audit.app;
   const c = audit.counts;
+  const ios = audit.platform === 'ios' ? audit.ios : undefined;
   const base = `/projects/${audit.projectId}/audits/${audit.id}`;
 
   const exportReport = async () => {
@@ -152,15 +168,26 @@ function AuditBody({ audit, projectPackage, onChanged, onDeleted }: { audit: Bui
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto max-w-[1180px] space-y-5 px-6 py-5 animate-fade-in">
+      <div className="@container space-y-5 px-8 py-6 animate-fade-in">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-mono text-[13.5px] font-semibold">{a.packageName}</span>
-          {a.versionName && <Badge>v{a.versionName}{a.versionCode ? ` (${a.versionCode})` : ''}</Badge>}
-          <Badge tone={a.debuggable || a.signing.debugCert ? 'warning' : 'success'}>{a.debuggable || a.signing.debugCert ? 'Debug build' : 'Release build'}</Badge>
-          <Badge tone="accent">{a.framework}</Badge>
-          <Badge>target SDK {a.targetSdk ?? '?'} · min {a.minSdk ?? '?'}</Badge>
-          {projectPackage && projectPackage !== a.packageName && <Badge tone="warning">Not this project's app ({projectPackage})</Badge>}
-          <span className="text-[12px] text-fg-3">{timeAgo(audit.createdAt)} · {audit.source.kind === 'device' ? 'from the connected device' : audit.source.path} · rules as of {audit.rulesAsOf}</span>
+          <span className="font-mono text-body-s font-semibold">{a.packageName}</span>
+          {ios ? (
+            <>
+              {a.versionName && <Badge>v{a.versionName}{ios.build ? ` (${ios.build})` : ''}</Badge>}
+              <Badge tone={a.debuggable ? 'warning' : 'success'}>{DISTRIBUTION_LABEL[ios.distribution]}</Badge>
+              <Badge tone="accent">{a.framework}</Badge>
+              <Badge>iOS {ios.minimumOS ?? '?'} and later</Badge>
+            </>
+          ) : (
+            <>
+              {a.versionName && <Badge>v{a.versionName}{a.versionCode ? ` (${a.versionCode})` : ''}</Badge>}
+              <Badge tone={a.debuggable || a.signing.debugCert ? 'warning' : 'success'}>{a.debuggable || a.signing.debugCert ? 'Debug build' : 'Release build'}</Badge>
+              <Badge tone="accent">{a.framework}</Badge>
+              <Badge>target SDK {a.targetSdk ?? '?'} · min {a.minSdk ?? '?'}</Badge>
+            </>
+          )}
+          {projectAppId && projectAppId !== a.packageName && <Badge tone="warning">Not this project's app ({projectAppId})</Badge>}
+          <span className="text-caption text-fg-3">{timeAgo(audit.createdAt)} · {audit.source.kind === 'device' ? 'from the connected device' : audit.source.path} · rules as of {audit.rulesAsOf}</span>
           <div className="flex-1" />
           <Button size="sm" icon={<Download size={13} />} onClick={() => void exportReport()}>Export report (.md)</Button>
           <IconButton label="Delete audit" size="sm" onClick={() => void remove()}><Trash2 size={13} /></IconButton>
@@ -169,9 +196,9 @@ function AuditBody({ audit, projectPackage, onChanged, onDeleted }: { audit: Bui
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
           {cards.map((k) => (
             <button key={k.key} type="button" onClick={() => { setTab('findings'); setSev(sev === k.key ? null : k.key); }}
-              className={cx('rounded-xl border bg-surface-1 px-4 py-3 text-left transition-colors hover:border-line-strong', sev === k.key ? 'border-accent' : 'border-line')}>
-              <div className={cx('text-[22px] leading-none font-semibold tabular-nums', k.value ? k.tone : 'text-fg-3')}>{k.value}</div>
-              <div className="mt-1.5 text-[12px] text-fg-3">{k.label}</div>
+              className={cx('rounded-card border bg-surface-1 px-4 py-3 text-left transition-colors hover:border-line-strong', sev === k.key ? 'border-accent' : 'border-line')}>
+              <div className={cx('text-h4 leading-none font-semibold tabular-nums', k.value ? k.tone : 'text-fg-3')}>{k.value}</div>
+              <div className="mt-1.5 text-caption text-fg-3">{k.label}</div>
             </button>
           ))}
         </div>
@@ -186,11 +213,11 @@ function AuditBody({ audit, projectPackage, onChanged, onDeleted }: { audit: Bui
         ]} />
 
         {tab === 'findings' && <Findings audit={audit} sev={sev} onClearSev={() => setSev(null)} onChanged={onChanged} />}
-        {tab === 'permissions' && <Permissions list={audit.permissions} fromDevice={audit.source.kind === 'device'} />}
+        {tab === 'permissions' && <Permissions list={audit.permissions} fromDevice={audit.source.kind === 'device'} ios={!!ios} />}
         {tab === 'endpoints' && <Endpoints audit={audit} />}
         {tab === 'secrets' && <Secrets audit={audit} />}
         {tab === 'sdks' && <Sdks audit={audit} />}
-        {tab === 'build' && <BuildInfo audit={audit} />}
+        {tab === 'build' && (ios ? <IosBuildDetails audit={audit} ios={ios} /> : <BuildInfo audit={audit} />)}
       </div>
     </div>
   );
@@ -206,13 +233,13 @@ function Findings({ audit, sev, onClearSev, onChanged }: { audit: BuildAudit; se
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-1">
         {(['all', ...areas] as const).map((x) => (
-          <button key={x} type="button" onClick={() => setArea(x)} className={cx('rounded-md px-2.5 py-1 text-[12px]', area === x ? 'bg-surface-3 text-fg' : 'text-fg-3 hover:text-fg-2')}>
+          <button key={x} type="button" onClick={() => setArea(x)} className={cx('rounded-tag px-2.5 py-1 text-caption', area === x ? 'bg-surface-3 text-fg' : 'text-fg-3 hover:text-fg-2')}>
             {x === 'all' ? 'All areas' : AREA_LABEL[x]} <span className="text-fg-3">{x === 'all' ? audit.findings.length : audit.findings.filter((f) => f.area === x).length}</span>
           </button>
         ))}
         {sev && <Badge tone="accent" className="ml-2">{sev === 'clarify' ? 'Needs your answer' : SEVERITY_LABEL[sev]}<button type="button" onClick={onClearSev} className="ml-1 opacity-70 hover:opacity-100">×</button></Badge>}
       </div>
-      {list.length === 0 && <div className="rounded-xl border border-line bg-surface-1 py-10 text-center text-[13px] text-fg-3"><CheckCircle2 size={18} className="mx-auto mb-2 text-success" />Nothing here.</div>}
+      {list.length === 0 && <div className="rounded-card border border-line bg-surface-1 py-10 text-center text-body-s text-fg-3"><CheckCircle2 size={18} className="mx-auto mb-2 text-success" />Nothing here.</div>}
       {list.map((f) => <FindingCard key={f.id} audit={audit} f={f} onChanged={onChanged} />)}
     </div>
   );
@@ -233,7 +260,7 @@ function FindingCard({ audit, f, onChanged }: { audit: BuildAudit; f: AuditFindi
   const affects = f.affects ?? [];
   const decided = f.status && f.status !== 'open';
   return (
-    <div className={cx('overflow-hidden rounded-xl border bg-surface-1', f.severity === 'blocker' ? 'border-danger/45' : 'border-line', decided && 'opacity-75')}>
+    <div className={cx('overflow-hidden rounded-card border bg-surface-1', f.severity === 'blocker' ? 'border-danger/45' : 'border-line', decided && 'opacity-75')}>
       <button type="button" onClick={() => setOpen(!open)} className="flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-surface-2/50">
         <ChevronRight size={14} className={cx('mt-1 shrink-0 text-fg-3 transition-transform', open && 'rotate-90')} />
         <div className="min-w-0 flex-1">
@@ -243,26 +270,34 @@ function FindingCard({ audit, f, onChanged }: { audit: BuildAudit; f: AuditFindi
             {f.clarify && !decided && <Badge tone="warning"><HelpCircle size={11} />Needs your answer</Badge>}
             {decided && <Badge tone={f.status === 'fix' ? 'danger' : 'success'}>{DECISIONS.find((d) => d.value === f.status)?.label}</Badge>}
           </div>
-          <div className="mt-1.5 text-[13.5px] leading-snug font-semibold">{f.title}</div>
+          <div className="mt-1.5 text-body-s leading-snug font-semibold">{f.title}</div>
         </div>
       </button>
       {open && (
-        <div className="space-y-3 border-t border-line px-4 py-3 pl-11 text-[13px]">
-          <p className="text-fg-2">{f.detail}</p>
-          {affects.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {(all ? affects : affects.slice(0, 8)).map((x) => <code key={x} className="rounded-md bg-surface-3 px-1.5 py-0.5 font-mono text-[11.5px] break-all text-fg-2">{x}</code>)}
-              {affects.length > 8 && <button type="button" className="text-[12px] text-accent" onClick={() => setAll(!all)}>{all ? 'Show less' : `+${affects.length - 8} more`}</button>}
+        // On a wide pane: what was found on the left, what to do and the team's answer on the right.
+        <div className="grid gap-3 border-t border-line px-4 py-3 pl-11 text-body-s @5xl:grid-cols-2 @5xl:gap-x-6">
+          <div className="min-w-0 space-y-3">
+            <p className="text-fg-2">{f.detail}</p>
+            {affects.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {(all ? affects : affects.slice(0, 8)).map((x) => <code key={x} className="rounded-tag bg-surface-3 px-1.5 py-0.5 font-mono text-caption break-all text-fg-2">{x}</code>)}
+                {affects.length > 8 && <button type="button" className="text-caption text-accent" onClick={() => setAll(!all)}>{all ? 'Show less' : `+${affects.length - 8} more`}</button>}
+              </div>
+            )}
+            {!!f.policy?.length && <PolicyLinks refs={f.policy} />}
+          </div>
+          <div className="min-w-0 space-y-3">
+            <div className="rounded-control border border-success/25 bg-success-soft/30 px-3 py-2"><span className="font-semibold text-success">What to do · </span>{f.recommendation}</div>
+            {f.clarify && <div className="rounded-control border border-warning/30 bg-warning-soft/30 px-3 py-2"><span className="font-semibold text-warning">Question for the team · </span>{f.clarify}</div>}
+            {/* The note gets its own line, so its example placeholder is never cut off. */}
+            <div className="space-y-2 pt-1">
+              <Input compact value={note} onChange={(e) => setNote(e.target.value)} maxLength={4000} placeholder="Answer / note (e.g. “SMS is used for OTP only — switch to SMS Retriever”)" className="w-full" />
+              <div className="flex flex-wrap gap-2">
+                {DECISIONS.map((d) => (
+                  <Button key={d.value} size="sm" disabled={busy} variant={f.status === d.value ? (d.value === 'fix' ? 'danger' : 'primary') : 'outline'} onClick={() => void decide(d.value)}>{d.label}</Button>
+                ))}
+              </div>
             </div>
-          )}
-          <div className="rounded-lg border border-success/25 bg-success-soft/30 px-3 py-2"><span className="font-semibold text-success">What to do · </span>{f.recommendation}</div>
-          {f.clarify && <div className="rounded-lg border border-warning/30 bg-warning-soft/30 px-3 py-2"><span className="font-semibold text-warning">Question for the team · </span>{f.clarify}</div>}
-          {!!f.policy?.length && <PolicyLinks refs={f.policy} />}
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={4000} placeholder="Answer / note (e.g. “SMS is used for OTP only — switch to SMS Retriever”)" className="h-8 min-w-[240px] flex-1 text-[12.5px]" />
-            {DECISIONS.map((d) => (
-              <Button key={d.value} size="sm" disabled={busy} variant={f.status === d.value ? (d.value === 'fix' ? 'danger' : 'primary') : 'outline'} onClick={() => void decide(d.value)}>{d.label}</Button>
-            ))}
           </div>
         </div>
       )}
@@ -275,8 +310,8 @@ function PolicyLinks({ refs }: { refs: PolicyRef[] }) {
     <div className="flex flex-wrap gap-1.5">
       {refs.map((p) => (
         <button key={p.url} type="button" onClick={() => openLink(p.url)} title={p.url}
-          className="inline-flex items-center gap-1.5 rounded-md border border-line bg-surface-2 px-2 py-1 text-left text-[12px] text-fg-2 hover:border-accent hover:text-fg">
-          <span className={cx('shrink-0 rounded px-1 text-[10.5px] font-semibold whitespace-nowrap', p.source === 'Apple' ? 'bg-surface-4 text-fg' : p.source === 'Google Play' ? 'bg-success-soft text-success' : 'bg-info-soft text-info')}>{p.source}</span>
+          className="inline-flex items-center gap-1.5 rounded-tag border border-line bg-surface-2 px-2 py-1 text-left text-caption text-fg-2 hover:border-accent hover:text-fg">
+          <span className={cx('shrink-0 rounded-kbd px-1 text-caption font-semibold whitespace-nowrap', p.source === 'Apple' ? 'bg-surface-4 text-fg' : p.source === 'Google Play' ? 'bg-success-soft text-success' : 'bg-info-soft text-info')}>{p.source}</span>
           {p.name}<ExternalLink size={11} className="text-fg-3" />
         </button>
       ))}
@@ -286,7 +321,7 @@ function PolicyLinks({ refs }: { refs: PolicyRef[] }) {
 
 // ─── Permissions ────────────────────────────────────────────────────────────
 
-function Permissions({ list, fromDevice }: { list: AuditPermission[]; fromDevice: boolean }) {
+function Permissions({ list, fromDevice, ios }: { list: AuditPermission[]; fromDevice: boolean; ios?: boolean }) {
   const [filter, setFilter] = useState<AuditPermission['status'] | 'all'>('all');
   const shown = list.filter((p) => filter === 'all' || p.status === filter);
   const statuses = (['restricted', 'unnecessary', 'review', 'deprecated', 'ok'] as const).filter((s) => list.some((p) => p.status === s));
@@ -294,26 +329,26 @@ function Permissions({ list, fromDevice }: { list: AuditPermission[]; fromDevice
     <div className="space-y-3">
       <div className="flex flex-wrap gap-1">
         {(['all', ...statuses] as const).map((s) => (
-          <button key={s} type="button" onClick={() => setFilter(s)} className={cx('rounded-md px-2.5 py-1 text-[12px]', filter === s ? 'bg-surface-3 text-fg' : 'text-fg-3 hover:text-fg-2')}>
+          <button key={s} type="button" onClick={() => setFilter(s)} className={cx('rounded-tag px-2.5 py-1 text-caption', filter === s ? 'bg-surface-3 text-fg' : 'text-fg-3 hover:text-fg-2')}>
             {s === 'all' ? 'All' : PERM_LABEL[s]} <span className="text-fg-3">{s === 'all' ? list.length : list.filter((p) => p.status === s).length}</span>
           </button>
         ))}
       </div>
-      <Table head={['Permission', 'Type', 'Status', ...(fromDevice ? ['On device'] : []), 'Why / note']}>
+      <Table head={['Permission', 'Type', 'Status', ...(fromDevice ? ['On device'] : []), ios ? 'Text in the pop-up / note' : 'Why / note']}>
         {shown.map((p) => (
           <tr key={p.name} className="border-t border-line align-top">
-            <td className="px-3 py-2.5"><div className="font-medium">{p.label}</div><div className="font-mono text-[11px] break-all text-fg-3">{p.name}{p.maxSdk ? ` (≤ API ${p.maxSdk})` : ''}</div></td>
-            <td className="px-3 py-2.5 text-fg-2 capitalize">{p.protection}</td>
+            <td className="px-3 py-2.5"><div className="font-medium">{p.label}</div><div className="font-mono text-caption break-all text-fg-3">{p.name}{p.maxSdk ? ` (≤ API ${p.maxSdk})` : ''}</div></td>
+            <td className="px-3 py-2.5 text-fg-2 capitalize">{ios ? (p.protection === 'dangerous' ? 'sensitive' : 'standard') : p.protection}</td>
             <td className="px-3 py-2.5"><Badge tone={PERM_TONE[p.status]}>{PERM_LABEL[p.status]}</Badge></td>
-            {fromDevice && <td className="px-3 py-2.5 text-[12px] text-fg-3">{p.granted === undefined ? '—' : p.granted ? <span className="text-success">Granted</span> : 'Not granted'}</td>}
-            <td className="px-3 py-2.5 text-[12.5px] text-fg-2">
+            {fromDevice && <td className="px-3 py-2.5 text-caption text-fg-3">{p.granted === undefined ? '—' : p.granted ? <span className="text-success">Granted</span> : 'Not granted'}</td>}
+            <td className="px-3 py-2.5 text-label text-fg-2">
               {p.purpose}{p.note && <div className="mt-1 text-fg-3">{p.note}</div>}
               {p.policy && <div className="mt-1.5"><PolicyLinks refs={[p.policy]} /></div>}
             </td>
           </tr>
         ))}
       </Table>
-      <p className="text-[12px] text-fg-3">“Looks unnecessary” means no code using it was found in the build. Libraries often add permissions through their own manifest. Confirm with the team before removing one.</p>
+      {!ios && <p className="text-caption text-fg-3">“Looks unnecessary” means no code using it was found in the build. Libraries often add permissions through their own manifest. Confirm with the team before removing one.</p>}
     </div>
   );
 }
@@ -329,22 +364,22 @@ function Endpoints({ audit }: { audit: BuildAudit }) {
   return (
     <div className="space-y-4">
       <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter hosts or URLs…" className="max-w-sm" />
-      {groups.length === 0 && <div className="text-[13px] text-fg-3">No network endpoints found in the build.</div>}
+      {groups.length === 0 && <div className="text-body-s text-fg-3">No network endpoints found in the build.</div>}
       {groups.map((g) => (
         <section key={g.k}>
-          <div className="mb-2 flex items-center gap-2 text-[12.5px] font-semibold"><Badge tone={KIND_TONE[g.k]}>{KIND_LABEL[g.k]}</Badge><span className="text-fg-3">{g.items.length}</span></div>
-          <div className="overflow-hidden rounded-xl border border-line bg-surface-1">
+          <div className="mb-2 flex items-center gap-2 text-label font-semibold"><Badge tone={KIND_TONE[g.k]}>{KIND_LABEL[g.k]}</Badge><span className="text-fg-3">{g.items.length}</span></div>
+          <div className="overflow-hidden rounded-card border border-line bg-surface-1">
             {g.items.map((e) => (
               <div key={e.host} className="border-b border-line last:border-0">
                 <button type="button" onClick={() => setOpenHost(openHost === e.host ? null : e.host)} className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-surface-2/50">
                   <ChevronRight size={13} className={cx('text-fg-3 transition-transform', openHost === e.host && 'rotate-90')} />
-                  <span className="font-mono text-[12.5px]">{e.host}</span>
+                  <span className="font-mono text-label">{e.host}</span>
                   {e.schemes.includes('http') && <Badge tone="warning">http</Badge>}
-                  {e.owner && <span className="text-[12px] text-fg-3">{e.owner}</span>}
-                  <span className="ml-auto text-[11.5px] text-fg-3">{e.urls.length} URL{e.urls.length === 1 ? '' : 's'}</span>
+                  {e.owner && <span className="text-caption text-fg-3">{e.owner}</span>}
+                  <span className="ml-auto text-caption text-fg-3">{e.urls.length} URL{e.urls.length === 1 ? '' : 's'}</span>
                 </button>
                 {openHost === e.host && (
-                  <ul className="space-y-0.5 bg-surface-2/40 px-9 py-2">{e.urls.map((u) => <li key={u} className="font-mono text-[11.5px] break-all text-fg-2">{u}</li>)}</ul>
+                  <ul className="space-y-0.5 bg-surface-2/40 px-9 py-2">{e.urls.map((u) => <li key={u} className="font-mono text-caption break-all text-fg-2">{u}</li>)}</ul>
                 )}
               </div>
             ))}
@@ -353,13 +388,13 @@ function Endpoints({ audit }: { audit: BuildAudit }) {
       ))}
       {audit.apiPaths.length > 0 && (
         <section>
-          <div className="mb-2 text-[12.5px] font-semibold">API routes found in code <span className="font-normal text-fg-3">{audit.apiPaths.length}</span></div>
-          <div className="flex flex-wrap gap-1.5 rounded-xl border border-line bg-surface-1 p-3">
-            {audit.apiPaths.map((p) => <code key={p} className="rounded-md bg-surface-3 px-1.5 py-0.5 font-mono text-[11.5px] text-fg-2">{p}</code>)}
+          <div className="mb-2 text-label font-semibold">API routes found in code <span className="font-normal text-fg-3">{audit.apiPaths.length}</span></div>
+          <div className="flex flex-wrap gap-1.5 rounded-card border border-line bg-surface-1 p-3">
+            {audit.apiPaths.map((p) => <code key={p} className="rounded-tag bg-surface-3 px-1.5 py-0.5 font-mono text-caption text-fg-2">{p}</code>)}
           </div>
         </section>
       )}
-      <p className="text-[12px] text-fg-3">Found by scanning the code, resources and bundled JS/Dart for URLs. Endpoints built at runtime from config are not listed.</p>
+      <p className="text-caption text-fg-3">Found by scanning the code, resources and bundled JS/Dart for URLs. Endpoints built at runtime from config are not listed.</p>
     </div>
   );
 }
@@ -367,38 +402,38 @@ function Endpoints({ audit }: { audit: BuildAudit }) {
 // ─── Credentials, SDKs, build ───────────────────────────────────────────────
 
 function Secrets({ audit }: { audit: BuildAudit }) {
-  if (!audit.secrets.length) return <div className="rounded-xl border border-line bg-surface-1 py-10 text-center text-[13px] text-fg-3"><CheckCircle2 size={18} className="mx-auto mb-2 text-success" />No hard-coded credentials detected.</div>;
+  if (!audit.secrets.length) return <div className="rounded-card border border-line bg-surface-1 py-10 text-center text-body-s text-fg-3"><CheckCircle2 size={18} className="mx-auto mb-2 text-success" />No hard-coded credentials detected.</div>;
   return (
     <div className="space-y-3">
       <Table head={['Kind', 'Value (masked)', 'Found in', 'Severity', 'Why it matters']}>
         {audit.secrets.map((s, i) => (
           <tr key={i} className="border-t border-line align-top">
             <td className="px-3 py-2.5 font-medium">{s.kind}</td>
-            <td className="px-3 py-2.5 font-mono text-[12px]">{s.value}</td>
-            <td className="px-3 py-2.5 font-mono text-[11.5px] break-all text-fg-3">{s.file}</td>
+            <td className="px-3 py-2.5 font-mono text-caption">{s.value}</td>
+            <td className="px-3 py-2.5 font-mono text-caption break-all text-fg-3">{s.file}</td>
             <td className="px-3 py-2.5"><Badge tone={SEVERITY_TONE[s.severity]}>{SEVERITY_LABEL[s.severity]}</Badge></td>
-            <td className="px-3 py-2.5 text-[12.5px] text-fg-2">{s.note}</td>
+            <td className="px-3 py-2.5 text-label text-fg-2">{s.note}</td>
           </tr>
         ))}
       </Table>
-      <p className="text-[12px] text-fg-3">Values are masked here and in exports. Anything inside an APK can be extracted with free tools.</p>
+      <p className="text-caption text-fg-3">Values are masked here and in exports. Anything inside an APK can be extracted with free tools.</p>
     </div>
   );
 }
 
 function Sdks({ audit }: { audit: BuildAudit }) {
   const cats = [...new Set(audit.sdks.map((s) => s.category))];
-  if (!audit.sdks.length) return <div className="text-[13px] text-fg-3">No known SDKs detected.</div>;
+  if (!audit.sdks.length) return <div className="text-body-s text-fg-3">No known SDKs detected.</div>;
   return (
     <div className="grid gap-3 md:grid-cols-2">
       {cats.map((cat) => (
-        <div key={cat} className="rounded-xl border border-line bg-surface-1 p-3">
-          <div className="mb-2 text-[12px] font-semibold tracking-wide text-fg-3 uppercase">{CATEGORY_LABEL[cat]}</div>
+        <div key={cat} className="rounded-card border border-line bg-surface-1 p-3">
+          <div className="mb-2 text-caption font-bold text-fg-3">{CATEGORY_LABEL[cat]}</div>
           <div className="space-y-2">
             {audit.sdks.filter((s) => s.category === cat).map((s) => (
               <div key={s.id}>
-                <div className="text-[13px] font-medium">{s.name}</div>
-                {(s.collects || s.note) && <div className="text-[12px] text-fg-3">{s.collects ? `Collects: ${s.collects}` : ''}{s.collects && s.note ? ' · ' : ''}{s.note}</div>}
+                <div className="text-body-s font-medium">{s.name}</div>
+                {(s.collects || s.note) && <div className="text-caption text-fg-3">{s.collects ? `Collects: ${s.collects}` : ''}{s.collects && s.note ? ' · ' : ''}{s.note}</div>}
               </div>
             ))}
           </div>
@@ -429,19 +464,19 @@ function BuildInfo({ audit }: { audit: BuildAudit }) {
   ];
   return (
     <div className="space-y-4">
-      <div className="grid gap-px overflow-hidden rounded-xl border border-line bg-line md:grid-cols-2">
+      <div className="grid gap-px overflow-hidden rounded-card border border-line bg-line md:grid-cols-2">
         {rows.map(([k, v]) => (
-          <div key={k} className="flex gap-3 bg-surface-1 px-4 py-2.5 text-[13px]"><span className="w-44 shrink-0 text-fg-3">{k}</span><span className="min-w-0 break-words">{v}</span></div>
+          <div key={k} className="flex gap-3 bg-surface-1 px-4 py-2.5 text-body-s"><span className="w-44 shrink-0 text-fg-3">{k}</span><span className="min-w-0 break-words">{v}</span></div>
         ))}
       </div>
       <section>
-        <div className="mb-2 text-[12.5px] font-semibold">Exported components <span className="font-normal text-fg-3">{audit.exported.length} — other apps can start or query these</span></div>
+        <div className="mb-2 text-label font-semibold">Exported components <span className="font-normal text-fg-3">{audit.exported.length} — other apps can start or query these</span></div>
         <Table head={['Type', 'Component', 'Protection']}>
           {audit.exported.map((c) => (
             <tr key={`${c.type}:${c.name}`} className="border-t border-line">
               <td className="px-3 py-2 text-fg-2 capitalize">{c.type}</td>
-              <td className="px-3 py-2 font-mono text-[11.5px] break-all">{c.name}</td>
-              <td className="px-3 py-2 text-[12px]">{c.launcher ? <Badge tone="success">Launcher</Badge> : c.permission ? <span className="font-mono text-fg-3">{c.permission}</span> : <Badge tone="warning">Open</Badge>}</td>
+              <td className="px-3 py-2 font-mono text-caption break-all">{c.name}</td>
+              <td className="px-3 py-2 text-caption">{c.launcher ? <Badge tone="success">Launcher</Badge> : c.permission ? <span className="font-mono text-fg-3">{c.permission}</span> : <Badge tone="warning">Open</Badge>}</td>
             </tr>
           ))}
         </Table>
@@ -450,12 +485,67 @@ function BuildInfo({ audit }: { audit: BuildAudit }) {
   );
 }
 
+/** An iPhone build: what its Info.plist, entitlements, profile and executable say. */
+function IosBuildDetails({ audit, ios }: { audit: BuildAudit; ios: IosBuildInfo }) {
+  const a = audit.app;
+  const ats = ios.ats;
+  const list = (xs: string[], none = 'None'): ReactNode => (xs.length ? <span className="font-mono text-caption">{xs.join(', ')}</span> : none);
+  const atsText = [
+    ats.arbitraryLoads && 'plain HTTP allowed everywhere',
+    ats.arbitraryLoadsInWebContent && 'web views load anything',
+    ats.localNetworking && 'local network allowed',
+    ats.insecureDomains.length && `plain HTTP or old TLS for ${ats.insecureDomains.join(', ')}`,
+    ats.pinnedDomains.length && `pinned: ${ats.pinnedDomains.join(', ')}`,
+  ].filter(Boolean).join(' · ');
+  const p = ios.profile;
+  const rows: [string, ReactNode][] = [
+    ['Bundle ID', <span key="b" className="font-mono">{a.packageName}</span>],
+    ['Version (build)', `${a.versionName ?? '?'} (${ios.build ?? '?'})`],
+    ['Minimum iOS', `${ios.minimumOS ?? '?'} · ${ios.deviceFamily.join(', ') || '?'}`],
+    ['Framework', a.framework],
+    ['Signing', `${DISTRIBUTION_LABEL[ios.distribution]}${a.debuggable ? ' · debuggable (get-task-allow)' : ''}`],
+    ['Encrypted', ios.encrypted === null ? 'Unknown: the executable could not be read' : ios.encrypted
+      ? <span key="e" className="text-warning">Yes (App Store / TestFlight): strings in the code could not be read</span> : 'No'],
+    ['Provisioning profile', p ? `${p.name}${p.teamName ? ` · ${p.teamName}` : ''}${p.expires ? ` · expires ${new Date(p.expires).toLocaleDateString()}` : ''} · ${ios.distribution === 'enterprise' ? 'all devices' : `${p.devices.length} device${p.devices.length === 1 ? '' : 's'}`}` : 'None (App Store style)'],
+    ['Push', ios.pushEnvironment ?? 'Not set up'],
+    ['App Transport Security', atsText ? <span key="a" className={ats.arbitraryLoads ? 'text-warning' : undefined}>{atsText}</span> : 'On (HTTPS only)'],
+    ['URL schemes', list(ios.urlSchemes)],
+    ['Associated domains', list(ios.associatedDomains)],
+    ['Privacy manifest', ios.privacyManifest ? 'Present' : <span key="m" className="text-warning">Missing</span>],
+    ['Background modes', list(ios.backgroundModes)],
+    ['File sharing', ios.fileSharing ? 'On: the Documents folder shows in the Files app' : 'Off'],
+    ['Architectures', a.abis.join(', ') || '?'],
+    ['Size', `${fmtMb(a.sizeBytes)} · ${audit.source.files.join(', ')}`],
+  ];
+  return (
+    <div className="space-y-4">
+      <div className="grid gap-px overflow-hidden rounded-card border border-line bg-line md:grid-cols-2">
+        {rows.map(([k, v]) => (
+          <div key={k} className="flex gap-3 bg-surface-1 px-4 py-2.5 text-body-s"><span className="w-44 shrink-0 text-fg-3">{k}</span><span className="min-w-0 break-words">{v}</span></div>
+        ))}
+      </div>
+      {ios.entitlements.length > 0 && (
+        <section>
+          <div className="mb-2 text-label font-semibold">Entitlements <span className="font-normal text-fg-3">{ios.entitlements.length}: capabilities the app is signed with</span></div>
+          <div className="rounded-card border border-line bg-surface-1 px-4 py-3 font-mono text-caption break-words text-fg-2">{ios.entitlements.join(' · ')}</div>
+        </section>
+      )}
+      {ios.frameworks.length > 0 && (
+        <section>
+          <div className="mb-2 text-label font-semibold">Embedded frameworks <span className="font-normal text-fg-3">{ios.frameworks.length}</span></div>
+          <div className="rounded-card border border-line bg-surface-1 px-4 py-3 font-mono text-caption break-words text-fg-2">{ios.frameworks.join(' · ')}</div>
+        </section>
+      )}
+    </div>
+  );
+}
+
 function Table({ head, children }: { head: string[]; children: ReactNode }) {
   return (
-    <div className="overflow-x-auto rounded-xl border border-line bg-surface-1">
-      <table className="w-full text-left text-[13px]">
-        <thead className="bg-surface-2/60 text-[11.5px] tracking-wide text-fg-3 uppercase">
-          <tr>{head.map((h) => <th key={h} className="px-3 py-2 font-medium">{h}</th>)}</tr>
+    <div className="overflow-x-auto rounded-card border border-line bg-surface-1">
+      <table className="w-full text-left text-body-s">
+        <thead className="bg-surface-2 text-left mp-overline">
+          <tr>{head.map((h) => <th key={h} className="px-3 py-3">{h}</th>)}</tr>
         </thead>
         <tbody>{children}</tbody>
       </table>

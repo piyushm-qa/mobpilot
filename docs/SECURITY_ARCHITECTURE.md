@@ -181,10 +181,10 @@ decision, auth failures, policy denials, secret reads (name only), exports and i
 |---|---|
 | Environment | `is_production` → only suites tagged `prod-safe` are allowed; each run needs approval; destructive actions and DELETE/PATCH/POST on API tests are denied unless allow-listed per request |
 | Devices | One holder per device (`resource_locks`); manual mirror input during an execution prompts "pause execution?" instead of interleaving |
-| Host file system | Script export only to a folder chosen in a native dialog (main process returns a capability id; the API no longer accepts raw paths). APK install only from uploaded builds or a dialog-picked file (X5) |
+| Host file system | Script export only to a folder chosen in a native dialog (main process returns a capability id; the API no longer accepts raw paths). APK or IPA install and audit only from uploaded builds or a dialog-picked file. A signing certificate (`.p12`) or provisioning profile (`.mobileprovision`) only from a dialog-picked file, never a workspace path (X5) |
 | Electron IPC | **Implemented in 1.1:** `open-path` only document types under the workspace; `open-trace` only `.zip` under the workspace; `show-item` workspace or dialog-picked paths; `openExternal` any `https:` URL, `http:` only to the local API (a host allow-list was dropped: agent chat and audit findings link to many legitimate sites) (X5, X13) |
 | Navigation | `will-navigate` blocks everything except the app origin; `setPermissionRequestHandler` denies by default |
-| Device commands | All adb arguments validated: package names `^[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)+$`, serials `^[\w.:\-]+$`; never interpolated into a shell string (X1, X14) |
+| Device commands | All adb arguments validated: package names `^[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)+$`, serials `^[\w.:\-]+$`; never interpolated into a shell string (X1, X14). iPhone UDIDs and bundle IDs are validated the same way (`core-engine/src/validate.ts`), and go-ios runs through `execFile`/`spawn` without a shell |
 | Outbound HTTP | **Implemented in 1.1:** webhooks, Jira and ClickUp use `safeFetch`: `https` only (plain http only to loopback); link-local and metadata addresses blocked, re-checked after DNS resolution; 15 s timeout (10 s per webhook attempt); redirects not followed; HMAC-SHA256 `x-mobpilot-signature` over `<timestamp>.<body>` with a per-registration secret. Private-network targets remain allowed for on-prem Jira/CI; agent principals lose access to these routes in 1.5 (X9) |
 
 ### 3.12 Remote Mac execution agent (iOS)
@@ -198,6 +198,35 @@ The Mac agent (ARCHITECTURE_V2 §5.2) is a network service, so it gets its own c
 - **Scope:** the Mac agent only accepts execute/inspect commands for registered devices and uploads to its own job
   directory; no arbitrary shell.
 - Evidence comes back with SHA-256 and is verified before it's stored.
+
+Not built. iPhones are tested over USB from the tester's own computer instead (3.13).
+
+### 3.13 iPhone over USB
+
+MobPilot drives a USB-connected iPhone with go-ios and WebDriverAgent (WDA), a test runner app on the phone.
+
+- **WDA has no authentication**, so whoever reaches its port controls the phone. MobPilot never opens that port on
+  this computer: each request travels over its own connection through Apple's USB service
+  (`core-engine/src/ios/usbmux.ts`), not through `ios forward`. On the phone, WDA is started on the phone's
+  loopback address first (`USE_IP`), so devices on the phone's Wi-Fi can't reach it. Only when USB connections
+  don't arrive that way is it started on all of the phone's interfaces.
+- **Signing files:** the development `.p12` and `.mobileprovision` are host paths with the picker-only purposes
+  `p12` and `mobileprovision` (`http-api/src/security/host-paths.ts`). They are never copied into the workspace.
+  MobPilot never asks for the distribution certificate.
+- **Certificate password:** passed to go-ios only, as `--p12password` on the command line of that one
+  `ui install` run, and only when the user typed one. go-ios 1.3.2 offers no other way: it ignores the
+  `P12_PASSWORD` environment variable when signing (checked against the binary with a dummy `.p12`).
+  - **Residual risk:** while go-ios runs (a few minutes at most), the password can be read from its command line
+    by programs running as the same Windows user and by administrators. Security tools that record process
+    command lines (Windows process auditing, EDR) may store it. Ask the developer for a password used only for
+    this `.p12`.
+  - The password is not stored, logged or returned. go-ios errors never repeat the command line, and the install
+    route removes the password from any error text before it answers or logs.
+- **go-ios binary:** `apps/desktop/scripts/runtime.mjs` downloads the go-ios 1.3.2 npm tarball, checks it against a
+  pinned SHA-512 integrity value and extracts only the binary for the target platform. Its install script is never
+  run.
+- **IPA audit:** the IPA is untrusted. Every read from the archive is size-capped, the total inflated per IPA is
+  capped at 1 GiB, and nothing from it is executed or written.
 
 ## 4. Verification
 

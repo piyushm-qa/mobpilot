@@ -69,6 +69,10 @@ export const classifyError = (error: any): MappedError => {
     return { status: 400, code: "MALFORMED_BODY", message: "The request could not be read.", data: null };
   }
   if (error?.name === "MulterError") {
+    // .claude/docs/api-limits-and-errors.md:58-59: a file over the limit is a 413, anything else a 400.
+    if (error.code === "LIMIT_FILE_SIZE") {
+      return { status: 413, code: "PAYLOAD_TOO_LARGE", message: "The file is too large.", data: null };
+    }
     return { status: 400, code: "INVALID_UPLOAD", message: "The upload was rejected.", data: null };
   }
   if (error?.name === "SequelizeUniqueConstraintError") {

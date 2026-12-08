@@ -4,14 +4,25 @@
  * token can do belongs in theme/antd-theme.ts.
  */
 @layer components {
-  /* 16px text in inputs keeps iOS Safari from zooming in on focus. */
-  .ant-input,
-  .ant-input-affix-wrapper {
-    font-size: 16px;
+  /* Design system: 14px field text; 16px on phones keeps iOS Safari from zooming in on focus. */
+  @media (max-width: 767px) {
+    .ant-input,
+    .ant-input-affix-wrapper {
+      font-size: 16px;
+    }
   }
-  /* The old site's buttons: 15px semibold text with a slight press. */
+  /* A leading icon (mail, lock, user) in the field's prefix slot: 16px, text-3, text starts 40px in. */
+  .ant-input-prefix {
+    margin-inline-end: 10px;
+    color: var(--color-faint);
+  }
+  .ant-input-prefix svg {
+    width: 16px;
+    height: 16px;
+  }
+  /* Design system buttons: 14px semibold label with a slight press. */
   .ant-btn {
-    font-size: 15px;
+    font-size: 14px;
   }
   .ant-btn:not(:disabled):active {
     transform: scale(0.98);

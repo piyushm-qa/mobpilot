@@ -93,10 +93,15 @@ export function useQuery<T>(key: string | null, fetcher: () => Promise<T>, opts:
     if (!key) return;
     const e = entry(key);
     e.fetcher = () => fetcherRef.current();
-    if (e.data === undefined && !e.inflight) void load(key);
+    // A polled query shows something that changes on its own (a running pass): a copy cached by a page
+    // seen earlier may be long out of date, so it is fetched again on mount, not only when missing.
+    if ((e.data === undefined || opts.pollMs) && !e.inflight) void load(key);
     if (!opts.pollMs) return;
-    const t = setInterval(() => { if (!document.hidden) void load(key); }, opts.pollMs);
-    return () => clearInterval(t);
+    // Polls pause while the window is hidden; coming back refreshes at once instead of at the next tick.
+    const tick = (): void => { if (!document.hidden) void load(key); };
+    const t = setInterval(tick, opts.pollMs);
+    document.addEventListener('visibilitychange', tick);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', tick); };
   }, [key, opts.pollMs]);
 
   const e = key ? entry(key) : undefined;

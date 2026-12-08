@@ -1,13 +1,21 @@
+import { readFile } from 'node:fs/promises';
+import { extname } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { auditBrief } from '@mobpilot/build-audit';
+import { NotFoundError } from '@mobpilot/store';
 import { z } from 'zod';
-import { BUG_ACTIONS, BUG_CATEGORIES, LIMITS, canTestOnWeb, testCaseCoverage, type AgentQuestion, type BugCategory, type StoredEvent } from '@mobpilot/shared';
+import { BUG_ACTIONS, BUG_CATEGORIES, LIMITS, appIdFor, bugSurface, canTestOnWeb, testCaseCoverage, type AgentQuestion, type BugCategory, type StoredEvent } from '@mobpilot/shared';
 import type { ServerContext } from '../context';
 import { answerText } from '../services/questions';
 import { agentViewPaths, syncAgentView } from '../services/agent-view';
 import { Highlight, prepareBugDraft, resolveBugReview } from '../services/bugs';
+import { assertNoWorkingPass } from '../services/passes';
+import { devicePlatformOf } from '../services/agents';
 import { sendSse } from '../sse';
 import { HttpError, parse } from '../util';
+
+/** Content types for the screenshot extensions the store writes. */
+const IMAGE_TYPES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' };
 
 export function registerAgentRoutes(app: FastifyInstance, ctx: ServerContext): void {
   const { store, agents } = ctx;
@@ -30,6 +38,8 @@ export function registerAgentRoutes(app: FastifyInstance, ctx: ServerContext): v
       target: z.enum(['app', 'web']).optional(),
     }), req.body);
     const { target, ...rest } = b;
+    // A bug retest or regression pass drives the device and the browser: a second agent would fight it.
+    await assertNoWorkingPass(ctx, req.params.pid);
     if (target === 'web') {
       const project = await store.getProject(req.params.pid);
       if (project.platform === 'android' && !canTestOnWeb(project)) {
@@ -48,6 +58,28 @@ export function registerAgentRoutes(app: FastifyInstance, ctx: ServerContext): v
       events: await store.readEvents(req.params.pid, req.params.sid),
       pending: agents.questions.pendingFor(session.id),
     };
+  });
+
+  /**
+   * A screenshot from one of the session's tool results. The log keeps only its file name, so a long
+   * session stays small enough to open. The name is checked against the pattern the store writes.
+   */
+  app.get<{ Params: { pid: string; sid: string; name: string } }>('/api/v1/projects/:pid/sessions/:sid/images/:name', async (req, reply) => {
+    const path = store.sessionImagePath(req.params.pid, req.params.sid, req.params.name);
+    await store.sessions.get(req.params.pid, req.params.sid);
+    let data: Buffer;
+    try {
+      data = await readFile(path);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw new NotFoundError(`screenshot ${req.params.name}`);
+      throw e;
+    }
+    return reply.headers({
+      'content-type': IMAGE_TYPES[extname(path)] ?? 'application/octet-stream',
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': 'sandbox; default-src \'none\'',
+      'cache-control': 'private, max-age=31536000, immutable',
+    }).send(data);
   });
 
   /** A session's open questions only, without its event log: polled by pages that show "waiting for your answer". */
@@ -88,6 +120,8 @@ export function registerAgentRoutes(app: FastifyInstance, ctx: ServerContext): v
 
   app.post<{ Params: { pid: string; sid: string } }>('/api/v1/projects/:pid/sessions/:sid/messages', async (req) => {
     const { text } = parse(z.object({ text: z.string().trim().min(1).max(LIMITS.message) }), req.body);
+    // Writing test cases from the documents does not touch the screen, so it may go on beside a pass.
+    if ((await store.sessions.get(req.params.pid, req.params.sid)).mode !== 'testcases') await assertNoWorkingPass(ctx, req.params.pid, req.params.sid);
     await agents.reply(req.params.pid, req.params.sid, text);
     return { delivered: true };
   });
@@ -138,11 +172,16 @@ export function registerAgentRoutes(app: FastifyInstance, ctx: ServerContext): v
       store.getProject(pid), store.docs.list(pid), store.testCases.list(pid), store.scripts.list(pid), store.runs.list(pid), store.bugs.list(pid), store.audits.list(pid),
     ]);
     await syncAgentView(store, pid); // documents uploaded mid-session become readable too
-    const audit = audits[0];
     const devices = project.platform === 'android' ? await ctx.engine.listDevices().catch(() => []) : [];
+    const selected = req.query.deviceId;
+    const platform = selected ? devices.find((d) => d.id === selected)?.platform ?? devicePlatformOf(selected) : undefined;
+    // The audit of the build for this device's platform: an Android audit says nothing about the iOS build.
+    const audit = platform ? audits.find((a) => (a.platform ?? 'android') === platform) : audits[0];
     return {
       project,
-      selectedDevice: req.query.deviceId ?? null,
+      selectedDevice: selected ?? null,
+      // Which app is under test follows the device: the Android package on Android, the bundle ID on an iPhone.
+      ...(platform ? { selectedDevicePlatform: platform, appUnderTest: appIdFor(project, platform) ?? `not set — ask me for the ${platform === 'ios' ? 'iOS bundle ID' : 'Android package'}` } : {}),
       devices,
       documents: docs.map((d) => ({ name: d.name, kind: d.kind, ...agentViewPaths(store, d), sizeKb: Math.round(d.size / 1024) })),
       // Count per module and type, so thin areas (e.g. no Security or Boundary cases in PAYMENT) are visible.
@@ -152,18 +191,35 @@ export function registerAgentRoutes(app: FastifyInstance, ctx: ServerContext): v
         : `${cases.length} cases: read them with get_test_cases (by module or codes); counts are in testCaseCoverage.`,
       scripts: scripts.map((s) => ({ scriptId: s.id, name: s.name, version: s.version, entry: s.entry, files: Object.keys(s.files), covers: s.covers })),
       recentRuns: runs.slice(0, 5).map((r) => ({ runId: r.id, script: r.scriptName, status: r.status, passed: r.tests.filter((t) => t.status === 'passed').length, total: r.tests.length })),
-      openBugs: bugs.filter((b) => b.status !== 'closed').map((b) => ({ title: b.title, severity: b.severity })),
+      openBugs: bugs.filter((b) => b.status !== 'closed').map((b) => ({
+        bugId: b.id, title: b.title, severity: b.severity, status: b.status, surface: bugSurface(b, project),
+        ...(b.testCaseCode ? { testCaseCode: b.testCaseCode } : {}), ...(b.reproducibility ? { reproducibility: b.reproducibility } : {}),
+      })),
       buildAudit: project.platform === 'web' ? 'not applicable (web project)'
-        : audit ? { auditId: audit.id, createdAt: audit.createdAt, app: `${audit.app.packageName} ${audit.app.versionName ?? ''}`, counts: audit.counts, hint: 'Call get_build_audit for the findings.' }
+        : audit ? { auditId: audit.id, createdAt: audit.createdAt, platform: audit.platform ?? 'android', app: `${audit.app.packageName} ${audit.app.versionName ?? ''}`, counts: audit.counts, hint: 'Call get_build_audit for the findings.' }
         : 'none yet — call get_build_audit before testing',
     };
   });
 
-  /** Agent-facing build audit: latest one, or run a fresh one (pulls the APK from the device). */
+  /**
+   * Agent-facing build audit for the device's platform: the latest one, or a fresh one (pulls the APK from an
+   * Android device). An iPhone can't hand over its app, so there the audit comes from the .ipa the user chose in
+   * Build audit. `text` holds build contents (untrusted); `note` is MobPilot's own guidance.
+   */
   app.get<{ Querystring: { projectId?: string; deviceId?: string; refresh?: string } }>('/api/v1/mcp/audit', async (req) => {
     const pid = req.query.projectId;
     if (!pid) throw new HttpError(400, 'projectId required');
-    const [latest] = await store.audits.list(pid);
+    const platform = devicePlatformOf(req.query.deviceId);
+    const audits = await store.audits.list(pid);
+    const latest = platform ? audits.find((a) => (a.platform ?? 'android') === platform) : audits[0];
+    if (platform === 'ios') {
+      const ask = "Ask the user to choose the build's .ipa file in the Build audit screen (the developer can export it from the same Xcode archive they uploaded to TestFlight), then call get_build_audit again.";
+      if (!latest) return { note: `No audit of the iOS build yet. MobPilot can't copy an app off an iPhone, so it can't audit the installed build by itself. ${ask} You can test without it: say in your summary that the build was not audited.` };
+      return {
+        ...(req.query.refresh === '1' ? { note: `MobPilot can't copy an app off an iPhone, so it can't re-audit the installed build. If a newer build is installed, ${ask[0]!.toLowerCase()}${ask.slice(1)} The latest iOS audit follows.` } : {}),
+        text: auditBrief(latest),
+      };
+    }
     const audit = latest && req.query.refresh !== '1' ? latest : await ctx.audits.runNow(pid, { deviceId: req.query.deviceId });
     return { text: auditBrief(audit) };
   });

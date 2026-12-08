@@ -197,93 +197,6 @@
     });
   }
 
-  /**
-   * Live run in the side-panel showcase: tests queue, run and resolve one by one; the failure marks the
-   * real screenshot, draws the evidence box on the phone and files the bug. Loops while visible, pauses
-   * off screen or in a background tab, and never runs for people who prefer reduced motion.
-   */
-  function liveRun() {
-    var showcase = document.querySelector('.showcase');
-    if (!showcase || !window.matchMedia || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    var card = showcase.querySelector('.run-card');
-    if (!card) return;
-    var rows = Array.prototype.slice.call(card.querySelectorAll('.run-rows li'));
-    var count = card.querySelector('.run-count');
-    var progress = card.querySelector('.run-progress');
-    var bug = card.querySelector('.run-bug');
-    var mark = showcase.querySelector('.ev-mark');
-    var phone = showcase.querySelector('.evidence');
-    var ping = showcase.querySelector('.shot-ping');
-    var LABEL = { queued: 'Queued', run: 'Running', pass: 'Passed', fail: 'Failed' };
-    var timers = [];
-    var looping = false;
-    var visible = true;
-
-    function later(fn, ms) { timers.push(setTimeout(fn, ms)); }
-    function clearTimers() { timers.forEach(clearTimeout); timers = []; }
-    function setRow(li, state) {
-      li.className = 'is-' + state;
-      li.querySelector('.s').textContent = LABEL[state];
-    }
-    function setDone(n) {
-      count.textContent = n + ' of ' + rows.length + ' done';
-      progress.setAttribute('data-done', String(n));
-    }
-    function reset() {
-      rows.forEach(function (li) { setRow(li, 'queued'); });
-      setDone(0);
-      bug.classList.add('is-waiting');
-      if (mark) mark.classList.remove('is-found');
-      if (ping) ping.classList.remove('is-on');
-      if (phone) phone.classList.remove('is-scanning');
-    }
-    function cycle() {
-      clearTimers();
-      if (!visible || document.hidden) { looping = false; return; }
-      looping = true;
-      reset();
-      var t = 700;
-      rows.forEach(function (li, i) {
-        later(function () {
-          setRow(li, 'run');
-          if (phone) phone.classList.add('is-scanning');
-        }, t);
-        t += 1150;
-        later(function () {
-          var result = li.getAttribute('data-result') === 'fail' ? 'fail' : 'pass';
-          setRow(li, result);
-          li.classList.add('just-done');
-          setDone(i + 1);
-          if (result === 'fail') {
-            if (ping) ping.classList.add('is-on');
-            if (mark) mark.classList.add('is-found');
-            later(function () { bug.classList.remove('is-waiting'); }, 450);
-          }
-          if (i === rows.length - 1 && phone) phone.classList.remove('is-scanning');
-        }, t);
-        t += 280;
-      });
-      later(cycle, t + 3800);
-    }
-    function setPaused(paused) {
-      showcase.classList.toggle('is-paused', paused);
-      if (paused) { clearTimers(); looping = false; }
-      else if (!looping) cycle();
-    }
-
-    showcase.classList.add('is-live');
-    if ('IntersectionObserver' in window) {
-      new IntersectionObserver(function (entries) {
-        visible = entries[0].isIntersecting;
-        setPaused(!visible || document.hidden);
-      }, { threshold: 0.15 }).observe(showcase);
-    }
-    document.addEventListener('visibilitychange', function () { setPaused(!visible || document.hidden); });
-    // Phones hide the showcase (display: none): nothing to animate there.
-    if (showcase.offsetParent === null) { setPaused(true); return; }
-    cycle();
-  }
-
   // ---------------- pages ----------------
 
   var pages = {
@@ -597,7 +510,6 @@
 
   document.addEventListener('DOMContentLoaded', function () {
     wirePasswordToggles();
-    liveRun();
     var page = document.body.dataset.page;
     if (pages[page]) pages[page]();
   });

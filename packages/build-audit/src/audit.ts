@@ -1,12 +1,13 @@
 import type {
-  AuditComponent, AuditEndpoint, AuditFinding, AuditPermission, AuditSdk, AuditSecret, AuditSeverity, BuildAudit,
+  AuditComponent, AuditFinding, AuditPermission, AuditSdk, AuditSeverity, BuildAudit,
 } from '@mobpilot/shared';
 import { findAll, parseAxml, type XmlNode } from './axml';
 import { readArscStrings } from './arsc';
-import { NON_PROD, NOISE_HOSTS, SDKS, SECRET_RULES, permissionRule } from './catalog';
+import { SDKS, permissionRule } from './catalog';
 import { readDex } from './dex';
 import { elfLoadAlignment } from './elf';
 import { PLAY_TARGET_SDK, PLAY_VISIBILITY_SDK, POLICY, RULES_AS_OF } from './policies';
+import { TextCollector, findApiPaths, incompleteScanFinding, nonProdFinding, ownTokens, scanEndpointsAndSecrets, secretFindings, sortAndCount } from './scan';
 import { Zip } from './zip';
 
 export type AuditResult = Omit<BuildAudit, 'id' | 'projectId' | 'createdAt' | 'source'>;
@@ -19,9 +20,6 @@ export interface AuditInput {
 }
 
 const ANDROID_NAME: Record<string, string> = { activity: 'activity', 'activity-alias': 'activity', service: 'service', receiver: 'receiver', provider: 'provider' };
-const MAX_TEXT_SCAN = 40 * 1024 * 1024;
-const SDK_HOSTS = ['googleapis.com', 'google.com', 'gstatic.com', 'android.com', 'googleusercontent.com', 'doubleclick.net', 'googlesyndication.com',
-  'google-analytics.com', 'googletagmanager.com', 'youtube.com', 'gvt1.com', 'crashlytics.com', 'firebaseapp.com', 'app-measurement.com', 'facebook.net', 'fbcdn.net', 'instagram.com'];
 
 const bool = (v: string | undefined): boolean | undefined => (v === 'true' ? true : v === 'false' ? false : undefined);
 const int = (v: string | undefined): number | undefined => {
@@ -29,10 +27,7 @@ const int = (v: string | undefined): number | undefined => {
   const n = Number(v);
   return Number.isFinite(n) ? n : undefined;
 };
-const mask = (s: string): string => (s.length <= 12 ? `${s.slice(0, 3)}…` : `${s.slice(0, 6)}…${s.slice(-4)}`);
 const short = (name: string): string => name.replace(/^android\.permission\./, '');
-
-interface TextSource { file: string; text: string }
 
 export function auditApk(input: AuditInput): AuditResult {
   if (input.apks.length === 0) throw new Error('No APK to audit');
@@ -56,13 +51,9 @@ export function auditApk(input: AuditInput): AuditResult {
   // ─── Code: DEX types + strings, and text-like files ────────────────────
   const types: string[] = [];
   const dexStrings: string[] = [];
-  const texts: TextSource[] = [];
-  let scanned = 0;
-  const addText = (file: string, text: string) => {
-    if (scanned > MAX_TEXT_SCAN) return;
-    scanned += text.length;
-    texts.push({ file, text });
-  };
+  const collector = new TextCollector();
+  const texts = collector.texts;
+  const addText = (file: string, text: string) => collector.add(file, text);
   for (const z of zips) {
     for (const n of z.zip.names()) {
       if (/^classes\d*\.dex$/.test(n)) {
@@ -211,49 +202,8 @@ export function auditApk(input: AuditInput): AuditResult {
 
   // ─── Endpoints, API routes, secrets ──────────────────────────────────────
   const pkg = manifest.attrs.package ?? '';
-  const pkgTokens = pkg.split('.').filter((t) => t.length >= 4 && !['android', 'mobile', 'apps', 'application', 'debug', 'release', 'prod'].includes(t));
-  const sdkHostOwner = (host: string): string | undefined => {
-    for (const r of SDKS) if (r.hosts?.some((h) => host === h || host.endsWith(`.${h}`))) return r.name;
-    if (SDK_HOSTS.some((h) => host === h || host.endsWith(`.${h}`))) return host.includes('facebook') || host.includes('fbcdn') || host.includes('instagram') ? 'Meta' : 'Google';
-    return undefined;
-  };
-  const hostMap = new Map<string, AuditEndpoint>();
-  const urlRe = /\b(https?|wss?):\/\/([a-zA-Z0-9][a-zA-Z0-9.-]*[a-zA-Z0-9])(:\d{2,5})?(\/[^\s"'<>\\^`|\x00-\x1f\x7f-\xff]*)?/g;
-  const secrets: AuditSecret[] = [];
-  const seenSecrets = new Set<string>();
-  for (const src of texts) {
-    for (const m of src.text.matchAll(urlRe)) {
-      const host = m[2]!.toLowerCase();
-      if (!host.includes('.') && host !== 'localhost') continue;
-      if (/\.(png|jpe?g|gif|svg|webp|xml|html?|js|css|json|txt|java|kt|dart|so)$/.test(host)) continue;
-      if (NOISE_HOSTS.some((h) => host === h || host.endsWith(`.${h}`) || `${host}${m[4] ?? ''}`.startsWith(h))) continue;
-      const url = `${m[1]}://${host}${m[3] ?? ''}${(m[4] ?? '').slice(0, 160)}`;
-      let ep = hostMap.get(host);
-      if (!ep) {
-        const owner = sdkHostOwner(host);
-        const labels = host.split('.');
-        const kind: AuditEndpoint['kind'] = NON_PROD.test(host) || labels.some((l) => NON_PROD.test(l)) ? 'non-production'
-          : owner ? 'sdk' : pkgTokens.some((t) => host.includes(t)) ? 'first-party' : 'third-party';
-        ep = { host, schemes: [], kind, owner, urls: [] };
-        hostMap.set(host, ep);
-      }
-      if (!ep.schemes.includes(m[1]!)) ep.schemes.push(m[1]!);
-      if (ep.urls.length < 12 && !ep.urls.includes(url)) ep.urls.push(url);
-    }
-    for (const rule of SECRET_RULES) {
-      for (const m of src.text.matchAll(rule.re)) {
-        const value = m[0];
-        const key = `${rule.kind}:${value}`;
-        if (seenSecrets.has(key) || secrets.length >= 60) continue;
-        seenSecrets.add(key);
-        secrets.push({ kind: rule.kind, value: mask(value), file: src.file, severity: rule.severity, note: rule.note });
-      }
-    }
-  }
-  const kindOrder = { 'first-party': 0, 'non-production': 1, 'third-party': 2, sdk: 3 };
-  const endpoints = [...hostMap.values()].sort((a, b) => kindOrder[a.kind] - kindOrder[b.kind] || a.host.localeCompare(b.host)).slice(0, 250);
-  const apiPaths = [...new Set(dexStrings.filter((s) => s.length < 120 && /^\/?(?:api|v[1-9]|rest|graphql|auth|oauth2?|users?|accounts?)(?:\/[\w{}.:-]+)+\/?$/i.test(s)))]
-    .sort().slice(0, 200);
+  const { endpoints, secrets, incomplete } = scanEndpointsAndSecrets(texts, { ownTokens: ownTokens(pkg) });
+  const apiPaths = findApiPaths(dexStrings);
 
   // ─── Findings ────────────────────────────────────────────────────────────
   const findings: AuditFinding[] = [];
@@ -382,23 +332,17 @@ export function auditApk(input: AuditInput): AuditResult {
   if (openComponents.length) add({ id: 'sec.exported', area: 'security', severity: openComponents.some((c) => c.type === 'provider') ? 'medium' : 'low', title: `${openComponents.length} exported component${openComponents.length === 1 ? '' : 's'} without a permission`, affects: openComponents.slice(0, 25).map((c) => `${c.type}: ${c.name}`), detail: 'Any app on the device can start/bind/query these. Exported providers can leak data; activities may be launched with crafted extras.', recommendation: 'Set exported="false" where not needed, or protect with a signature permission; validate all incoming intent data. MobPilot can test them with crafted intents.', policy: [POLICY.preparing] });
   if (uses('addJavascriptInterface')) add({ id: 'sec.js-bridge', area: 'security', severity: 'low', title: 'WebView JavaScript bridge (addJavascriptInterface)', detail: 'Pages loaded in the WebView can call into native code; loading untrusted URLs there is dangerous.', recommendation: 'Load only your own HTTPS content in bridged WebViews.' });
   if (uses('setAllowUniversalAccessFromFileURLs') || uses('setAllowFileAccessFromFileURLs')) add({ id: 'sec.webview-file', area: 'security', severity: 'medium', title: 'WebView file-URL access enabled', detail: 'file:// pages can read local files / any origin.', recommendation: 'Disable universal/file access from file URLs; use WebViewAssetLoader.' });
-  const nonProd = endpoints.filter((e) => e.kind === 'non-production');
-  if (nonProd.length) add({ id: 'sec.non-prod', area: 'quality', severity: 'medium', title: 'Development / staging endpoints inside the build', affects: nonProd.map((e) => e.host).slice(0, 20), detail: 'Hosts that look like dev, staging, QA, localhost or private IPs are compiled into the app.', recommendation: 'Confirm which backend this build talks to; strip test endpoints from release builds.', clarify: `Which environment should this build use? I found: ${nonProd.slice(0, 5).map((e) => e.host).join(', ')}.` });
+  const nonProd = nonProdFinding(endpoints);
+  if (nonProd) add(nonProd);
   if (has('dynamic-links')) add({ id: 'quality.dynamic-links', area: 'quality', severity: 'high', title: 'Firebase Dynamic Links is shut down', affects: ['Firebase Dynamic Links'], detail: 'The service stopped on 25 Aug 2025 — invite/deep links built on it no longer work.', recommendation: 'Migrate to App Links (and a deep-link provider if needed); test every deep link.' });
   if (has('safetynet')) add({ id: 'quality.safetynet', area: 'quality', severity: 'high', title: 'SafetyNet Attestation is turned off', affects: ['SafetyNet'], detail: 'Google shut SafetyNet Attestation down; calls fail, which can lock users out if the app requires a pass.', recommendation: 'Migrate to the Play Integrity API.' });
 
   // Secrets
-  const byKind = new Map<string, AuditSecret[]>();
-  for (const s of secrets) byKind.set(s.kind, [...(byKind.get(s.kind) ?? []), s]);
-  for (const [kind, list] of byKind) {
-    const first = list[0]!;
-    add({ id: `sec.secret.${kind}`, area: 'security', severity: first.severity, title: `${kind}${list.length > 1 ? ` ×${list.length}` : ''} found in the build`, affects: list.slice(0, 10).map((s) => `${s.value} (${s.file})`), detail: `${first.note} Anything inside an APK can be extracted with free tools.`, recommendation: first.severity === 'low' ? 'Restrict the key in Google Cloud Console (Android apps: package + SHA-1) and limit its APIs.' : 'Rotate it, move it to the backend, and remove it from the app.' });
-  }
+  for (const f of secretFindings(secrets, 'APK', 'Restrict the key in Google Cloud Console (Android apps: package + SHA-1) and limit its APIs.')) add(f);
+  const stopped = incompleteScanFinding(incomplete, 'sec.scan-incomplete');
+  if (stopped) add(stopped);
 
-  const sevOrder: Record<AuditSeverity, number> = { blocker: 0, high: 1, medium: 2, low: 3, info: 4 };
-  findings.sort((a, b) => sevOrder[a.severity] - sevOrder[b.severity]);
-  const counts = { blocker: 0, high: 0, medium: 0, low: 0, info: 0, clarify: 0 };
-  for (const f of findings) { counts[f.severity]++; if (f.clarify) counts.clarify++; }
+  const counts = sortAndCount(findings);
 
   const permOrder = { restricted: 0, unnecessary: 1, review: 2, deprecated: 3, ok: 4 };
   return {

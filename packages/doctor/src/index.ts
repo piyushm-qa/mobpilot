@@ -21,6 +21,10 @@ export interface DoctorContext {
   adbBin: string;
   emulatorBin: string;
   androidHome?: string;
+  /** go-ios, for iPhones. Missing = the iPhone checks are skipped. */
+  goIosBin?: string;
+  /** Bundle ID WebDriverAgent was signed with (settings); empty = Appium's default. */
+  wdaBundleId?: string;
   /** Node binary used to run the runtime (Electron in RUN_AS_NODE mode). */
   nodeBin: string;
   nodeEnv: Record<string, string>;
@@ -149,6 +153,14 @@ export function helpFor(platform: NodeJS.Platform = process.platform) {
       darwin: 'Enable **USB debugging** (tap Build number 7×, then Developer options), connect the cable and accept the prompt on the phone. Or start an emulator.',
       win32: 'Enable **USB debugging** (Settings → About phone → tap Build number 7×, then Developer options). Connect the cable and accept **"Allow USB debugging?"**. If Windows doesn\'t detect the phone, install the [Google USB driver](https://developer.android.com/studio/run/win-usb) or your phone maker\'s [OEM driver](https://developer.android.com/studio/run/oem-usb). Or start an emulator.',
     }),
+    goIos: 'MobPilot talks to iPhones through **go-ios** (free, MIT licence), which ships with MobPilot. If it is missing, install it with `npm install -g go-ios` or download it from the [go-ios releases](https://github.com/danielpaulus/go-ios/releases), then set its path in **Settings → iPhone**.',
+    appleUsb: pick({
+      win32: 'Windows needs Apple\'s USB driver to see an iPhone. Install the **Apple Devices** app from the [Microsoft Store](https://apps.microsoft.com/search?query=Apple%20Devices) (or iTunes), then reconnect the iPhone.',
+      darwin: 'macOS has Apple\'s USB service built in. Reconnect the iPhone and unlock it.',
+      linux: 'Install the iPhone USB service: `sudo apt install usbmuxd` (or your distribution\'s package), then reconnect the iPhone.',
+    }),
+    iphone: 'Connect the iPhone with a cable, unlock it and tap **Trust** on the pop-up. On iOS 16 and later turn on **Developer Mode** (Settings → Privacy & Security → Developer Mode). The setting appears once a developer app such as WebDriverAgent is installed.',
+    wda: '**WebDriverAgent** is the helper app that lets MobPilot read and tap the iPhone screen. Install it once per iPhone in **Settings → iPhone**: choose the `.p12` certificate and the `.mobileprovision` profile your developer gave you (the profile must include this iPhone\'s UDID). Then on the iPhone open Settings → General → VPN & Device Management and trust the developer.',
     emulator: 'Install [Android Studio](https://developer.android.com/studio), open **Device Manager** and create a virtual device (Pixel, API 33+). It then appears under Devices in MobPilot. Optional if you test on a physical phone.',
     playwright: 'Click **Install Chromium** to download the browser Playwright uses (~150 MB, one time).',
     scrcpy: pick({
@@ -236,7 +248,61 @@ export async function runChecks(ctx: DoctorContext): Promise<DoctorCheck[]> {
       : { id: 'scrcpy', label: 'scrcpy (external mirror)', group: 'optional', required: false, status: 'warn', detail: 'Not installed (optional)', help: HELP.scrcpy }];
   })();
 
-  return (await Promise.all([claude, android, runtime, optional])).flat();
+  const iphone = (async (): Promise<DoctorCheck[]> => (ctx.goIosBin ? iosChecks(ctx.goIosBin, exec, ctx.wdaBundleId) : []))();
+
+  return (await Promise.all([claude, android, iphone, runtime, optional])).flat();
+}
+
+const DEFAULT_WDA = 'com.facebook.WebDriverAgentRunner.xctrunner';
+
+/** go-ios prints JSON on stdout; the last JSON line is the answer. */
+function lastJson(out: string): unknown {
+  const lines = out.trim().split(/\r?\n/).reverse();
+  for (const l of lines) { try { return JSON.parse(l); } catch { /* keep looking */ } }
+  return undefined;
+}
+
+/**
+ * iPhone set-up, in the order a person fixes it: go-ios, Apple's USB service, a trusted iPhone,
+ * WebDriverAgent on it. None are required: Android-only set-ups stay green.
+ */
+export async function iosChecks(bin: string, exec: Exec, wdaBundleId?: string): Promise<DoctorCheck[]> {
+  const g = 'ios' as const;
+  const v = await exec(bin, ['version']);
+  if (!v.ok) return [{ id: 'go-ios', label: 'go-ios', group: g, required: false, status: 'warn', detail: 'Not found: needed only to test on iPhones', help: HELP.goIos }];
+  const version = (lastJson(v.stdout) as { version?: string } | undefined)?.version;
+  const out: DoctorCheck[] = [{ id: 'go-ios', label: 'go-ios', group: g, required: false, status: 'ok', detail: bin, version }];
+
+  const list = await exec(bin, ['list'], { timeoutMs: 15_000 });
+  if (/27015|usbmux/i.test(list.stderr)) {
+    out.push({ id: 'apple-usb', label: "Apple's USB service", group: g, required: false, status: 'warn', detail: 'Not running: Windows cannot see an iPhone yet', help: HELP.appleUsb });
+    return out;
+  }
+  out.push({ id: 'apple-usb', label: "Apple's USB service", group: g, required: false, status: 'ok', detail: 'Running' });
+  const ids = ((lastJson(list.stdout) as { deviceList?: unknown[] } | undefined)?.deviceList ?? [])
+    .map((d) => (typeof d === 'string' ? d : String((d as Record<string, unknown>)['Udid'] ?? '')))
+    .filter((d) => /^[0-9A-Fa-f-]{25,40}$/.test(d));
+  if (!ids.length) {
+    out.push({ id: 'iphone', label: 'iPhone', group: g, required: false, status: 'warn', detail: 'No iPhone connected', help: HELP.iphone });
+    return out;
+  }
+  const udid = ids[0]!;
+  const info = await exec(bin, ['info', `--udid=${udid}`], { timeoutMs: 15_000 });
+  if (!info.ok || !info.stdout.trim()) {
+    out.push({ id: 'iphone', label: 'iPhone', group: g, required: false, status: 'warn', detail: 'Connected but not trusted: unlock it and tap Trust', help: HELP.iphone });
+    return out;
+  }
+  const o = (lastJson(info.stdout) ?? {}) as Record<string, unknown>;
+  const ver = String(o['ProductVersion'] ?? '');
+  out.push({ id: 'iphone', label: 'iPhone', group: g, required: false, status: 'ok', detail: `${ids.length} connected${ver ? ` · iOS ${ver}` : ''}` });
+
+  const bundle = wdaBundleId?.trim() || DEFAULT_WDA;
+  const apps = await exec(bin, ['apps', `--udid=${udid}`], { timeoutMs: 30_000 });
+  const installed = apps.ok && apps.stdout.includes(bundle);
+  out.push(installed
+    ? { id: 'wda', label: 'WebDriverAgent', group: g, required: false, status: 'ok', detail: `Installed (${bundle})` }
+    : { id: 'wda', label: 'WebDriverAgent', group: g, required: false, status: 'warn', detail: `Not installed on the iPhone (${bundle})`, help: HELP.wda });
+  return out;
 }
 
 export interface FixHandle {

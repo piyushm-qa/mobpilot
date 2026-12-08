@@ -269,11 +269,14 @@ export const SECRET_RULES: SecretRule[] = [
   { kind: 'Slack token', re: /\bxox[abprs]-[0-9A-Za-z-]{10,}/g, severity: 'high', note: 'Revoke it; it allows posting/reading in your Slack workspace.' },
   { kind: 'Slack webhook', re: /https:\/\/hooks\.slack\.com\/services\/[A-Za-z0-9/]+/g, severity: 'high', note: 'Anyone can post to your channel with this URL.' },
   { kind: 'SendGrid API key', re: /\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}\b/g, severity: 'high', note: 'Allows sending email as you. Keep it server-side.' },
-  { kind: 'OpenAI API key', re: /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}T3BlbkFJ[A-Za-z0-9_-]{20,}|\bsk-proj-[A-Za-z0-9_-]{40,}/g, severity: 'high', note: 'Billable AI key. Proxy AI calls through your backend.' },
+  // The lookbehinds try only the first "sk-" (and the first "sk-proj-") of a run of key characters: if it cannot match,
+  // no later one in the same run can, and trying each one made a crafted run cost quadratic time (minutes for 64 KB).
+  { kind: 'OpenAI API key', re: /\bsk-(?<!\bsk-[A-Za-z0-9_-]*?\bsk-)(?:proj-)?[A-Za-z0-9_-]{20,}T3BlbkFJ[A-Za-z0-9_-]{20,}|\bsk-proj-(?<!\bsk-proj-[A-Za-z0-9_-]*?\bsk-proj-)[A-Za-z0-9_-]{40,}/g, severity: 'high', note: 'Billable AI key. Proxy AI calls through your backend.' },
   { kind: 'Anthropic API key', re: /\bsk-ant-[A-Za-z0-9_-]{30,}/g, severity: 'high', note: 'Billable AI key. Proxy AI calls through your backend.' },
   { kind: 'Mapbox secret token', re: /\bsk\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}/g, severity: 'high', note: 'Secret (sk.) Mapbox tokens must stay server-side; apps use public pk. tokens.' },
   { kind: 'Twilio API key', re: /\bSK[0-9a-f]{32}\b/g, severity: 'medium', note: 'Looks like a Twilio API key SID; the secret must not ship in the app.' },
-  { kind: 'Hard-coded JWT', re: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, severity: 'medium', note: 'A fixed bearer token in the build — check it is not a real user/admin session.' },
+  // Only the first "eyJ" of a run is tried, for the same reason as the OpenAI rule ("eyJ-eyJ-…" was quadratic).
+  { kind: 'Hard-coded JWT', re: /\beyJ(?<!\beyJ[A-Za-z0-9_-]*?\beyJ)[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, severity: 'medium', note: 'A fixed bearer token in the build — check it is not a real user/admin session.' },
   { kind: 'Credentials in URL', re: /\bhttps?:\/\/[A-Za-z0-9._%+-]{2,}:[^@\s/"']{3,}@[A-Za-z0-9.-]+/g, severity: 'high', note: 'Username/password embedded in a URL.' },
   { kind: 'Google API key', re: /\bAIza[0-9A-Za-z_-]{35}\b/g, severity: 'low', note: 'Normal for Firebase/Maps, but make sure it is restricted to this package name + signing certificate in Google Cloud.' },
   { kind: 'Generic secret assignment', re: /\b(?:api[_-]?key|api[_-]?secret|client[_-]?secret|secret[_-]?key|auth[_-]?token|access[_-]?token|password|passwd)["']?\s*[:=]\s*["'][A-Za-z0-9_\-+/=]{12,}["']/gi, severity: 'medium', note: 'Looks like a credential assigned in code/config. Confirm it is not a real secret.' },
@@ -281,3 +284,180 @@ export const SECRET_RULES: SecretRule[] = [
 
 /** Names that hint an endpoint is not production. */
 export const NON_PROD = /(^|[.-])(dev|develop|staging|stage|stg|uat|qa|test|testing|sandbox|preprod|demo|local)([.-]|\d|$)|^localhost$|^10\.0\.2\.2$|^127\.|^192\.168\.|^10\.\d+\.|^172\.(1[6-9]|2\d|3[01])\./i;
+
+// ─── iOS ───────────────────────────────────────────────────────────────────
+
+export interface IosSdkRule {
+  /** Id of the matching SDKS entry (name, category and data reused), or an iOS-only id with its own name/category. */
+  id: string;
+  /** Names without extension: embedded frameworks (Frameworks/X.framework), linked @rpath frameworks, resource bundles (X.bundle, X_Privacy.bundle). */
+  frameworks: string[];
+  /** Objective-C class names compiled into the executable, for SDKs linked statically. */
+  classes?: string[];
+  name?: string;
+  category?: SdkCategory;
+  collects?: string;
+  note?: string;
+}
+
+export const IOS_SDKS: IosSdkRule[] = [
+  // Firebase / Google
+  { id: 'firebase-core', name: 'Firebase (core)', category: 'other', frameworks: ['FirebaseCore'], classes: ['FIRApp'] },
+  { id: 'firebase-analytics', frameworks: ['FirebaseAnalytics', 'GoogleAppMeasurement'], classes: ['FIRAnalytics'] },
+  { id: 'crashlytics', frameworks: ['FirebaseCrashlytics'], classes: ['FIRCrashlytics'] },
+  { id: 'fcm', frameworks: ['FirebaseMessaging'], classes: ['FIRMessaging'] },
+  { id: 'firebase-auth', frameworks: ['FirebaseAuth'], classes: ['FIRAuth'] },
+  { id: 'firestore', frameworks: ['FirebaseFirestore'], classes: ['FIRFirestore'] },
+  { id: 'rtdb', frameworks: ['FirebaseDatabase'], classes: ['FIRDatabase'] },
+  { id: 'firebase-storage', frameworks: ['FirebaseStorage'] },
+  { id: 'remote-config', frameworks: ['FirebaseRemoteConfig'], classes: ['FIRRemoteConfig'] },
+  { id: 'firebase-perf', frameworks: ['FirebasePerformance'], classes: ['FIRPerformance'] },
+  { id: 'dynamic-links', frameworks: ['FirebaseDynamicLinks'], classes: ['FIRDynamicLinks'] },
+  { id: 'admob', frameworks: ['GoogleMobileAds'], classes: ['GADMobileAds'] },
+  { id: 'google-maps', frameworks: ['GoogleMaps', 'GoogleMapsBase', 'GoogleMapsCore'], classes: ['GMSServices'] },
+  { id: 'places', frameworks: ['GooglePlaces'], classes: ['GMSPlacesClient'] },
+  { id: 'google-signin-ios', name: 'Google Sign-In', category: 'auth', collects: 'Name, email, Google account ID', frameworks: ['GoogleSignIn'], classes: ['GIDSignIn'] },
+  // Meta
+  { id: 'facebook-core', frameworks: ['FBSDKCoreKit', 'FBSDKCoreKit_Basics', 'FBAEMKit'], classes: ['FBSDKApplicationDelegate', 'FBSDKAppEvents'] },
+  { id: 'facebook-login', frameworks: ['FBSDKLoginKit'], classes: ['FBSDKLoginManager'] },
+  { id: 'facebook-ads', frameworks: ['FBAudienceNetwork'], classes: ['FBAdView'] },
+  // Attribution / analytics / engagement
+  { id: 'appsflyer', frameworks: ['AppsFlyerLib'], classes: ['AppsFlyerLib'] },
+  { id: 'adjust', frameworks: ['AdjustSdk', 'Adjust'], classes: ['ADJConfig'] },
+  { id: 'branch', frameworks: ['Branch', 'BranchSDK'], classes: ['BranchUniversalObject'] },
+  { id: 'singular', frameworks: ['Singular'] },
+  { id: 'kochava', frameworks: ['KochavaTracker', 'KochavaCore', 'KochavaNetworking'] },
+  { id: 'mixpanel', frameworks: ['Mixpanel'], classes: ['MixpanelPeople'] },
+  { id: 'amplitude', frameworks: ['Amplitude', 'AmplitudeSwift'], classes: ['AMPIdentify'] },
+  { id: 'segment', frameworks: ['Segment'], classes: ['SEGAnalytics'] },
+  { id: 'clevertap', frameworks: ['CleverTapSDK'], classes: ['CleverTapInstanceConfig'] },
+  { id: 'moengage', frameworks: ['MoEngageSDK', 'MoEngage'] },
+  { id: 'webengage', frameworks: ['WebEngage'] },
+  { id: 'braze', frameworks: ['BrazeKit', 'BrazeUI', 'Appboy_iOS_SDK'], classes: ['Appboy'] },
+  { id: 'onesignal', frameworks: ['OneSignal', 'OneSignalFramework', 'OneSignalCore'], classes: ['OneSignal'] },
+  { id: 'posthog', frameworks: ['PostHog'], classes: ['PHGPostHog'] },
+  // Session replay
+  { id: 'clarity', frameworks: ['Clarity'] },
+  { id: 'uxcam', frameworks: ['UXCam'], classes: ['UXCam'] },
+  { id: 'smartlook', frameworks: ['Smartlook', 'SmartlookAnalytics'] },
+  { id: 'fullstory', frameworks: ['FullStory'] },
+  // Crash / monitoring
+  { id: 'sentry', frameworks: ['Sentry', 'SentrySwiftUI'], classes: ['SentrySDK', 'SentryClient'] },
+  { id: 'bugsnag', frameworks: ['Bugsnag'], classes: ['BugsnagConfiguration'] },
+  { id: 'newrelic', frameworks: ['NewRelic', 'NewRelicAgent'], classes: ['NewRelicAgent'] },
+  { id: 'datadog', frameworks: ['DatadogCore', 'DatadogRUM', 'DatadogLogs'] },
+  { id: 'instabug', frameworks: ['Instabug'], classes: ['Instabug'] },
+  // Ads
+  { id: 'applovin', frameworks: ['AppLovinSDK'], classes: ['ALSdk'] },
+  { id: 'ironsource', frameworks: ['IronSource'], classes: ['IronSource'] },
+  { id: 'unity-ads', frameworks: ['UnityAds'], classes: ['UnityAds'] },
+  { id: 'vungle', frameworks: ['VungleSDK', 'VungleAdsSDK'], classes: ['VungleSDK'] },
+  { id: 'inmobi', frameworks: ['InMobiSDK'], classes: ['IMSdk'] },
+  { id: 'mintegral', frameworks: ['MTGSDK'], classes: ['MTGSDK'] },
+  { id: 'pangle', frameworks: ['PAGAdSDK', 'BUAdSDK'], classes: ['PAGSdk', 'BUAdSDKManager'] },
+  { id: 'chartboost', frameworks: ['ChartboostSDK', 'Chartboost'], classes: ['Chartboost'] },
+  // Payments
+  { id: 'razorpay', frameworks: ['Razorpay', 'RazorpayCheckout'], classes: ['RazorpayCheckout'] },
+  { id: 'stripe', frameworks: ['Stripe', 'StripeCore', 'StripePayments', 'StripePaymentSheet'], classes: ['STPAPIClient'] },
+  { id: 'paypal', frameworks: ['PayPalCheckout', 'BraintreeCore', 'Braintree'], classes: ['BTAPIClient'] },
+  { id: 'adyen', frameworks: ['Adyen'] },
+  { id: 'revenuecat', frameworks: ['RevenueCat'], classes: ['RCPurchases'] },
+  // Auth
+  { id: 'auth0', frameworks: ['Auth0'] },
+  { id: 'msal', frameworks: ['MSAL'], classes: ['MSALPublicClientApplication'] },
+  { id: 'appauth', frameworks: ['AppAuth', 'AppAuthCore'], classes: ['OIDAuthorizationService'] },
+  // Networking / data
+  { id: 'alamofire', name: 'Alamofire', category: 'networking', frameworks: ['Alamofire'] },
+  { id: 'afnetworking', name: 'AFNetworking', category: 'networking', frameworks: ['AFNetworking'], classes: ['AFHTTPSessionManager'] },
+  { id: 'apollo', frameworks: ['Apollo', 'ApolloAPI'] },
+  { id: 'socketio', frameworks: ['SocketIO'] },
+  { id: 'grpc', frameworks: ['GRPCClient'], classes: ['GRPCCall'] },
+  { id: 'realm', frameworks: ['Realm', 'RealmSwift'], classes: ['RLMRealm'] },
+  { id: 'sqlcipher', frameworks: ['SQLCipher'] },
+  { id: 'supabase', frameworks: ['Supabase'] },
+  // Media / chat / maps / ML
+  { id: 'sdwebimage', name: 'SDWebImage', category: 'media', frameworks: ['SDWebImage'], classes: ['SDWebImageManager'] },
+  { id: 'kingfisher', name: 'Kingfisher', category: 'media', frameworks: ['Kingfisher'] },
+  { id: 'lottie', name: 'Lottie', category: 'media', frameworks: ['Lottie'], classes: ['LOTAnimationView'] },
+  { id: 'agora', frameworks: ['AgoraRtcKit'], classes: ['AgoraRtcEngineKit'] },
+  { id: 'twilio', frameworks: ['TwilioVideo', 'TwilioVoice', 'TwilioConversationsClient'], classes: ['TwilioVideoSDK'] },
+  { id: 'webrtc', frameworks: ['WebRTC'], classes: ['RTCPeerConnectionFactory'] },
+  { id: 'sendbird', frameworks: ['SendbirdChatSDK', 'SendBirdSDK'], classes: ['SBDMain'] },
+  { id: 'stream-chat', frameworks: ['StreamChat', 'StreamChatUI'] },
+  { id: 'intercom', frameworks: ['Intercom'], classes: ['Intercom'] },
+  { id: 'zendesk', frameworks: ['ZendeskSDK', 'ZendeskCoreSDK', 'SupportSDK'] },
+  { id: 'freshchat', frameworks: ['FreshchatSDK'], classes: ['Freshchat'] },
+  { id: 'mapbox', frameworks: ['MapboxMaps', 'Mapbox', 'MapboxCoreMaps'], classes: ['MGLMapView'] },
+  { id: 'tflite', frameworks: ['TensorFlowLiteC', 'TensorFlowLite'], classes: ['TFLInterpreter'] },
+  // OTA code updates
+  { id: 'codepush', frameworks: ['CodePush'], classes: ['CodePush'] },
+  { id: 'expo-updates', frameworks: ['EXUpdates', 'EXUpdatesInterface'], classes: ['EXUpdatesAppController'] },
+];
+
+/** Info.plist purpose strings (…UsageDescription): label, and whether the prompt guards personal data or sensors. */
+export const IOS_USAGE: Record<string, { label: string; sensitive: boolean }> = {
+  NSCameraUsageDescription: { label: 'Camera', sensitive: true },
+  NSMicrophoneUsageDescription: { label: 'Microphone', sensitive: true },
+  NSPhotoLibraryUsageDescription: { label: 'Photos', sensitive: true },
+  NSPhotoLibraryAddUsageDescription: { label: 'Save to Photos', sensitive: false },
+  NSLocationWhenInUseUsageDescription: { label: 'Location (while using the app)', sensitive: true },
+  NSLocationAlwaysAndWhenInUseUsageDescription: { label: 'Location (always)', sensitive: true },
+  NSLocationAlwaysUsageDescription: { label: 'Location (always, iOS 10 and earlier)', sensitive: true },
+  NSLocationUsageDescription: { label: 'Location (legacy)', sensitive: true },
+  NSContactsUsageDescription: { label: 'Contacts', sensitive: true },
+  NSCalendarsUsageDescription: { label: 'Calendars', sensitive: true },
+  NSCalendarsFullAccessUsageDescription: { label: 'Calendars (full access)', sensitive: true },
+  NSCalendarsWriteOnlyAccessUsageDescription: { label: 'Calendars (add events only)', sensitive: false },
+  NSRemindersUsageDescription: { label: 'Reminders', sensitive: true },
+  NSRemindersFullAccessUsageDescription: { label: 'Reminders (full access)', sensitive: true },
+  NSMotionUsageDescription: { label: 'Motion & fitness', sensitive: true },
+  NSHealthShareUsageDescription: { label: 'Health (read)', sensitive: true },
+  NSHealthUpdateUsageDescription: { label: 'Health (write)', sensitive: true },
+  NSHealthClinicalHealthRecordsShareUsageDescription: { label: 'Health records', sensitive: true },
+  NSBluetoothAlwaysUsageDescription: { label: 'Bluetooth', sensitive: true },
+  NSBluetoothPeripheralUsageDescription: { label: 'Bluetooth (legacy)', sensitive: true },
+  NSSpeechRecognitionUsageDescription: { label: 'Speech recognition', sensitive: true },
+  NSFaceIDUsageDescription: { label: 'Face ID', sensitive: false },
+  NSUserTrackingUsageDescription: { label: 'Tracking (App Tracking Transparency)', sensitive: true },
+  NSLocalNetworkUsageDescription: { label: 'Local network', sensitive: true },
+  NSAppleMusicUsageDescription: { label: 'Media & Apple Music', sensitive: true },
+  NSHomeKitUsageDescription: { label: 'Home (HomeKit)', sensitive: true },
+  NSSiriUsageDescription: { label: 'Siri', sensitive: false },
+  NFCReaderUsageDescription: { label: 'NFC', sensitive: false },
+  NSNearbyInteractionUsageDescription: { label: 'Nearby interaction', sensitive: true },
+  NSNearbyInteractionAllowOnceUsageDescription: { label: 'Nearby interaction (once)', sensitive: true },
+  NSFocusStatusUsageDescription: { label: 'Focus status', sensitive: true },
+  NSSensorKitUsageDescription: { label: 'SensorKit research data', sensitive: true },
+  NSIdentityUsageDescription: { label: 'ID in Wallet', sensitive: true },
+  NSFallDetectionUsageDescription: { label: 'Fall detection', sensitive: true },
+  NSGKFriendListUsageDescription: { label: 'Game Center friends', sensitive: true },
+  NSVideoSubscriberAccountUsageDescription: { label: 'TV provider account', sensitive: true },
+};
+
+/**
+ * System frameworks whose use needs a purpose string: linking one without any of `keys` means the app is stopped
+ * (Face ID: the request fails) if it asks for access, and App Store Connect flags the upload (ITMS-90683).
+ * The first key is the one to add.
+ */
+export const IOS_PROTECTED_FRAMEWORKS: { framework: string; keys: string[] }[] = [
+  { framework: 'Contacts', keys: ['NSContactsUsageDescription'] },
+  { framework: 'AddressBook', keys: ['NSContactsUsageDescription'] },
+  { framework: 'CoreLocation', keys: ['NSLocationWhenInUseUsageDescription', 'NSLocationAlwaysAndWhenInUseUsageDescription'] },
+  { framework: 'Photos', keys: ['NSPhotoLibraryUsageDescription', 'NSPhotoLibraryAddUsageDescription'] },
+  { framework: 'EventKit', keys: ['NSCalendarsFullAccessUsageDescription', 'NSCalendarsWriteOnlyAccessUsageDescription', 'NSCalendarsUsageDescription', 'NSRemindersFullAccessUsageDescription', 'NSRemindersUsageDescription'] },
+  { framework: 'CoreBluetooth', keys: ['NSBluetoothAlwaysUsageDescription'] },
+  { framework: 'HealthKit', keys: ['NSHealthShareUsageDescription', 'NSHealthUpdateUsageDescription'] },
+  { framework: 'AppTrackingTransparency', keys: ['NSUserTrackingUsageDescription'] },
+  { framework: 'Speech', keys: ['NSSpeechRecognitionUsageDescription'] },
+  { framework: 'CoreNFC', keys: ['NFCReaderUsageDescription'] },
+  { framework: 'HomeKit', keys: ['NSHomeKitUsageDescription'] },
+  { framework: 'LocalAuthentication', keys: ['NSFaceIDUsageDescription'] },
+  { framework: 'NearbyInteraction', keys: ['NSNearbyInteractionUsageDescription', 'NSNearbyInteractionAllowOnceUsageDescription'] },
+];
+
+/** iOS hosts (or host + path prefixes) that are documentation, not endpoints: every XML plist names Apple's DTD. */
+export const IOS_NOISE_HOSTS = ['www.apple.com/DTDs', 'apple.com/DTDs', 'developer.apple.com', 'www.apple.com/appleca', 'crl.apple.com', 'ocsp.apple.com'];
+/** Apple's own services, so they are not mistaken for the app's backend. */
+export const IOS_VENDOR_HOSTS = [
+  { host: 'apple.com', owner: 'Apple' }, { host: 'icloud.com', owner: 'Apple' }, { host: 'mzstatic.com', owner: 'Apple' }, { host: 'apple-cloudkit.com', owner: 'Apple' },
+];

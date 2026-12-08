@@ -1,8 +1,8 @@
 // Typed data hooks over the query cache, plus the live server-event bridge.
 import { useEffect } from 'react';
 import type {
-  Artifact, Insight, InsightReport,
-  AppSettings, Avd, Bug, Device, DeviceDetail, DoctorCheck, Project, ProjectDoc, RegenerationView, Run, Script, Session, TestCase, WebhookSubscription,
+  Artifact, Insight, InsightReport, PassCaseResult, PassItem, PassView,
+  AppSettings, Avd, Bug, Device, DeviceDetail, DevicePlatform, DoctorCheck, Project, ProjectDoc, RegenerationView, Run, Script, Session, TestCase, WebhookSubscription,
 } from '@mobpilot/shared';
 import { get, subscribe } from './api';
 import { invalidate, useQuery } from './query';
@@ -29,6 +29,10 @@ export const keys = {
   runs: (id: string) => `p/${id}/runs`,
   sessions: (id: string) => `p/${id}/sessions`,
   artifacts: (id: string) => `p/${id}/artifacts`,
+  /** Retest and regression passes; the active pass and each pass's view live under it. */
+  passes: (id: string) => `p/${id}/passes`,
+  activePass: (id: string) => `p/${id}/passes/active`,
+  pass: (id: string, passId: string) => `p/${id}/passes/${passId}`,
   devices: 'devices',
   emulators: 'emulators',
   settings: 'settings',
@@ -54,6 +58,18 @@ export const useBugs = (id: string | null) => useQuery(opt(id, keys.bugs), () =>
 export const useArtifacts = (id: string | null) => useQuery(opt(id, keys.artifacts), () => get<Artifact[]>(`/projects/${id}/artifacts`));
 export const useScripts = (id: string | null) => useQuery(opt(id, keys.scripts), () => get<Script[]>(`/projects/${id}/scripts`));
 export const useRuns = (id: string | null) => useQuery(opt(id, keys.runs), () => get<Run[]>(`/projects/${id}/runs`));
+/** Every retest and regression pass, newest first (counts only). */
+export const usePasses = (id: string | null, pollMs?: number) => useQuery(opt(id, keys.passes), () => get<PassView[]>(`/projects/${id}/passes`), { pollMs });
+/** The pass the agent is working through now (null when none). Polled while shown. */
+export const useActivePass = (id: string | null, pollMs?: number) =>
+  useQuery(opt(id, keys.activePass), () => get<PassView | null>(`/projects/${id}/passes/active`), { pollMs });
+/** One pass with its per-module table. */
+export const usePass = (id: string | null, passId: string | null, pollMs?: number) =>
+  useQuery(id && passId ? keys.pass(id, passId) : null, () => get<PassView>(`/projects/${id}/passes/${passId}`), { pollMs });
+export type PassCaseRow = PassItem & { result?: PassCaseResult };
+/** A page of a pass's cases; `query` is e.g. "result=failed&module=WFAUTH&limit=100". */
+export const usePassCases = (id: string | null, passId: string | null, query: string) =>
+  useQuery(id && passId ? `${keys.pass(id, passId)}/cases?${query}` : null, () => get<{ total: number; items: PassCaseRow[] }>(`/projects/${id}/passes/${passId}/cases?${query}`));
 /** A Product insights review in the list: its project, finding counts and latest session. */
 export interface ReviewRow {
   project: Project;
@@ -73,6 +89,11 @@ export const useInsightVersions = (id: string | null, pollMs?: number) =>
 export const useSessions = (id: string | null, pollMs?: number) => useQuery(opt(id, keys.sessions), () => get<SessionRow[]>(`/projects/${id}/sessions`), { pollMs });
 /** Screens about devices pass a short poll so plugging a phone in shows up within seconds. */
 export const useDevices = (pollMs = 15_000) => useQuery(keys.devices, () => get<Device[]>('/devices'), { pollMs });
+/** Android or iPhone, from the device list (undefined until the device is listed). */
+export const useDevicePlatform = (id: string | null | undefined): DevicePlatform | undefined => {
+  const devices = useDevices();
+  return id ? devices.data?.find((d) => d.id === id)?.platform : undefined;
+};
 export const useDeviceDetail = (id: string | null) => useQuery(id ? `devices/${id}` : null, () => get<DeviceDetail>(`/devices/${id}`));
 export const useEmulators = () => useQuery(keys.emulators, () => get<Avd[]>('/emulators'));
 export const useSettings = () => useQuery(keys.settings, () => get<AppSettings>('/settings'));
@@ -86,9 +107,9 @@ export function useServerEvents(): void {
     if (e.type.startsWith('device.')) { invalidate(keys.devices); invalidate(keys.doctor); return; }
     if (!pid) return;
     invalidate(keys.summary(pid));
-    if (e.type === 'testcases.changed') { invalidate(keys.testCases(pid)); invalidate(keys.regeneration(pid)); invalidate(keys.generation(pid)); invalidate(keys.project(pid)); }
-    else if (e.type === 'bug.created') { invalidate(keys.bugs(pid)); invalidate(keys.artifacts(pid)); }
+    if (e.type === 'testcases.changed') { invalidate(keys.testCases(pid)); invalidate(keys.regeneration(pid)); invalidate(keys.generation(pid)); invalidate(keys.project(pid)); invalidate(keys.passes(pid)); }
+    else if (e.type === 'bug.created' || e.type === 'bug.updated') { invalidate(keys.bugs(pid)); invalidate(keys.artifacts(pid)); invalidate(keys.passes(pid)); }
     else if (e.type === 'script.saved') invalidate(keys.scripts(pid));
-    else if (e.type.startsWith('run.')) { invalidate(keys.runs(pid)); invalidate(keys.testCases(pid)); }
+    else if (e.type.startsWith('run.')) { invalidate(keys.runs(pid)); invalidate(keys.testCases(pid)); invalidate(keys.passes(pid)); }
   }), []);
 }

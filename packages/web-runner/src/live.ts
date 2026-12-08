@@ -35,6 +35,18 @@ export interface ConsoleEntry {
 }
 
 /**
+ * Nothing on the page matches the target: a wrong or early locator, not a crash. `statusCode` makes the API
+ * answer 404 with this message; as a plain Error it became "Internal error" and the agent lost the hint.
+ */
+export class NoMatchError extends Error {
+  readonly statusCode = 404;
+  constructor(message: string) {
+    super(message);
+    this.name = 'NoMatchError';
+  }
+}
+
+/**
  * The live, headless browser behind a Web project's Studio mirror. The agent
  * and the user drive the same page: screenshots feed the mirror, clicks on the
  * mirror become page.mouse clicks.
@@ -168,7 +180,7 @@ export class LiveBrowser {
     try {
       const loc = (await this.locate(target)).first();
       await loc.waitFor({ state: 'attached', timeout: 5_000 }).catch(() => undefined);
-      if (!(await loc.count())) throw new Error(`no element matches the target on ${page.url()}. Call web_snapshot to find the component (e.g. css "header", "section:nth-of-type(2)", "footer").`);
+      if (!(await loc.count())) throw new NoMatchError(`no element matches the target on ${page.url()}. Call web_snapshot to find the component (e.g. css "header", "section:nth-of-type(2)", "footer").`);
       await loc.scrollIntoViewIfNeeded({ timeout: 5_000 }).catch(() => undefined);
       await page.waitForTimeout(250);
       const facts = await loc.evaluate((el: any) => {
@@ -308,7 +320,7 @@ export class LiveBrowser {
     const count = await loc.count();
     if (count === 0) {
       const page = await this.ensure();
-      throw new Error(`no element matches the target on ${page.url()} (waited 5 s). Call web_snapshot to see the page's roles and names; text/label/name match a case-insensitive substring unless exact is true.`);
+      throw new NoMatchError(`no element matches the target on ${page.url()} (waited 5 s). Call web_snapshot to see the page's roles and names; text/label/name match a case-insensitive substring unless exact is true.`);
     }
     if (count > 1 && target.nth === undefined) loc = loc.first();
     switch (action.type) {

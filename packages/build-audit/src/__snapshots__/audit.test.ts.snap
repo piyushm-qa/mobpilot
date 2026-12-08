@@ -1,0 +1,949 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`build audit > keeps the Android audit result, report and brief byte-for-byte (pinned) > brief 1`] = `
+"Build audit aud_1 — com.acme.shop 1.2.0 (42) · Native (Kotlin/Java) · min/target SDK 24/34 · DEBUGGABLE · debug-signed
+Audited 2026-10-28T00:00:00Z · rules as of 2026-10-28 · 4 blocker, 2 high, 8 medium, 2 low, 5 info · 7 need clarification
+
+FINDINGS (id · severity · title · affects · question):
+- [sec.debuggable] BLOCKER Build is debuggable
+    ASK: Is this a debug/internal build, or the build you plan to publish?
+- [play.debug-cert] BLOCKER Signed with the Android debug certificate
+- [play.target-sdk] BLOCKER targetSdk 34 is below Google Play's requirement (36) — targetSdkVersion=34
+- [sec.secret.Stripe secret key] BLOCKER Stripe secret key found in the build — sk_liv…1234 (classes.dex)
+- [perm.restricted.android.permission.READ_SMS] HIGH Read SMS (READ_SMS) needs a Play declaration — android.permission.READ_SMS
+    ASK: Which feature needs read sms (READ_SMS), and is it core to the app?
+- [play.account-deletion] HIGH Account creation without an obvious account-deletion flow
+    ASK: Can users create an account in the app? Where is the "Delete account" option?
+- [play.16k] MEDIUM 1 native library is not 16 KB page-size compatible — lib/arm64-v8a/libnative.so (not 16 KB zip-aligned)
+- [perm.unnecessary] MEDIUM 1 permission looks unnecessary — android.permission.READ_CONTACTS
+    ASK: Do any features use Read contacts? If not, they should be removed.
+- [play.payments] MEDIUM Third-party payment SDK — check what is sold — Razorpay
+    ASK: What does the app sell through Razorpay — physical goods/services, or digital content/subscriptions?
+- [apple.login] MEDIUM Third-party login — iOS needs an equivalent privacy-friendly option — Facebook Login
+    ASK: Will this app ship on iOS too? If so, is Sign in with Apple planned?
+- [apple.att] MEDIUM Tracking SDKs — iOS needs App Tracking Transparency and privacy manifests — AppsFlyer
+- [sec.cleartext] MEDIUM Cleartext (HTTP) traffic is allowed app-wide — staging.acme.com
+- [sec.exported] MEDIUM 1 exported component without a permission — provider: .data.OrdersProvider
+- [sec.non-prod] MEDIUM Development / staging endpoints inside the build — staging.acme.com
+    ASK: Which environment should this build use? I found: staging.acme.com.
+- [sec.backup] LOW Full app data backup is enabled
+- [sec.secret.Google API key] LOW Google API key found in the build — AIzaSy…stuv (classes.dex)
+- [play.ad-id] INFO Advertising ID is used — complete the Ad ID declaration — AD_ID permission, AppsFlyer
+- [privacy.data-safety] INFO What to declare in Play Data safety (and Apple App Privacy) — Facebook Login: Name, email, Facebook user ID, AppsFlyer: Advertising ID, install attribution, device info, Razorpay: Payment info, phone/email, Permission: Camera, Permission: Read SMS
+- [apple.no-equivalent] INFO Features iOS does not allow at all — Read SMS
+- [apple.purpose-strings] INFO iOS purpose strings needed for the same features — NSCameraUsageDescription, NSUserTrackingUsageDescription (App Tracking Transparency)
+- [apple.sdk-minimum] INFO If you also ship on iOS: build requirements
+
+PERMISSIONS: Read SMS [restricted]; Read contacts [unnecessary]; Camera [review]
+SDKS: AppsFlyer, Facebook Login, OkHttp, Razorpay
+BACKEND HOSTS: api.acme.com
+NON-PRODUCTION HOSTS: staging.acme.com
+API ROUTES: api/v1/users/{id}"
+`;
+
+exports[`build audit > keeps the Android audit result, report and brief byte-for-byte (pinned) > markdown 1`] = `
+"# Build audit — com.acme.shop 1.2.0 (42)
+
+Audited <audited-at> from /x.apk · store rules as of 2026-10-28
+
+**4 blockers · 2 high · 8 medium · 2 low · 5 info · 7 questions**
+
+## Build
+
+| | |
+|---|---|
+| Framework | Native (Kotlin/Java) |
+| min / target / compile SDK | 24 / 34 / ? |
+| Debuggable / testOnly | yes / no |
+| Signing | v1 (debug certificate) |
+| Native ABIs | arm64-v8a · 16 KB pages: NOT compatible |
+| Size | 0.0 MB in 1 APK |
+
+## Findings
+
+### ⛔ Blocker · Google Play — Build is debuggable
+
+android:debuggable="true" — anyone can attach a debugger, read app memory and run code as the app. Google Play does not accept debuggable builds.
+
+**Recommendation:** Test the release build (debuggable=false). If this is a debug build on purpose, test results are fine but this build cannot be published.
+
+**Needs clarification:** Is this a debug/internal build, or the build you plan to publish?
+
+- Android: [android:debuggable risk](https://developer.android.com/privacy-and-security/risks/android-debuggable)
+- Android: [Prepare your app for release](https://developer.android.com/studio/publish/preparing)
+
+### ⛔ Blocker · Google Play — Signed with the Android debug certificate
+
+Google Play rejects uploads signed with the debug key, and every developer machine has a copy of it.
+
+**Recommendation:** Sign with your release/upload key (Play App Signing).
+
+- Android: [Prepare your app for release](https://developer.android.com/studio/publish/preparing)
+
+### ⛔ Blocker · Google Play — targetSdk 34 is below Google Play's requirement (36)
+
+Since 31 Aug 2026, new apps and app updates must target API 36 (Android 16); an extension can be requested until 1 Nov 2026. Below API 35, the existing app is also hidden from new users on newer Android versions.
+
+**Affects:** \`targetSdkVersion=34\`
+
+**Recommendation:** Raise targetSdk to 36, then re-test behaviour changes (edge-to-edge, predictive back, foreground services, exact alarms).
+
+- Google Play: [Target API level requirements](https://support.google.com/googleplay/android-developer/answer/11926878)
+
+### ⛔ Blocker · Security — Stripe secret key found in the build
+
+Live Stripe secret keys allow charges/refunds on your account. Rotate it now and keep it server-side. Anything inside an APK can be extracted with free tools.
+
+**Affects:** \`sk_liv…1234 (classes.dex)\`
+
+**Recommendation:** Rotate it, move it to the backend, and remove it from the app.
+
+### 🔴 High · Google Play — Read SMS (READ_SMS) needs a Play declaration
+
+Read text messages. Google Play only allows this permission when it is needed for the app's core functionality, and you must justify it in Play Console (Permissions declaration). For OTP auto-fill use the SMS Retriever / SMS User Consent API — it needs no SMS permission.
+
+**Affects:** \`android.permission.READ_SMS\`
+
+**Recommendation:** Keep only if it is a core feature; prepare the declaration and an in-app prominent disclosure, otherwise use the less-privileged alternative.
+
+**Needs clarification:** Which feature needs read sms (READ_SMS), and is it core to the app?
+
+- Google Play: [Use of SMS or Call Log permission groups](https://support.google.com/googleplay/android-developer/answer/10208820)
+- Android: [SMS Retriever API (no SMS permission)](https://developers.google.com/identity/sms-retriever/overview)
+
+### 🔴 High · Google Play — Account creation without an obvious account-deletion flow
+
+Google Play requires apps that let users create accounts to offer deletion both inside the app and through a web link; Apple 5.1.1(v) requires in-app deletion. No delete-account strings or endpoints were found.
+
+**Recommendation:** Test the delete-account flow end to end and add the web deletion URL in Play Console → Data safety.
+
+**Needs clarification:** Can users create an account in the app? Where is the "Delete account" option?
+
+- Google Play: [Account deletion requirements](https://support.google.com/googleplay/android-developer/answer/13327111)
+- Apple: [5.1.1(v) Account deletion](https://developer.apple.com/app-store/review/guidelines/#5.1.1v)
+
+### 🟠 Medium · Google Play — 1 native library is not 16 KB page-size compatible
+
+Apps targeting Android 15+ must support 16 KB memory pages on 64-bit devices; from 1 Feb 2027 Google Play blocks updates that do not. These libraries crash or fail to load on 16 KB devices.
+
+**Affects:** \`lib/arm64-v8a/libnative.so (not 16 KB zip-aligned)\`
+
+**Recommendation:** Update the SDKs that ship these .so files (or rebuild with NDK r28+ / -Wl,-z,max-page-size=16384) and build with AGP 8.5.1+ for 16 KB zip alignment.
+
+- Android: [Support 16 KB page sizes](https://developer.android.com/guide/practices/page-sizes)
+
+### 🟠 Medium · Permissions — 1 permission looks unnecessary
+
+No code that uses these was found in the build. Unused permissions widen what the app can access, show up on the Play listing and in the Data safety review, and make users distrust the app. They often come from a library's merged manifest.
+
+**Affects:** \`android.permission.READ_CONTACTS\`
+
+**Recommendation:** Remove them, or add <uses-permission tools:node="remove"> for ones merged in by libraries. If a feature does use one, tell MobPilot so it is tested.
+
+**Needs clarification:** Do any features use Read contacts? If not, they should be removed.
+
+- Google Play: [Permissions and APIs that access sensitive information](https://support.google.com/googleplay/android-developer/answer/9888170)
+
+### 🟠 Medium · Google Play — Third-party payment SDK — check what is sold
+
+Physical goods and real-world services may use any payment provider. Digital goods, subscriptions and in-app features must use Google Play Billing (and Apple In-App Purchase on iOS), apart from regional programmes.
+
+**Affects:** \`Razorpay\`
+
+**Recommendation:** Confirm what the payment flow sells; test the payment flow with sandbox/test credentials only.
+
+**Needs clarification:** What does the app sell through Razorpay — physical goods/services, or digital content/subscriptions?
+
+- Google Play: [Payments policy (Google Play Billing)](https://support.google.com/googleplay/android-developer/answer/9858738)
+- Apple: [3.1.1 In-App Purchase](https://developer.apple.com/app-store/review/guidelines/#in-app-purchase)
+- Apple: [3.1.3 Other purchase methods](https://developer.apple.com/app-store/review/guidelines/#other-purchase-methods)
+
+### 🟠 Medium · Apple App Store — Third-party login — iOS needs an equivalent privacy-friendly option
+
+Apple 4.8: apps that use a third-party or social login must also offer a login option that limits data to name and email, allows hiding the email and does not track (e.g. Sign in with Apple).
+
+**Affects:** \`Facebook Login\`
+
+**Recommendation:** Plan Sign in with Apple (or equivalent) for the iOS build.
+
+**Needs clarification:** Will this app ship on iOS too? If so, is Sign in with Apple planned?
+
+- Apple: [4.8 Login services](https://developer.apple.com/app-store/review/guidelines/#login-services)
+
+### 🟠 Medium · Apple App Store — Tracking SDKs — iOS needs App Tracking Transparency and privacy manifests
+
+On iOS, tracking across apps requires the ATT prompt; Apple also requires privacy manifests (and signatures) for commonly used SDKs, and declared reasons for required-reason APIs.
+
+**Affects:** \`AppsFlyer\`
+
+**Recommendation:** Use SDK versions that ship privacy manifests; add NSUserTrackingUsageDescription and request ATT before tracking.
+
+- Apple: [App Tracking Transparency](https://developer.apple.com/documentation/apptrackingtransparency)
+- Apple: [Privacy manifest files](https://developer.apple.com/documentation/bundleresources/privacy-manifest-files)
+- Apple: [Third-party SDK requirements](https://developer.apple.com/support/third-party-SDK-requirements/)
+- Apple: [5.1.2 Data use and sharing](https://developer.apple.com/app-store/review/guidelines/#data-use-and-sharing)
+
+### 🟠 Medium · Security — Cleartext (HTTP) traffic is allowed app-wide
+
+Unencrypted requests can be read or modified on public Wi-Fi.
+
+**Affects:** \`staging.acme.com\`
+
+**Recommendation:** Disable cleartext; allow it only for specific domains in network_security_config if unavoidable.
+
+- Android: [Cleartext communications](https://developer.android.com/privacy-and-security/risks/cleartext-communications)
+- Android: [Network security configuration](https://developer.android.com/privacy-and-security/security-config)
+
+### 🟠 Medium · Security — 1 exported component without a permission
+
+Any app on the device can start/bind/query these. Exported providers can leak data; activities may be launched with crafted extras.
+
+**Affects:** \`provider: .data.OrdersProvider\`
+
+**Recommendation:** Set exported="false" where not needed, or protect with a signature permission; validate all incoming intent data. MobPilot can test them with crafted intents.
+
+- Android: [Prepare your app for release](https://developer.android.com/studio/publish/preparing)
+
+### 🟠 Medium · Quality — Development / staging endpoints inside the build
+
+Hosts that look like dev, staging, QA, localhost or private IPs are compiled into the app.
+
+**Affects:** \`staging.acme.com\`
+
+**Recommendation:** Confirm which backend this build talks to; strip test endpoints from release builds.
+
+**Needs clarification:** Which environment should this build use? I found: staging.acme.com.
+
+### 🟡 Low · Security — Full app data backup is enabled
+
+android:allowBackup is on (the default) without backup rules, so tokens and databases are copied to cloud backup / device transfer.
+
+**Recommendation:** Set dataExtractionRules / fullBackupContent to exclude credentials, or allowBackup="false".
+
+- Android: [Backup best practices](https://developer.android.com/privacy-and-security/risks/backup-best-practices)
+
+### 🟡 Low · Security — Google API key found in the build
+
+Normal for Firebase/Maps, but make sure it is restricted to this package name + signing certificate in Google Cloud. Anything inside an APK can be extracted with free tools.
+
+**Affects:** \`AIzaSy…stuv (classes.dex)\`
+
+**Recommendation:** Restrict the key in Google Cloud Console (Android apps: package + SHA-1) and limit its APIs.
+
+### ℹ️ Info · Google Play — Advertising ID is used — complete the Ad ID declaration
+
+Play Console → App content → Advertising ID must say whether and why the app uses it; it also has to appear in Data safety.
+
+**Affects:** \`AD_ID permission\`, \`AppsFlyer\`
+
+**Recommendation:** Fill the declaration; if ads/attribution are not used, remove AD_ID with tools:node="remove".
+
+- Google Play: [Advertising ID declaration](https://support.google.com/googleplay/android-developer/answer/6048248)
+- Google Play: [Data safety section](https://support.google.com/googleplay/android-developer/answer/10787469)
+
+### ℹ️ Info · Privacy — What to declare in Play Data safety (and Apple App Privacy)
+
+Detected SDKs and permissions imply the data types below. Every one that leaves the device must be declared, including data collected by SDKs.
+
+**Affects:** \`Facebook Login: Name, email, Facebook user ID\`, \`AppsFlyer: Advertising ID, install attribution, device info\`, \`Razorpay: Payment info, phone/email\`, \`Permission: Camera\`, \`Permission: Read SMS\`
+
+**Recommendation:** Check the Data safety form and privacy policy cover each item.
+
+- Google Play: [Data safety section](https://support.google.com/googleplay/android-developer/answer/10787469)
+- Google Play: [User Data policy](https://support.google.com/googleplay/android-developer/answer/10144311)
+- Apple: [5.1.1 Data collection and storage](https://developer.apple.com/app-store/review/guidelines/#data-collection-and-storage)
+
+### ℹ️ Info · Apple App Store — Features iOS does not allow at all
+
+iOS has no public API for these; using private APIs is rejected (Apple 2.5.1). The iOS version needs a different design.
+
+**Affects:** \`Read SMS\`
+
+**Recommendation:** Plan an alternative flow for iOS.
+
+- Apple: [2.5.1 Public APIs only](https://developer.apple.com/app-store/review/guidelines/#2.5.1)
+
+### ℹ️ Info · Apple App Store — iOS purpose strings needed for the same features
+
+Each protected resource needs a clear Info.plist usage description on iOS, or the app crashes / is rejected (Apple 5.1.1).
+
+**Affects:** \`NSCameraUsageDescription\`, \`NSUserTrackingUsageDescription (App Tracking Transparency)\`
+
+**Recommendation:** Write specific, user-facing reasons (not "needed for the app").
+
+- Apple: [5.1.1 Data collection and storage](https://developer.apple.com/app-store/review/guidelines/#data-collection-and-storage)
+
+### ℹ️ Info · Apple App Store — If you also ship on iOS: build requirements
+
+Since 28 Apr 2026, App Store uploads must be built with Xcode 26 and the iOS 26 SDK.
+
+**Recommendation:** Check the iOS pipeline uses Xcode 26+.
+
+- Apple: [Upcoming requirements (Xcode / SDK)](https://developer.apple.com/news/upcoming-requirements/)
+
+## Permissions
+
+| Permission | Type | Status | Note |
+|---|---|---|---|
+| Read SMS \`android.permission.READ_SMS\` | dangerous | restricted | For OTP auto-fill use the SMS Retriever / SMS User Consent API — it needs no SMS permission. |
+| Read contacts \`android.permission.READ_CONTACTS\` | dangerous | unnecessary | No code that uses it was found in the build — it may come from a library's manifest. |
+| Camera \`android.permission.CAMERA\` | dangerous | review | Take photos/videos, scan codes. |
+| Internet \`android.permission.INTERNET\` | normal | ok | Open network connections. |
+| Advertising ID \`com.google.android.gms.permission.AD_ID\` | normal | ok | Read the advertising ID (ads, attribution). |
+
+## SDKs & packages
+
+| SDK | Category | Data it typically collects |
+|---|---|---|
+| AppsFlyer | attribution | Advertising ID, install attribution, device info |
+| Facebook Login | auth | Name, email, Facebook user ID |
+| OkHttp | networking |  |
+| Razorpay | payments | Payment info, phone/email |
+
+## APIs & endpoints
+
+| Host | Kind | Schemes | Example |
+|---|---|---|---|
+| api.acme.com | first-party | https | https://api.acme.com/v1/orders |
+| staging.acme.com | non-production | http | http://staging.acme.com/api |
+| api.appsflyer.com | sdk (AppsFlyer) | https | https://api.appsflyer.com/install |
+
+### API routes in code
+
+- \`api/v1/users/{id}\`
+
+## Credentials found
+
+| Kind | Value (masked) | File |
+|---|---|---|
+| Stripe secret key | \`sk_liv…1234\` | classes.dex |
+| Google API key | \`AIzaSy…stuv\` | classes.dex |
+
+---
+Static analysis of the build. Store policies change: re-check the linked pages before submission."
+`;
+
+exports[`build audit > keeps the Android audit result, report and brief byte-for-byte (pinned) > result 1`] = `
+{
+  "apiPaths": [
+    "api/v1/users/{id}",
+  ],
+  "app": {
+    "abis": [
+      "arm64-v8a",
+    ],
+    "allowBackup": true,
+    "compileSdk": undefined,
+    "debuggable": true,
+    "framework": "Native (Kotlin/Java)",
+    "minSdk": 24,
+    "nativeLibs": 1,
+    "networkSecurityConfig": {
+      "baseCleartext": null,
+      "cleartextDomains": [],
+      "pinning": false,
+      "present": false,
+      "userCerts": false,
+    },
+    "packageName": "com.acme.shop",
+    "pageSize16k": false,
+    "signing": {
+      "debugCert": true,
+      "v1": true,
+      "v2plus": false,
+    },
+    "sizeBytes": 3660,
+    "targetSdk": 34,
+    "testOnly": false,
+    "usesCleartextTraffic": true,
+    "versionCode": 42,
+    "versionName": "1.2.0",
+  },
+  "counts": {
+    "blocker": 4,
+    "clarify": 7,
+    "high": 2,
+    "info": 5,
+    "low": 2,
+    "medium": 8,
+  },
+  "endpoints": [
+    {
+      "host": "api.acme.com",
+      "kind": "first-party",
+      "owner": undefined,
+      "schemes": [
+        "https",
+      ],
+      "urls": [
+        "https://api.acme.com/v1/orders",
+      ],
+    },
+    {
+      "host": "staging.acme.com",
+      "kind": "non-production",
+      "owner": undefined,
+      "schemes": [
+        "http",
+      ],
+      "urls": [
+        "http://staging.acme.com/api",
+      ],
+    },
+    {
+      "host": "api.appsflyer.com",
+      "kind": "sdk",
+      "owner": "AppsFlyer",
+      "schemes": [
+        "https",
+      ],
+      "urls": [
+        "https://api.appsflyer.com/install",
+      ],
+    },
+  ],
+  "exported": [
+    {
+      "launcher": true,
+      "name": ".MainActivity",
+      "permission": undefined,
+      "type": "activity",
+    },
+    {
+      "launcher": false,
+      "name": ".data.OrdersProvider",
+      "permission": undefined,
+      "type": "provider",
+    },
+  ],
+  "findings": [
+    {
+      "area": "google-play",
+      "clarify": "Is this a debug/internal build, or the build you plan to publish?",
+      "detail": "android:debuggable="true" — anyone can attach a debugger, read app memory and run code as the app. Google Play does not accept debuggable builds.",
+      "id": "sec.debuggable",
+      "policy": [
+        {
+          "name": "android:debuggable risk",
+          "source": "Android",
+          "url": "https://developer.android.com/privacy-and-security/risks/android-debuggable",
+        },
+        {
+          "name": "Prepare your app for release",
+          "source": "Android",
+          "url": "https://developer.android.com/studio/publish/preparing",
+        },
+      ],
+      "recommendation": "Test the release build (debuggable=false). If this is a debug build on purpose, test results are fine but this build cannot be published.",
+      "severity": "blocker",
+      "title": "Build is debuggable",
+    },
+    {
+      "area": "google-play",
+      "detail": "Google Play rejects uploads signed with the debug key, and every developer machine has a copy of it.",
+      "id": "play.debug-cert",
+      "policy": [
+        {
+          "name": "Prepare your app for release",
+          "source": "Android",
+          "url": "https://developer.android.com/studio/publish/preparing",
+        },
+      ],
+      "recommendation": "Sign with your release/upload key (Play App Signing).",
+      "severity": "blocker",
+      "title": "Signed with the Android debug certificate",
+    },
+    {
+      "affects": [
+        "targetSdkVersion=34",
+      ],
+      "area": "google-play",
+      "detail": "Since 31 Aug 2026, new apps and app updates must target API 36 (Android 16); an extension can be requested until 1 Nov 2026. Below API 35, the existing app is also hidden from new users on newer Android versions.",
+      "id": "play.target-sdk",
+      "policy": [
+        {
+          "name": "Target API level requirements",
+          "source": "Google Play",
+          "url": "https://support.google.com/googleplay/android-developer/answer/11926878",
+        },
+      ],
+      "recommendation": "Raise targetSdk to 36, then re-test behaviour changes (edge-to-edge, predictive back, foreground services, exact alarms).",
+      "severity": "blocker",
+      "title": "targetSdk 34 is below Google Play's requirement (36)",
+    },
+    {
+      "affects": [
+        "sk_liv…1234 (classes.dex)",
+      ],
+      "area": "security",
+      "detail": "Live Stripe secret keys allow charges/refunds on your account. Rotate it now and keep it server-side. Anything inside an APK can be extracted with free tools.",
+      "id": "sec.secret.Stripe secret key",
+      "recommendation": "Rotate it, move it to the backend, and remove it from the app.",
+      "severity": "blocker",
+      "title": "Stripe secret key found in the build",
+    },
+    {
+      "affects": [
+        "android.permission.READ_SMS",
+      ],
+      "area": "google-play",
+      "clarify": "Which feature needs read sms (READ_SMS), and is it core to the app?",
+      "detail": "Read text messages. Google Play only allows this permission when it is needed for the app's core functionality, and you must justify it in Play Console (Permissions declaration). For OTP auto-fill use the SMS Retriever / SMS User Consent API — it needs no SMS permission.",
+      "id": "perm.restricted.android.permission.READ_SMS",
+      "policy": [
+        {
+          "name": "Use of SMS or Call Log permission groups",
+          "source": "Google Play",
+          "url": "https://support.google.com/googleplay/android-developer/answer/10208820",
+        },
+        {
+          "name": "SMS Retriever API (no SMS permission)",
+          "source": "Android",
+          "url": "https://developers.google.com/identity/sms-retriever/overview",
+        },
+      ],
+      "recommendation": "Keep only if it is a core feature; prepare the declaration and an in-app prominent disclosure, otherwise use the less-privileged alternative.",
+      "severity": "high",
+      "title": "Read SMS (READ_SMS) needs a Play declaration",
+    },
+    {
+      "area": "google-play",
+      "clarify": "Can users create an account in the app? Where is the "Delete account" option?",
+      "detail": "Google Play requires apps that let users create accounts to offer deletion both inside the app and through a web link; Apple 5.1.1(v) requires in-app deletion. No delete-account strings or endpoints were found.",
+      "id": "play.account-deletion",
+      "policy": [
+        {
+          "name": "Account deletion requirements",
+          "source": "Google Play",
+          "url": "https://support.google.com/googleplay/android-developer/answer/13327111",
+        },
+        {
+          "name": "5.1.1(v) Account deletion",
+          "source": "Apple",
+          "url": "https://developer.apple.com/app-store/review/guidelines/#5.1.1v",
+        },
+      ],
+      "recommendation": "Test the delete-account flow end to end and add the web deletion URL in Play Console → Data safety.",
+      "severity": "high",
+      "title": "Account creation without an obvious account-deletion flow",
+    },
+    {
+      "affects": [
+        "lib/arm64-v8a/libnative.so (not 16 KB zip-aligned)",
+      ],
+      "area": "google-play",
+      "detail": "Apps targeting Android 15+ must support 16 KB memory pages on 64-bit devices; from 1 Feb 2027 Google Play blocks updates that do not. These libraries crash or fail to load on 16 KB devices.",
+      "id": "play.16k",
+      "policy": [
+        {
+          "name": "Support 16 KB page sizes",
+          "source": "Android",
+          "url": "https://developer.android.com/guide/practices/page-sizes",
+        },
+      ],
+      "recommendation": "Update the SDKs that ship these .so files (or rebuild with NDK r28+ / -Wl,-z,max-page-size=16384) and build with AGP 8.5.1+ for 16 KB zip alignment.",
+      "severity": "medium",
+      "title": "1 native library is not 16 KB page-size compatible",
+    },
+    {
+      "affects": [
+        "android.permission.READ_CONTACTS",
+      ],
+      "area": "permissions",
+      "clarify": "Do any features use Read contacts? If not, they should be removed.",
+      "detail": "No code that uses these was found in the build. Unused permissions widen what the app can access, show up on the Play listing and in the Data safety review, and make users distrust the app. They often come from a library's merged manifest.",
+      "id": "perm.unnecessary",
+      "policy": [
+        {
+          "name": "Permissions and APIs that access sensitive information",
+          "source": "Google Play",
+          "url": "https://support.google.com/googleplay/android-developer/answer/9888170",
+        },
+      ],
+      "recommendation": "Remove them, or add <uses-permission tools:node="remove"> for ones merged in by libraries. If a feature does use one, tell MobPilot so it is tested.",
+      "severity": "medium",
+      "title": "1 permission looks unnecessary",
+    },
+    {
+      "affects": [
+        "Razorpay",
+      ],
+      "area": "google-play",
+      "clarify": "What does the app sell through Razorpay — physical goods/services, or digital content/subscriptions?",
+      "detail": "Physical goods and real-world services may use any payment provider. Digital goods, subscriptions and in-app features must use Google Play Billing (and Apple In-App Purchase on iOS), apart from regional programmes.",
+      "id": "play.payments",
+      "policy": [
+        {
+          "name": "Payments policy (Google Play Billing)",
+          "source": "Google Play",
+          "url": "https://support.google.com/googleplay/android-developer/answer/9858738",
+        },
+        {
+          "name": "3.1.1 In-App Purchase",
+          "source": "Apple",
+          "url": "https://developer.apple.com/app-store/review/guidelines/#in-app-purchase",
+        },
+        {
+          "name": "3.1.3 Other purchase methods",
+          "source": "Apple",
+          "url": "https://developer.apple.com/app-store/review/guidelines/#other-purchase-methods",
+        },
+      ],
+      "recommendation": "Confirm what the payment flow sells; test the payment flow with sandbox/test credentials only.",
+      "severity": "medium",
+      "title": "Third-party payment SDK — check what is sold",
+    },
+    {
+      "affects": [
+        "Facebook Login",
+      ],
+      "area": "apple",
+      "clarify": "Will this app ship on iOS too? If so, is Sign in with Apple planned?",
+      "detail": "Apple 4.8: apps that use a third-party or social login must also offer a login option that limits data to name and email, allows hiding the email and does not track (e.g. Sign in with Apple).",
+      "id": "apple.login",
+      "policy": [
+        {
+          "name": "4.8 Login services",
+          "source": "Apple",
+          "url": "https://developer.apple.com/app-store/review/guidelines/#login-services",
+        },
+      ],
+      "recommendation": "Plan Sign in with Apple (or equivalent) for the iOS build.",
+      "severity": "medium",
+      "title": "Third-party login — iOS needs an equivalent privacy-friendly option",
+    },
+    {
+      "affects": [
+        "AppsFlyer",
+      ],
+      "area": "apple",
+      "detail": "On iOS, tracking across apps requires the ATT prompt; Apple also requires privacy manifests (and signatures) for commonly used SDKs, and declared reasons for required-reason APIs.",
+      "id": "apple.att",
+      "policy": [
+        {
+          "name": "App Tracking Transparency",
+          "source": "Apple",
+          "url": "https://developer.apple.com/documentation/apptrackingtransparency",
+        },
+        {
+          "name": "Privacy manifest files",
+          "source": "Apple",
+          "url": "https://developer.apple.com/documentation/bundleresources/privacy-manifest-files",
+        },
+        {
+          "name": "Third-party SDK requirements",
+          "source": "Apple",
+          "url": "https://developer.apple.com/support/third-party-SDK-requirements/",
+        },
+        {
+          "name": "5.1.2 Data use and sharing",
+          "source": "Apple",
+          "url": "https://developer.apple.com/app-store/review/guidelines/#data-use-and-sharing",
+        },
+      ],
+      "recommendation": "Use SDK versions that ship privacy manifests; add NSUserTrackingUsageDescription and request ATT before tracking.",
+      "severity": "medium",
+      "title": "Tracking SDKs — iOS needs App Tracking Transparency and privacy manifests",
+    },
+    {
+      "affects": [
+        "staging.acme.com",
+      ],
+      "area": "security",
+      "detail": "Unencrypted requests can be read or modified on public Wi-Fi.",
+      "id": "sec.cleartext",
+      "policy": [
+        {
+          "name": "Cleartext communications",
+          "source": "Android",
+          "url": "https://developer.android.com/privacy-and-security/risks/cleartext-communications",
+        },
+        {
+          "name": "Network security configuration",
+          "source": "Android",
+          "url": "https://developer.android.com/privacy-and-security/security-config",
+        },
+      ],
+      "recommendation": "Disable cleartext; allow it only for specific domains in network_security_config if unavoidable.",
+      "severity": "medium",
+      "title": "Cleartext (HTTP) traffic is allowed app-wide",
+    },
+    {
+      "affects": [
+        "provider: .data.OrdersProvider",
+      ],
+      "area": "security",
+      "detail": "Any app on the device can start/bind/query these. Exported providers can leak data; activities may be launched with crafted extras.",
+      "id": "sec.exported",
+      "policy": [
+        {
+          "name": "Prepare your app for release",
+          "source": "Android",
+          "url": "https://developer.android.com/studio/publish/preparing",
+        },
+      ],
+      "recommendation": "Set exported="false" where not needed, or protect with a signature permission; validate all incoming intent data. MobPilot can test them with crafted intents.",
+      "severity": "medium",
+      "title": "1 exported component without a permission",
+    },
+    {
+      "affects": [
+        "staging.acme.com",
+      ],
+      "area": "quality",
+      "clarify": "Which environment should this build use? I found: staging.acme.com.",
+      "detail": "Hosts that look like dev, staging, QA, localhost or private IPs are compiled into the app.",
+      "id": "sec.non-prod",
+      "recommendation": "Confirm which backend this build talks to; strip test endpoints from release builds.",
+      "severity": "medium",
+      "title": "Development / staging endpoints inside the build",
+    },
+    {
+      "area": "security",
+      "detail": "android:allowBackup is on (the default) without backup rules, so tokens and databases are copied to cloud backup / device transfer.",
+      "id": "sec.backup",
+      "policy": [
+        {
+          "name": "Backup best practices",
+          "source": "Android",
+          "url": "https://developer.android.com/privacy-and-security/risks/backup-best-practices",
+        },
+      ],
+      "recommendation": "Set dataExtractionRules / fullBackupContent to exclude credentials, or allowBackup="false".",
+      "severity": "low",
+      "title": "Full app data backup is enabled",
+    },
+    {
+      "affects": [
+        "AIzaSy…stuv (classes.dex)",
+      ],
+      "area": "security",
+      "detail": "Normal for Firebase/Maps, but make sure it is restricted to this package name + signing certificate in Google Cloud. Anything inside an APK can be extracted with free tools.",
+      "id": "sec.secret.Google API key",
+      "recommendation": "Restrict the key in Google Cloud Console (Android apps: package + SHA-1) and limit its APIs.",
+      "severity": "low",
+      "title": "Google API key found in the build",
+    },
+    {
+      "affects": [
+        "AD_ID permission",
+        "AppsFlyer",
+      ],
+      "area": "google-play",
+      "detail": "Play Console → App content → Advertising ID must say whether and why the app uses it; it also has to appear in Data safety.",
+      "id": "play.ad-id",
+      "policy": [
+        {
+          "name": "Advertising ID declaration",
+          "source": "Google Play",
+          "url": "https://support.google.com/googleplay/android-developer/answer/6048248",
+        },
+        {
+          "name": "Data safety section",
+          "source": "Google Play",
+          "url": "https://support.google.com/googleplay/android-developer/answer/10787469",
+        },
+      ],
+      "recommendation": "Fill the declaration; if ads/attribution are not used, remove AD_ID with tools:node="remove".",
+      "severity": "info",
+      "title": "Advertising ID is used — complete the Ad ID declaration",
+    },
+    {
+      "affects": [
+        "Facebook Login: Name, email, Facebook user ID",
+        "AppsFlyer: Advertising ID, install attribution, device info",
+        "Razorpay: Payment info, phone/email",
+        "Permission: Camera",
+        "Permission: Read SMS",
+      ],
+      "area": "privacy",
+      "detail": "Detected SDKs and permissions imply the data types below. Every one that leaves the device must be declared, including data collected by SDKs.",
+      "id": "privacy.data-safety",
+      "policy": [
+        {
+          "name": "Data safety section",
+          "source": "Google Play",
+          "url": "https://support.google.com/googleplay/android-developer/answer/10787469",
+        },
+        {
+          "name": "User Data policy",
+          "source": "Google Play",
+          "url": "https://support.google.com/googleplay/android-developer/answer/10144311",
+        },
+        {
+          "name": "5.1.1 Data collection and storage",
+          "source": "Apple",
+          "url": "https://developer.apple.com/app-store/review/guidelines/#data-collection-and-storage",
+        },
+      ],
+      "recommendation": "Check the Data safety form and privacy policy cover each item.",
+      "severity": "info",
+      "title": "What to declare in Play Data safety (and Apple App Privacy)",
+    },
+    {
+      "affects": [
+        "Read SMS",
+      ],
+      "area": "apple",
+      "detail": "iOS has no public API for these; using private APIs is rejected (Apple 2.5.1). The iOS version needs a different design.",
+      "id": "apple.no-equivalent",
+      "policy": [
+        {
+          "name": "2.5.1 Public APIs only",
+          "source": "Apple",
+          "url": "https://developer.apple.com/app-store/review/guidelines/#2.5.1",
+        },
+      ],
+      "recommendation": "Plan an alternative flow for iOS.",
+      "severity": "info",
+      "title": "Features iOS does not allow at all",
+    },
+    {
+      "affects": [
+        "NSCameraUsageDescription",
+        "NSUserTrackingUsageDescription (App Tracking Transparency)",
+      ],
+      "area": "apple",
+      "detail": "Each protected resource needs a clear Info.plist usage description on iOS, or the app crashes / is rejected (Apple 5.1.1).",
+      "id": "apple.purpose-strings",
+      "policy": [
+        {
+          "name": "5.1.1 Data collection and storage",
+          "source": "Apple",
+          "url": "https://developer.apple.com/app-store/review/guidelines/#data-collection-and-storage",
+        },
+      ],
+      "recommendation": "Write specific, user-facing reasons (not "needed for the app").",
+      "severity": "info",
+      "title": "iOS purpose strings needed for the same features",
+    },
+    {
+      "area": "apple",
+      "detail": "Since 28 Apr 2026, App Store uploads must be built with Xcode 26 and the iOS 26 SDK.",
+      "id": "apple.sdk-minimum",
+      "policy": [
+        {
+          "name": "Upcoming requirements (Xcode / SDK)",
+          "source": "Apple",
+          "url": "https://developer.apple.com/news/upcoming-requirements/",
+        },
+      ],
+      "recommendation": "Check the iOS pipeline uses Xcode 26+.",
+      "severity": "info",
+      "title": "If you also ship on iOS: build requirements",
+    },
+  ],
+  "permissions": [
+    {
+      "granted": undefined,
+      "label": "Read SMS",
+      "maxSdk": undefined,
+      "name": "android.permission.READ_SMS",
+      "note": "For OTP auto-fill use the SMS Retriever / SMS User Consent API — it needs no SMS permission.",
+      "policy": {
+        "name": "Use of SMS or Call Log permission groups",
+        "source": "Google Play",
+        "url": "https://support.google.com/googleplay/android-developer/answer/10208820",
+      },
+      "protection": "dangerous",
+      "purpose": "Read text messages.",
+      "status": "restricted",
+    },
+    {
+      "granted": undefined,
+      "label": "Read contacts",
+      "maxSdk": undefined,
+      "name": "android.permission.READ_CONTACTS",
+      "note": "No code that uses it was found in the build — it may come from a library's manifest.",
+      "policy": undefined,
+      "protection": "dangerous",
+      "purpose": "Read the address book.",
+      "status": "unnecessary",
+    },
+    {
+      "granted": undefined,
+      "label": "Camera",
+      "maxSdk": undefined,
+      "name": "android.permission.CAMERA",
+      "note": undefined,
+      "policy": undefined,
+      "protection": "dangerous",
+      "purpose": "Take photos/videos, scan codes.",
+      "status": "review",
+    },
+    {
+      "granted": undefined,
+      "label": "Internet",
+      "maxSdk": undefined,
+      "name": "android.permission.INTERNET",
+      "note": undefined,
+      "policy": undefined,
+      "protection": "normal",
+      "purpose": "Open network connections.",
+      "status": "ok",
+    },
+    {
+      "granted": undefined,
+      "label": "Advertising ID",
+      "maxSdk": undefined,
+      "name": "com.google.android.gms.permission.AD_ID",
+      "note": undefined,
+      "policy": {
+        "name": "Advertising ID declaration",
+        "source": "Google Play",
+        "url": "https://support.google.com/googleplay/android-developer/answer/6048248",
+      },
+      "protection": "normal",
+      "purpose": "Read the advertising ID (ads, attribution).",
+      "status": "ok",
+    },
+  ],
+  "rulesAsOf": "2026-10-28",
+  "sdks": [
+    {
+      "category": "attribution",
+      "collects": "Advertising ID, install attribution, device info",
+      "id": "appsflyer",
+      "name": "AppsFlyer",
+      "note": undefined,
+    },
+    {
+      "category": "auth",
+      "collects": "Name, email, Facebook user ID",
+      "id": "facebook-login",
+      "name": "Facebook Login",
+      "note": undefined,
+    },
+    {
+      "category": "networking",
+      "collects": undefined,
+      "id": "okhttp",
+      "name": "OkHttp",
+      "note": undefined,
+    },
+    {
+      "category": "payments",
+      "collects": "Payment info, phone/email",
+      "id": "razorpay",
+      "name": "Razorpay",
+      "note": undefined,
+    },
+  ],
+  "secrets": [
+    {
+      "file": "classes.dex",
+      "kind": "Stripe secret key",
+      "note": "Live Stripe secret keys allow charges/refunds on your account. Rotate it now and keep it server-side.",
+      "severity": "blocker",
+      "value": "sk_liv…1234",
+    },
+    {
+      "file": "classes.dex",
+      "kind": "Google API key",
+      "note": "Normal for Firebase/Maps, but make sure it is restricted to this package name + signing certificate in Google Cloud.",
+      "severity": "low",
+      "value": "AIzaSy…stuv",
+    },
+  ],
+}
+`;

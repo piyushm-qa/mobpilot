@@ -31,6 +31,7 @@ export function useValidation<K extends string>(errors: Errors<K>) {
 export const rules = {
   required: (v: string | undefined, label: string) => (!v || !v.trim() ? `${label} is required` : undefined),
   packageName: (v: string) => (/^[A-Za-z][\w]*(\.[A-Za-z_][\w]*)+$/.test(v.trim()) ? undefined : 'Use a package name like com.example.app'),
+  bundleId: (v: string) => (/^[A-Za-z0-9][A-Za-z0-9-]*(\.[A-Za-z0-9-]+)+$/.test(v.trim()) && v.trim().length <= 155 ? undefined : 'Use a bundle ID like com.example.app'),
   url: (v: string) => {
     try { const u = new URL(v.trim()); return /^https?:$/.test(u.protocol) ? undefined : 'Must start with http:// or https://'; }
     catch { return 'Enter a full URL, e.g. https://staging.example.com'; }

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
-import { BUG_ACTIONS, composeBugTitle, isEnvironmentError, platformLabel, type AgentQuestion, type Bug, type BugDraft, type BugRegion, type QuestionAnswer, type Surface } from '@mobpilot/shared';
+import { BUG_ACTIONS, appIdFor, appIds, composeBugTitle, deviceOsLabel, isEnvironmentError, platformLabel, type AgentQuestion, type Bug, type BugDraft, type BugRegion, type Project, type QuestionAnswer, type Surface } from '@mobpilot/shared';
 import { findMatches, fromWdioSelector, nodeAtPath } from '@mobpilot/core-engine';
 import { liveBrowser } from '@mobpilot/web-runner';
 import { newId, now } from '@mobpilot/store';
@@ -27,17 +27,20 @@ export const Highlight = z.object({
 
 type BugFields = z.infer<typeof BugInput>;
 
+/** The environment line of a bug or a retest: the browser and URL, or the device, app and environment. */
+export async function environmentLine(ctx: ServerContext, project: Project, deviceId?: string, surface?: Surface): Promise<string> {
+  if (project.platform === 'web' || surface === 'web') return `Web · ${project.startUrl ?? ''} · Chromium (Playwright) · ${project.env}`;
+  if (deviceId) {
+    const d = await ctx.engine.getDevice(deviceId).catch(() => null);
+    return d ? `${d.manufacturer} ${d.model} · ${deviceOsLabel(d)} · ${appIdFor(project, d.platform) ?? ''} · ${project.env}` : `${deviceId} · ${project.env}`;
+  }
+  return `${appIds(project).join(', ')} · ${project.env}`;
+}
+
 /** Saves a bug, filling in the environment line from the project/device. */
 export async function createBug(ctx: ServerContext, projectId: string, b: BugFields & { sessionId?: string; deviceId?: string; surface?: Surface }): Promise<Bug> {
   const project = await ctx.store.getProject(projectId);
-  let environment = b.environment ?? '';
-  if (!environment) {
-    if (project.platform === 'web' || b.surface === 'web') environment = `Web · ${project.startUrl ?? ''} · Chromium (Playwright) · ${project.env}`;
-    else if (b.deviceId) {
-      const d = await ctx.engine.getDevice(b.deviceId).catch(() => null);
-      environment = d ? `${d.manufacturer} ${d.model} · Android ${d.androidVersion} (API ${d.apiLevel}) · ${project.appPackage ?? ''} · ${project.env}` : `${b.deviceId} · ${project.env}`;
-    } else environment = `${project.appPackage ?? ''} · ${project.env}`;
-  }
+  const environment = b.environment || await environmentLine(ctx, project, b.deviceId, b.surface);
   const { deviceId: _d, surface, ...rest } = b;
   const ts = now();
   // Kept for the App / Web tabs of an Android project; a web project's bugs are all web.
@@ -87,6 +90,62 @@ async function resolveRegion(ctx: ServerContext, platform: 'android' | 'web', pr
 }
 
 /**
+ * Screenshot evidence: takes the screen now (or reads the given screenshot), finds the marked elements and
+ * draws the highlight boxes. `screenshot` is undefined when the screen could not be captured.
+ */
+export async function captureEvidence(
+  ctx: ServerContext,
+  input: {
+    projectId: string; platform: 'android' | 'web'; deviceId?: string;
+    /** An existing screenshot artifact to use instead of a new capture. */
+    screenshot?: string;
+    marks: z.infer<typeof Highlight>[];
+    shape: BugRegion['shape'];
+    /** Artifact labels: "<what>: <label>" and "<what> (highlighted): <label>". */
+    what: string; label: string;
+    /**
+     * Web: only a page the agent has open. Taking a screenshot otherwise launches a new, blank browser, and
+     * a blank page must never stand in as evidence (a retest's proof of a fix).
+     */
+    openPageOnly?: boolean;
+  },
+): Promise<{ screenshot?: string; annotated?: string; regions: BugRegion[] }> {
+  const label = input.label.slice(0, 120);
+  let png: Buffer | undefined;
+  let screenshot = input.screenshot;
+  if (screenshot) {
+    const a = await ctx.store.artifacts.find(input.projectId, screenshot);
+    if (!a) throw new HttpError(400, `screenshot artifact ${screenshot} not found`);
+    png = await readFile(ctx.store.artifactPath(a));
+  } else if (input.platform === 'web') {
+    const browser = liveBrowser(input.projectId);
+    const open = browser.isRunning() && !/^(about:blank)?$/.test(browser.url());
+    png = !input.openPageOnly || open ? await browser.screenshot('png').catch(() => undefined) : undefined;
+    if (png) screenshot = (await ctx.store.saveArtifact(input.projectId, 'screenshot', png, { ext: 'png', mime: 'image/png', label: `${input.what}: ${label}` })).id;
+  } else {
+    png = input.deviceId ? await ctx.engine.screenshot(input.deviceId).catch(() => undefined) : undefined;
+    if (png) screenshot = (await ctx.store.saveArtifact(input.projectId, 'screenshot', png, { ext: 'png', mime: 'image/png', label: `${input.what}: ${label}` })).id;
+  }
+
+  const regions: BugRegion[] = [];
+  let annotated: string | undefined;
+  if (input.marks.length && png) {
+    for (const h of input.marks.slice(0, 5)) {
+      const r = await resolveRegion(ctx, input.platform, input.projectId, input.deviceId, h).catch(() => undefined);
+      if (r) regions.push({ ...r, shape: h.shape ?? input.shape, ...(h.label ? { label: h.label } : {}) });
+    }
+    if (regions.length) {
+      // Labelled boxes from the desktop renderer; plain boxes from the built-in drawer otherwise.
+      // Never let the labelled renderer hold up saving the bug: fall back to plain boxes after 15 s.
+      let out: Buffer | undefined = ctx.annotator ? await annotateWithin(ctx.annotator, png, regions, ANNOTATE_TIMEOUT_MS) : undefined;
+      if (!out) { try { out = annotatePng(png, regions); } catch { /* unusual PNG format — the UI still draws the highlight */ } }
+      if (out) annotated = (await ctx.store.saveArtifact(input.projectId, 'screenshot', out, { ext: 'png', mime: 'image/png', label: `${input.what} (highlighted): ${label}` })).id;
+    }
+  }
+  return { screenshot, annotated, regions };
+}
+
+/**
  * Turns the agent's finding into a draft for review: captures the screen now,
  * locates the element in question and draws the red dotted highlight.
  */
@@ -106,37 +165,12 @@ export async function prepareBugDraft(
   const module = input.module?.trim() || /^\s*\[([^\]]{1,60})\]/.exec(input.title)?.[1]?.trim() || undefined;
   // "Module – Mobile|Web – Dev|UAT|Prod – what is wrong"
   const title = composeBugTitle(module, platformLabel(project, input.surface), project.env, input.title);
-  const label = title.slice(0, 120);
 
-  let png: Buffer | undefined;
-  let screenshot = input.screenshot;
-  if (screenshot) {
-    const a = await ctx.store.artifacts.find(input.projectId, screenshot);
-    if (!a) throw new HttpError(400, `screenshot artifact ${screenshot} not found`);
-    png = await readFile(ctx.store.artifactPath(a));
-  } else {
-    png = platform === 'web'
-      ? await liveBrowser(input.projectId).screenshot('png').catch(() => undefined)
-      : input.deviceId ? await ctx.engine.screenshot(input.deviceId).catch(() => undefined) : undefined;
-    if (png) screenshot = (await ctx.store.saveArtifact(input.projectId, 'screenshot', png, { ext: 'png', mime: 'image/png', label: `Bug: ${label}` })).id;
-  }
-
-  const marks = [...(input.highlights ?? []), ...(input.highlight ? [input.highlight] : [])].slice(0, 5);
-  const regions: BugRegion[] = [];
-  let annotated: string | undefined;
-  if (marks.length && png) {
-    for (const h of marks) {
-      const r = await resolveRegion(ctx, platform, input.projectId, input.deviceId, h).catch(() => undefined);
-      if (r) regions.push({ ...r, shape: h.shape ?? defaultShape(input.category), ...(h.label ? { label: h.label } : {}) });
-    }
-    if (regions.length) {
-      // Labelled boxes from the desktop renderer; plain boxes from the built-in drawer otherwise.
-      // Never let the labelled renderer hold up saving the bug: fall back to plain boxes after 15 s.
-      let out: Buffer | undefined = ctx.annotator ? await annotateWithin(ctx.annotator, png, regions, ANNOTATE_TIMEOUT_MS) : undefined;
-      if (!out) { try { out = annotatePng(png, regions); } catch { /* unusual PNG format — the UI still draws the highlight */ } }
-      if (out) annotated = (await ctx.store.saveArtifact(input.projectId, 'screenshot', out, { ext: 'png', mime: 'image/png', label: `Bug (highlighted): ${label}` })).id;
-    }
-  }
+  const marks = [...(input.highlights ?? []), ...(input.highlight ? [input.highlight] : [])];
+  const { screenshot, annotated, regions } = await captureEvidence(ctx, {
+    projectId: input.projectId, platform, deviceId: input.deviceId, screenshot: input.screenshot,
+    marks, shape: defaultShape(input.category), what: 'Bug', label: title,
+  });
   const region = regions[0];
   const { projectId: _p, highlight: _h, highlights: _hs, ...fields } = input;
   fields.title = title;

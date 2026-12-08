@@ -1,20 +1,22 @@
 import { useEffect, useState } from 'react';
-import { Bot, Link2, Moon, Palette, Plug, Settings, ShieldCheck, Trash2, Webhook, Wrench } from 'lucide-react';
+import { Bot, Link2, Moon, Palette, Plug, Settings, ShieldCheck, Smartphone, Trash2, Webhook, Wrench } from 'lucide-react';
 import type { AppSettings } from '@mobpilot/shared';
 import { del, post, put } from '../../lib/api';
 import { keys, useSettings, useWebhooks } from '../../lib/data';
 import { invalidate } from '../../lib/query';
 import { cx } from '../../lib/format';
 import { setTheme, themePref, type ThemePref } from '../../lib/theme';
-import { useApp } from '../../store/app';
+import { useApp, type SettingsSection } from '../../store/app';
 import { Badge, Button, Card, Field, IconButton, Input, PageHeader, Switch, toast } from '../../ui';
 import { InstallGuide } from '../setup/InstallGuide';
 import { DoctorList } from '../setup/DoctorList';
+import { IphoneSection } from './IphoneSection';
 import { first, rules, useValidation } from '../../lib/validate';
 
-type Section = 'environment' | 'agent' | 'integrations' | 'webhooks' | 'appearance';
+type Section = SettingsSection;
 const SECTIONS: { id: Section; label: string; icon: React.ReactNode }[] = [
   { id: 'environment', label: 'Environment', icon: <ShieldCheck size={15} /> },
+  { id: 'iphone', label: 'iPhone', icon: <Smartphone size={15} /> },
   { id: 'agent', label: 'Agent', icon: <Bot size={15} /> },
   { id: 'integrations', label: 'Integrations', icon: <Plug size={15} /> },
   { id: 'webhooks', label: 'Webhooks', icon: <Webhook size={15} /> },
@@ -27,22 +29,30 @@ async function saveSettings(patch: Partial<AppSettings> | Record<string, unknown
 }
 
 export function SettingsView() {
-  const [section, setSection] = useState<Section>('environment');
+  const [section, setSection] = useState<Section>(() => useApp.getState().settingsSection ?? 'environment');
   return (
     <div className="flex h-full flex-col">
       <PageHeader icon={<Settings size={17} />} title="Settings" subtitle={`MobPilot v${window.mobpilot?.version ?? ''} · ${window.mobpilot?.platform ?? ''}`} />
       <div className="grid min-h-0 flex-1 grid-cols-[220px_1fr]">
-        <nav className="space-y-0.5 border-r border-line p-3">
+        <nav aria-label="Settings sections" className="space-y-1 border-r border-line p-4">
           {SECTIONS.map((s) => (
             <button key={s.id} type="button" onClick={() => setSection(s.id)}
-              className={cx('flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-[13px]', section === s.id ? 'bg-surface-3 font-medium' : 'text-fg-2 hover:bg-surface-2')}>
+              aria-current={section === s.id ? 'page' : undefined}
+              className={cx('flex h-10 w-full items-center gap-2.5 rounded-control px-3 text-body-s font-semibold transition-colors', section === s.id ? 'bg-accent-soft text-accent-text' : 'text-fg-2 hover:bg-surface-3 hover:text-fg')}>
               {s.icon}{s.label}
             </button>
           ))}
         </nav>
         <div className="min-h-0 overflow-y-auto">
-          <div className="mx-auto max-w-[760px] px-8 py-7 animate-fade-in" key={section}>
+          {/* Full width (a container, so sections can lay cards side by side when the pane is wide). */}
+          <div className="@container px-8 py-7 animate-fade-in" key={section}>
             {section === 'environment' && <EnvironmentSection />}
+            {section === 'iphone' && (
+              <>
+                <H title="iPhone" body="Test iPhone apps from this PC: go-ios talks to the iPhone over USB, and WebDriverAgent on the iPhone takes MobPilot's taps, typing and screenshots." />
+                <IphoneSection save={saveSettings} />
+              </>
+            )}
             {section === 'agent' && <AgentSection />}
             {section === 'integrations' && <IntegrationsSection />}
             {section === 'webhooks' && <WebhooksSection />}
@@ -57,7 +67,7 @@ export function SettingsView() {
 function H({ title, body, action }: { title: string; body?: string; action?: React.ReactNode }) {
   return (
     <div className="mb-5 flex items-start gap-3">
-      <div className="flex-1"><h2 className="text-[16px] font-semibold">{title}</h2>{body && <p className="mt-1 text-[12.5px] text-fg-3">{body}</p>}</div>
+      <div className="flex-1"><h2 className="text-title font-semibold">{title}</h2>{body && <p className="mt-1 text-label text-fg-3">{body}</p>}</div>
       {action}
     </div>
   );
@@ -66,7 +76,7 @@ function H({ title, body, action }: { title: string; body?: string; action?: Rea
 function EnvironmentSection() {
   return (
     <>
-      <H title="Environment" body="What this machine needs for agent sessions, Android and web testing."
+      <H title="Environment" body="What this machine needs for agent sessions, Android, iPhone and web testing."
         action={<Button size="sm" icon={<Wrench size={13} />} onClick={() => useApp.getState().openSetup(true)}>Open setup guide</Button>} />
       <AndroidSdkField />
       <div className="mt-6"><DoctorList /></div>
@@ -114,8 +124,8 @@ function AgentSection() {
         <div className="flex justify-end"><Button variant="primary" disabled={!dirty} onClick={() => void saveSettings({ claudeBin: bin, agentModel: model, appiumPort: Number(port) || 4723 })}>Save</Button></div>
         <div className="flex items-start justify-between gap-4 border-t border-line pt-4">
           <div>
-            <div className="text-[13px] font-medium">Save bugs automatically</div>
-            <div className="text-[12px] text-fg-3">When the agent finds a bug it is saved straight away and testing continues. Turn off to review each bug (Save / Not a bug) before it is saved.</div>
+            <div className="text-body-s font-medium">Save bugs automatically</div>
+            <div className="text-caption text-fg-3">When the agent finds a bug it is saved straight away and testing continues. Turn off to review each bug (Save / Not a bug) before it is saved.</div>
           </div>
           <Switch label="Save bugs automatically" checked={settings?.autoSaveBugs ?? true}
             onChange={(v) => void saveSettings({ autoSaveBugs: v }, v ? 'Bugs will be saved automatically' : 'Bugs will wait for your review')} />
@@ -130,7 +140,7 @@ function IntegrationsSection() {
   return (
     <>
       <H title="Integrations" body="File bugs straight into your tracker with steps, environment and screenshots attached, and set up voice input. Tokens and keys are encrypted with the OS keychain." />
-      <div className="space-y-4">
+      <div className="grid items-start gap-4 @5xl:grid-cols-2">
         <JiraCard s={s} />
         <ClickUpCard s={s} />
         <VoiceCard s={s} />
@@ -144,8 +154,8 @@ function VoiceCard({ s }: { s?: AppSettings }) {
   const on = !!s?.voice?.hasGroqKey;
   return (
     <Card className="space-y-4 p-5">
-      <div className="flex items-center gap-2"><span className="text-[14px] font-semibold">Voice input (speech to text)</span>{on ? <Badge tone="success">Groq</Badge> : <Badge>faster-whisper on this PC</Badge>}</div>
-      <p className="text-[12.5px] text-fg-3">
+      <div className="flex items-center gap-2"><span className="text-body-s font-semibold">Voice input (speech to text)</span>{on ? <Badge tone="success">Groq</Badge> : <Badge>faster-whisper on this PC</Badge>}</div>
+      <p className="text-label text-fg-3">
         {on ? 'Click the mic, speak, click again: the recording goes to Groq (whisper-large-v3-turbo) and the exact text is added to the message box.'
           : 'Click the mic, speak, click again: faster-whisper on this PC writes the exact text into the message box. The audio stays here. Optional: add a Groq API key to send recordings to Groq instead.'}
       </p>
@@ -175,10 +185,10 @@ function TestButton({ system }: { system: 'jira' | 'clickup' }) {
   const [busy, setBusy] = useState(false);
   return (
     <Button size="sm" variant="outline" loading={busy} icon={<Link2 size={13} />} onClick={async () => {
-      setBusy(true);
-      try { const r = await post<{ ok: boolean; message: string }>(`/integrations/${system}/test`); toast(r.ok ? 'success' : 'error', r.ok ? 'Connection works' : 'Connection failed', r.message); }
-      catch (e) { toast.error(e); } finally { setBusy(false); }
-    }}>Test connection</Button>
+ setBusy(true);
+ try { const r = await post<{ ok: boolean; message: string }>(`/integrations/${system}/test`); toast(r.ok ? 'success' : 'error', r.ok ? 'Connection works' : 'Connection failed', r.message); }
+ catch (e) { toast.error(e); } finally { setBusy(false); }
+ }}>Test connection</Button>
   );
 }
 
@@ -193,7 +203,7 @@ function JiraCard({ s }: { s?: AppSettings }) {
   });
   return (
     <Card className="space-y-4 p-5">
-      <div className="flex items-center gap-2"><span className="text-[14px] font-semibold">Jira Cloud</span>{s?.jira?.hasToken ? <Badge tone="success">connected</Badge> : <Badge>not configured</Badge>}<div className="flex-1" /><TestButton system="jira" /></div>
+      <div className="flex items-center gap-2"><span className="text-body-s font-semibold">Jira Cloud</span>{s?.jira?.hasToken ? <Badge tone="success">connected</Badge> : <Badge>not configured</Badge>}<div className="flex-1" /><TestButton system="jira" /></div>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Site URL" required error={v.err('baseUrl')}><Input value={d.baseUrl} onChange={(e) => setD({ ...d, baseUrl: e.target.value.trim() })} placeholder="https://acme.atlassian.net" /></Field>
         <Field label="Account email" required error={v.err('email')}><Input value={d.email} onChange={(e) => setD({ ...d, email: e.target.value.trim() })} placeholder="qa@acme.com" /></Field>
@@ -212,7 +222,7 @@ function ClickUpCard({ s }: { s?: AppSettings }) {
   const v = useValidation({ listId: first(rules.required(listId, 'List ID'), listId && !/^[\w-]{3,40}$/.test(listId) && 'Paste only the list id, e.g. 901234567') });
   return (
     <Card className="space-y-4 p-5">
-      <div className="flex items-center gap-2"><span className="text-[14px] font-semibold">ClickUp</span>{s?.clickup?.hasToken ? <Badge tone="success">connected</Badge> : <Badge>not configured</Badge>}<div className="flex-1" /><TestButton system="clickup" /></div>
+      <div className="flex items-center gap-2"><span className="text-body-s font-semibold">ClickUp</span>{s?.clickup?.hasToken ? <Badge tone="success">connected</Badge> : <Badge>not configured</Badge>}<div className="flex-1" /><TestButton system="clickup" /></div>
       <Field label="List ID" required error={v.err('listId')} hint="Open the list in ClickUp → ⋯ → Copy link; the number at the end is the list id.">
         <div className="flex gap-2"><Input value={listId} onChange={(e) => setListId(e.target.value.trim())} placeholder="901234567" className="font-mono" /><Button variant="primary" onClick={() => { if (v.check()) void saveSettings({ clickup: { listId } }); }}>Save</Button></div>
       </Field>
@@ -231,16 +241,16 @@ function WebhooksSection() {
   };
   return (
     <>
-      <H title="Webhooks" body="MobPilot POSTs JSON to these URLs on run.finished, bug.created, script.saved and device events (Slack, Teams or CI via a relay)." />
+      <H title="Webhooks" body="MobPilot POSTs JSON to these URLs on run.finished, bug.created, bug.updated (closed, reopened or retested), script.saved and device events (Slack, Teams or CI via a relay)." />
       <Card className="p-5">
         <Field label="Webhook URL" required error={v.err('url')}>
           <div className="flex gap-2"><Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://hooks.example.com/mobpilot" onKeyDown={(e) => { if (e.key === 'Enter') void add(); }} /><Button variant="primary" onClick={() => void add()}>Add</Button></div>
         </Field>
         <div className="mt-4 divide-y divide-line">
-          {(hooks.data ?? []).length === 0 && <div className="py-3 text-[12.5px] text-fg-3">No webhooks yet.</div>}
+          {(hooks.data ?? []).length === 0 && <div className="py-3 text-label text-fg-3">No webhooks yet.</div>}
           {(hooks.data ?? []).map((h) => (
             <div key={h.id} className="flex items-center gap-3 py-2.5">
-              <Webhook size={14} className="text-fg-3" /><span className="min-w-0 flex-1 truncate font-mono text-[12.5px]">{h.url}</span>
+              <Webhook size={14} className="text-fg-3" /><span className="min-w-0 flex-1 truncate font-mono text-label">{h.url}</span>
               <IconButton size="sm" label="Remove" onClick={() => void del(`/webhooks/${h.id}`).then(() => invalidate(keys.webhooks))}><Trash2 size={13} /></IconButton>
             </div>
           ))}
@@ -257,13 +267,13 @@ function AppearanceSection() {
     <>
       <H title="Appearance" />
       <Card className="p-5">
-        <div className="mb-3 flex items-center gap-2 text-[13px] font-medium"><Moon size={14} /> Theme</div>
+        <div className="mb-3 flex items-center gap-2 text-body-s font-medium"><Moon size={14} /> Theme</div>
         <div className="grid grid-cols-3 gap-2">
-          {(['dark', 'light', 'system'] as const).map((p) => (
+          {(['light', 'dark', 'system'] as const).map((p) => (
             <button key={p} type="button" onClick={() => pick(p)}
-              className={cx('rounded-xl border p-3 text-left capitalize transition-colors', pref === p ? 'border-accent bg-accent-soft' : 'border-line hover:border-line-strong')}>
-              <div className={cx('mb-2 h-14 rounded-lg border border-line', p === 'dark' ? 'bg-[#0b0c10]' : p === 'light' ? 'bg-[#f6f7fb]' : 'bg-gradient-to-r from-[#0b0c10] to-[#f6f7fb]')} />
-              <span className="text-[13px]">{p}</span>
+              className={cx('rounded-card border p-3 text-left capitalize transition-colors', pref === p ? 'border-accent bg-accent-soft' : 'border-line hover:border-line-strong')}>
+              <div className={cx('mb-2 h-14 rounded-control border border-line', p === 'dark' ? 'bg-[#0e0b1e]' : p === 'light' ? 'bg-[#f7f6fb]' : 'bg-gradient-to-r from-[#f7f6fb] to-[#0e0b1e]')} />
+              <span className="text-body-s">{p}</span>
             </button>
           ))}
         </div>

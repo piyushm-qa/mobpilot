@@ -334,16 +334,19 @@ export const updateUserProfileService = async (
   }
 };
 
+/** A file already validated and stored by profilePictureService (never the raw upload). */
+export type StoredFileRecord = { key: string; originalName: string; mimeType: string; size: number };
+
 // Update profile picture service
 export const updateProfilePictureService = async (
-  userId: number,
-  file: Express.Multer.File,
-  s3Key: string,
+  userId: number | string,
+  stored: StoredFileRecord,
   transaction: Transaction
 ) => {
+  const s3Key = stored.key;
   try {
     // Validate user ID
-    if (!userId || userId <= 0) {
+    if (!userId || Number(userId) <= 0) {
       throw createError("Valid user ID is required", "INVALID_USER_ID", 400);
     }
 
@@ -373,9 +376,9 @@ export const updateProfilePictureService = async (
     const fileRecord = await createFile(
       {
         key: s3Key,
-        original_name: file.originalname,
-        mime_type: file.mimetype,
-        file_size: file.size,
+        original_name: stored.originalName,
+        mime_type: stored.mimeType,
+        file_size: stored.size,
         type: "users",
         reference: `${userId}`,
         created_by: userId,

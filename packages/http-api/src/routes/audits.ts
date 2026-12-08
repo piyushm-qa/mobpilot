@@ -8,6 +8,9 @@ import { parse } from '../util';
 const StartInput = z.object({
   deviceId: z.string().max(300).optional(),
   packageName: z.string().regex(/^[a-zA-Z][\w]*(\.[a-zA-Z_][\w]*)+$/, 'a package name like com.example.app').optional(),
+  /** An .apk or .ipa on this computer: picked in the file picker, or inside the workspace. */
+  path: z.string().max(4096).optional(),
+  /** The older name for path. */
   apkPath: z.string().max(4096).optional(),
 });
 const DecisionInput = z.object({
@@ -16,7 +19,11 @@ const DecisionInput = z.object({
 });
 
 /** Light list entry (full audits can be large). */
-const summary = (a: BuildAudit) => ({ id: a.id, createdAt: a.createdAt, source: a.source, app: { packageName: a.app.packageName, versionName: a.app.versionName, versionCode: a.app.versionCode, targetSdk: a.app.targetSdk }, counts: a.counts });
+const summary = (a: BuildAudit) => ({
+  id: a.id, createdAt: a.createdAt, source: a.source, platform: a.platform ?? 'android',
+  app: { packageName: a.app.packageName, versionName: a.app.versionName, versionCode: a.app.versionCode, targetSdk: a.app.targetSdk, ...(a.ios ? { build: a.ios.build, minimumOS: a.ios.minimumOS } : {}) },
+  counts: a.counts,
+});
 
 export function registerAuditRoutes(app: FastifyInstance, ctx: ServerContext): void {
   const { store, audits } = ctx;
@@ -30,9 +37,9 @@ export function registerAuditRoutes(app: FastifyInstance, ctx: ServerContext): v
   });
   app.post<P>('/api/v1/projects/:id/audits', async (req, reply) => {
     await store.getProject(req.params.id);
-    const input = parse(StartInput, req.body ?? {});
-    if (input.apkPath) input.apkPath = ctx.checkHostPath(input.apkPath, 'apk');
-    const job = audits.start(req.params.id, input);
+    const { apkPath, path, ...input } = parse(StartInput, req.body ?? {});
+    const build = path ?? apkPath;
+    const job = audits.start(req.params.id, { ...input, path: build ? ctx.checkHostPath(build, 'app-build') : undefined });
     return reply.code(202).send(job);
   });
   app.get<P>('/api/v1/projects/:id/audits/:aid', (req) => store.audits.get(req.params.id, req.params.aid));

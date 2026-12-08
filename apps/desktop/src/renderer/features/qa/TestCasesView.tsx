@@ -11,7 +11,7 @@ import { GenerateDialog, GenerationBanner, RegenerateDialog, RegenerationBanner,
 import { WaitingForAnswer } from './WaitingForAnswer';
 import { Badge, Button, Dialog, EmptyState, ErrorNote, Field, FieldError, IconButton, Input, PageHeader, Select, Skeleton, Tabs, Textarea, confirmDialog, toast, type Tone } from '../../ui';
 
-export const TC_STATUS_TONE: Record<TestCaseStatus, Tone> = { draft: 'neutral', pending: 'info', passed: 'success', failed: 'danger', blocked: 'warning' };
+export const TC_STATUS_TONE: Record<TestCaseStatus, Tone> = { draft: 'neutral', pending: 'queued', passed: 'success', failed: 'danger', blocked: 'warning' };
 export const PRIORITY_TONE: Record<Priority, Tone> = { Critical: 'danger', High: 'warning', Medium: 'info', Low: 'neutral' };
 const TYPES = TEST_CASE_TYPES;
 const PRIORITIES: Priority[] = ['Critical', 'High', 'Medium', 'Low'];
@@ -45,10 +45,10 @@ function SortHeader({ label, k, sort, onSort, className, extra }: { label: strin
   const first: Sort['dir'] = k === 'updated' ? 'desc' : 'asc';
   const Icon = !active ? ArrowUpDown : sort.dir === 'asc' ? ArrowUp : ArrowDown;
   return (
-    <th className={cx('py-2 font-medium', className)} aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+    <th className={cx('py-3', className)} aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
       <span className="inline-flex items-center gap-1">
         <button type="button" onClick={() => onSort({ key: k, dir: active ? (sort.dir === 'asc' ? 'desc' : 'asc') : first })}
-          className={cx('group inline-flex items-center gap-1 rounded hover:text-fg', active && 'text-fg')}>
+          className={cx('group inline-flex items-center gap-1 rounded-kbd hover:text-fg', active && 'text-fg')}>
           {label}
           <Icon size={12} className={cx(active ? 'opacity-100' : 'opacity-0 group-hover:opacity-60 group-focus-visible:opacity-60')} />
         </button>
@@ -73,11 +73,11 @@ function Popover({ label, button, children, align = 'left', active }: { label: s
   return (
     <div ref={ref} className="relative inline-flex">
       <button type="button" aria-label={label} aria-expanded={open} aria-haspopup="true" title={label} onClick={() => setOpen((o) => !o)}
-        className={cx('inline-flex items-center gap-1 rounded-md transition-colors hover:text-fg', (open || active) && 'text-accent')}>
+        className={cx('inline-flex items-center gap-1 rounded-tag transition-colors hover:text-fg', (open || active) && 'text-accent')}>
         {button}
       </button>
       {open && (
-        <div role="menu" aria-label={label} className={cx('absolute top-full z-30 mt-1 min-w-[220px] rounded-lg border border-line bg-surface-2 p-1 text-[12.5px] font-normal text-fg shadow-xl', align === 'right' ? 'right-0' : 'left-0')}>
+        <div role="menu" aria-label={label} className={cx('absolute top-full z-30 mt-1 min-w-[220px] rounded-control border border-line bg-surface-2 p-1 text-label font-normal text-fg shadow-xl', align === 'right' ? 'right-0' : 'left-0')}>
           {children(() => setOpen(false))}
         </div>
       )}
@@ -89,7 +89,7 @@ function Popover({ label, button, children, align = 'left', active }: { label: s
 function FilterSelect({ label, value, onChange, children, width }: { label: string; value: string; onChange: (v: string) => void; children: ReactNode; width: string }) {
   return (
     <div className={cx('shrink-0', width)}>
-      <Select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className={cx('h-7 text-[12px]', value && 'border-accent/60 text-fg')}>{children}</Select>
+      <Select compact aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className={cx(value && 'border-accent text-fg')}>{children}</Select>
     </div>
   );
 }
@@ -257,20 +257,20 @@ export function TestCasesView({ project }: { project: Project }) {
   // re-render this page often, and redrawing every row each time made it lag.
   const rows = useMemo(() => new Map(list.map((c) => [c.id, (
     <tr key={c.id} onClick={() => setOpen(c)} className="cursor-default border-b border-line hover:bg-surface-1">
-      {show('code') && <td className={cx('py-2.5 font-mono text-[12px] whitespace-nowrap text-fg-2', mode === 'modules' ? 'pl-10' : 'pl-6')}>{c.code}</td>}
+      {show('code') && <td className={cx('py-2.5 font-mono text-caption whitespace-nowrap text-fg-2', mode === 'modules' ? 'pl-10' : 'pl-6')}>{c.code}</td>}
       <td className={cx('py-2.5 pr-4', show('code') ? 'pl-2' : mode === 'modules' ? 'pl-10' : 'pl-6')}>
         <div className="flex items-center gap-2">
           <span className="line-clamp-1 font-medium">{c.title}</span>
           {marks.get(c.id) && <Badge tone="success">{marks.get(c.id)}</Badge>}
           {!show('basis') && c.basis && c.basis !== 'sow' && <span className="shrink-0" title={CASE_BASES.find((b) => b.value === c.basis)?.hint}><Badge tone={BASIS_TONE[c.basis]}>{BASIS_SHORT[c.basis]}</Badge></span>}
         </div>
-        {c.status !== 'passed' && c.actual && <div className="line-clamp-1 text-[12px] text-fg-3">{c.actual}</div>}
+        {c.status !== 'passed' && c.actual && <div className="line-clamp-1 text-caption text-fg-3">{c.actual}</div>}
       </td>
       {show('module') && (
         <td className="py-2.5 pr-3">
           {name(c.module)
-            ? <div className="min-w-0"><div className="line-clamp-1 text-fg-2" title={name(c.module)}>{name(c.module)}</div><div className="font-mono text-[11px] text-fg-3">{c.module}</div></div>
-            : <span className="font-mono text-[12px] text-fg-2">{c.module}</span>}
+            ? <div className="min-w-0"><div className="line-clamp-1 text-fg-2" title={name(c.module)}>{name(c.module)}</div><div className="font-mono text-caption text-fg-3">{c.module}</div></div>
+            : <span className="font-mono text-caption text-fg-2">{c.module}</span>}
         </td>
       )}
       {show('submodule') && <td className="py-2.5 pr-3 text-fg-2"><span className="line-clamp-1">{c.submodule ?? '–'}</span></td>}
@@ -288,7 +288,7 @@ export function TestCasesView({ project }: { project: Project }) {
   const colCount = 1 + COLUMNS.filter((c) => show(c.key)).length;
 
   const header = (
-    <thead className="sticky top-0 z-10 bg-surface-1 text-left text-[11.5px] text-fg-3">
+    <thead className="sticky top-0 z-10 bg-surface-2 text-left mp-overline">
       <tr className="border-b border-line">
         {show('code') && <SortHeader label="Code" k="code" sort={sort} onSort={setSort} className={cx('w-[150px]', mode === 'modules' ? 'pl-10' : 'pl-6')} />}
         <SortHeader label="Title" k="title" sort={sort} onSort={setSort} className={show('code') ? 'pl-2' : mode === 'modules' ? 'pl-10' : 'pl-6'} />
@@ -300,12 +300,12 @@ export function TestCasesView({ project }: { project: Project }) {
               </Popover>
             )} />
         )}
-        {show('submodule') && <th className="w-[150px] py-2 font-medium">Submodule</th>}
-        {show('role') && <th className="w-[130px] py-2 font-medium">Role</th>}
-        {show('platform') && <th className="w-[100px] py-2 font-medium">Platform</th>}
-        {show('phase') && <th className="w-[80px] py-2 font-medium">Phase</th>}
-        {show('sowRef') && <th className="w-[110px] py-2 font-medium">SOW ref</th>}
-        {show('basis') && <th className="w-[140px] py-2 font-medium">Requirement</th>}
+        {show('submodule') && <th className="w-[150px] py-3">Submodule</th>}
+        {show('role') && <th className="w-[130px] py-3">Role</th>}
+        {show('platform') && <th className="w-[100px] py-3">Platform</th>}
+        {show('phase') && <th className="w-[80px] py-3">Phase</th>}
+        {show('sowRef') && <th className="w-[110px] py-3">SOW ref</th>}
+        {show('basis') && <th className="w-[140px] py-3">Requirement</th>}
         {show('type') && <SortHeader label="Type" k="type" sort={sort} onSort={setSort} className="w-[110px]" />}
         {show('priority') && <SortHeader label="Priority" k="priority" sort={sort} onSort={setSort} className="w-[90px]" />}
         {show('status') && <SortHeader label="Status" k="status" sort={sort} onSort={setSort} className="w-[90px]" />}
@@ -322,10 +322,10 @@ export function TestCasesView({ project }: { project: Project }) {
           <Button icon={<Download size={14} />} disabled={!everything.length || exporting} loading={exporting} onClick={() => void exportCsv()}>Export CSV</Button>
           <Button icon={<Grid3x3 size={14} />} disabled={!all.length} onClick={() => setCoverageOpen(true)}>Coverage</Button>
           <Button icon={<RefreshCw size={14} />} disabled={!everything.length || !!regen || !!generation} onClick={() => setRegenOpen(true)}
-            title={regen ? 'A regeneration is in progress or waiting for your review' : 'Delete the test cases and write a new set from the current documents and app'}>Regenerate</Button>
+ title={regen ? 'A regeneration is in progress or waiting for your review' : 'Delete the test cases and write a new set from the current documents and app'}>Regenerate</Button>
           {scopeDocs.length > 0 && (
             <Button variant="primary" icon={<Sparkles size={14} />} disabled={!!generation || !!regen} onClick={() => setGenerateOpen(true)}
-              title={generation ? 'Test cases are being generated' : regen ? 'Finish the regeneration first' : `Write test cases from ${scopeDocs.map((d) => d.name).join(', ')}`}>
+ title={generation ? 'Test cases are being generated' : regen ? 'Finish the regeneration first' : `Write test cases from ${scopeDocs.map((d) => d.name).join(', ')}`}>
               Generate test cases
             </Button>
           )}
@@ -337,68 +337,68 @@ export function TestCasesView({ project }: { project: Project }) {
         work={generation ? 'Writing test cases' : 'Regenerating test cases'} />
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-6 py-2.5">
         {split && everything.length > 0 && (
-          <Tabs<PlatformTab> value={tab} onChange={setTab} className="mr-1 rounded-lg border border-line p-0.5" items={[
+          <Tabs<PlatformTab> value={tab} onChange={setTab} className="mr-1 rounded-control border border-line p-0.5" items={[
             { value: 'all', label: 'All', count: everything.length },
             { value: 'app', label: 'Mobile', icon: <Smartphone size={13} />, count: tabCount('app') },
             { value: 'web', label: 'Web', icon: <Globe size={13} />, count: tabCount('web') },
           ]} />
         )}
-        <div className="relative w-56 shrink-0">
-          <Search size={13} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-fg-3" />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search code, title, module, steps…" className="h-7 pl-8 text-[12px]" />
+        <div className="relative w-72 shrink-0">
+          <Search size={16} className="absolute top-1/2 left-3 -translate-y-1/2 text-fg-3" />
+          <Input compact value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search code, title, steps…" aria-label="Search code, title, module and steps" className="pl-9" />
         </div>
-        <FilterSelect label="Module" value={module} onChange={setModule} width="w-48">
+        <FilterSelect label="Module" value={module} onChange={setModule} width="w-52">
           <option value="">All modules</option>
           {modules.map((m) => <option key={m} value={m}>{name(m) ? `${name(m)} (${m})` : m}</option>)}
         </FilterSelect>
         {phases.length > 0 && (
-          <FilterSelect label="Phase" value={phase} onChange={setPhase} width="w-28">
+          <FilterSelect label="Phase" value={phase} onChange={setPhase} width="w-36">
             <option value="">Any phase</option>{phases.map((p) => <option key={p}>{p}</option>)}
           </FilterSelect>
         )}
-        <FilterSelect label="Priority" value={priority} onChange={(v) => setPriority(v as Priority | '')} width="w-32">
+        <FilterSelect label="Priority" value={priority} onChange={(v) => setPriority(v as Priority | '')} width="w-40">
           <option value="">Any priority</option>{PRIORITIES.map((p) => <option key={p}>{p}</option>)}
         </FilterSelect>
-        <FilterSelect label="Type" value={type} onChange={(v) => setType(v as TestCaseType | '')} width="w-36">
+        <FilterSelect label="Type" value={type} onChange={(v) => setType(v as TestCaseType | '')} width="w-40">
           <option value="">Any type</option>{TYPES.map((t) => <option key={t}>{t}</option>)}
         </FilterSelect>
         {hasBasis && (
-          <FilterSelect label="Requirement" value={basis} onChange={(v) => setBasis(v as CaseBasis | '')} width="w-44">
+          <FilterSelect label="Requirement" value={basis} onChange={(v) => setBasis(v as CaseBasis | '')} width="w-52">
             <option value="">Any requirement</option>{CASE_BASES.map((b) => <option key={b.value} value={b.value}>{b.label}</option>)}
           </FilterSelect>
         )}
         <div className="flex items-center gap-1">
           {counts.map(([s, n]) => (
             <button key={s} type="button" onClick={() => setStatus(status === s ? '' : s)}
-              className={cx('rounded-md px-2 py-1 text-[12px] capitalize transition-colors', status === s ? 'bg-surface-3 text-fg' : 'text-fg-3 hover:text-fg-2')}>
+              className={cx('rounded-tag px-2 py-1 text-caption capitalize transition-colors', status === s ? 'bg-surface-3 text-fg' : 'text-fg-3 hover:text-fg-2')}>
               {s} <span className="text-fg-3">{n}</span>
             </button>
           ))}
         </div>
         {filtered && <Button size="sm" variant="ghost" icon={<X size={13} />} onClick={clearFilters}>Clear</Button>}
         <div className="flex-1" />
-        <span className="text-[12px] text-fg-3">{list.length === all.length ? `${all.length} cases` : `${list.length} of ${all.length}`}{mode === 'modules' && groups.length > 0 ? ` · ${groups.length} module${groups.length === 1 ? '' : 's'}` : ''}</span>
-        <div className="inline-flex rounded-md border border-line p-0.5" role="group" aria-label="Show cases as">
+        <span className="text-caption text-fg-3">{list.length === all.length ? `${all.length} cases` : `${list.length} of ${all.length}`}{mode === 'modules' && groups.length > 0 ? ` · ${groups.length} module${groups.length === 1 ? '' : 's'}` : ''}</span>
+        <div className="inline-flex rounded-tag border border-line p-0.5" role="group" aria-label="Show cases as">
           {([['modules', 'By module', <ListTree key="m" size={13} />], ['list', 'List', <LayoutList key="l" size={13} />]] as const).map(([v, label, icon]) => (
             <button key={v} type="button" aria-pressed={mode === v} onClick={() => setMode(v)} title={v === 'modules' ? 'One section per module: click a module to see its cases' : 'Every case in one list'}
-              className={cx('inline-flex h-6 items-center gap-1 rounded px-2 text-[12px]', mode === v ? 'bg-surface-3 text-fg' : 'text-fg-3 hover:text-fg-2')}>{icon}{label}</button>
+              className={cx('inline-flex h-6 items-center gap-1 rounded-kbd px-2 text-caption', mode === v ? 'bg-surface-3 text-fg' : 'text-fg-3 hover:text-fg-2')}>{icon}{label}</button>
           ))}
         </div>
         {mode === 'modules' && groups.length > 1 && (
           <Button size="sm" variant="ghost" icon={allOpen ? <ChevronsDownUp size={13} /> : <ChevronsUpDown size={13} />}
-            onClick={() => setOpened(allOpen ? new Set() : new Set(groups.map((g) => g.module)))}>{allOpen ? 'Collapse all' : 'Expand all'}</Button>
+ onClick={() => setOpened(allOpen ? new Set() : new Set(groups.map((g) => g.module)))}>{allOpen ? 'Collapse all' : 'Expand all'}</Button>
         )}
-        <Popover label="Columns" align="right" button={<span className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line px-2.5 text-[12px] text-fg-2"><Columns3 size={13} />Columns</span>}>
+        <Popover label="Columns" align="right" button={<span className="inline-flex h-7 items-center gap-1.5 rounded-tag border border-line px-2.5 text-caption text-fg-2"><Columns3 size={13} />Columns</span>}>
           {() => (
             <div className="p-1">
-              <div className="px-2 pt-1 pb-1.5 text-[11.5px] text-fg-3">Show columns</div>
-              <label className="flex items-center gap-2 rounded-md px-2 py-1.5 text-fg-3"><input type="checkbox" checked disabled />Title</label>
+              <div className="px-2 pt-1 pb-1.5 text-caption text-fg-3">Show columns</div>
+              <label className="flex items-center gap-2 rounded-tag px-2 py-1.5 text-fg-3"><input type="checkbox" checked disabled />Title</label>
               {COLUMNS.map((c) => (
-                <label key={c.key} className="flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 hover:bg-surface-3">
+                <label key={c.key} className="flex cursor-default items-center gap-2 rounded-tag px-2 py-1.5 hover:bg-surface-3">
                   <input type="checkbox" checked={columns.includes(c.key)} onChange={() => toggleColumn(c.key)} />{c.label}
                 </label>
               ))}
-              <button type="button" onClick={() => setModulesOpen(true)} className="mt-1 flex w-full items-center gap-2 rounded-md border-t border-line px-2 pt-2 pb-1.5 text-left text-fg-2 hover:text-fg">
+              <button type="button" onClick={() => setModulesOpen(true)} className="mt-1 flex w-full items-center gap-2 rounded-tag border-t border-line px-2 pt-2 pb-1.5 text-left text-fg-2 hover:text-fg">
                 <Tags size={12} />Name modules and set Mobile or Web
               </button>
             </div>
@@ -406,7 +406,7 @@ export function TestCasesView({ project }: { project: Project }) {
         </Popover>
       </div>
       {split && guessed > 0 && (
-        <div className="flex items-center gap-2 border-b border-line bg-warning/5 px-6 py-1.5 text-[12px] text-fg-2">
+        <div className="flex items-center gap-2 border-b border-line bg-warning/5 px-6 py-1.5 text-caption text-fg-2">
           <span>{guessed} module{guessed === 1 ? '' : 's'} sorted into Mobile or Web by a guess.</span>
           <Button size="sm" variant="ghost" icon={<Tags size={13} />} onClick={() => setModulesOpen(true)}>Review modules</Button>
         </div>
@@ -434,13 +434,13 @@ export function TestCasesView({ project }: { project: Project }) {
           <EmptyState icon={<Search size={20} />} title="No cases match these filters" action={<Button onClick={clearFilters}>Clear filters</Button>} />
         )}
         {list.length > 0 && mode === 'list' && (
-          <table className="w-full border-collapse text-[12.5px]">
+          <table className="w-full border-collapse text-label">
             {header}
             <tbody>{list.map((c) => rows.get(c.id))}</tbody>
           </table>
         )}
         {list.length > 0 && mode === 'modules' && (
-          <table className="w-full border-collapse text-[12.5px]">
+          <table className="w-full border-collapse text-label">
             {header}
             {groups.map((g) => {
               const isOpen = opened.has(g.module);
@@ -455,18 +455,18 @@ export function TestCasesView({ project }: { project: Project }) {
                     <td colSpan={colCount} className="px-4 py-2">
                       <div className="flex items-center gap-2.5">
                         <button type="button" aria-expanded={isOpen} aria-label={`${name(g.module) ?? g.module}, ${total} case${total === 1 ? '' : 's'}`}
-                          onClick={(e) => { e.stopPropagation(); toggleModule(g.module); }} className="rounded p-0.5 text-fg-3 hover:text-fg">
+                          onClick={(e) => { e.stopPropagation(); toggleModule(g.module); }} className="rounded-kbd p-0.5 text-fg-3 hover:text-fg">
                           <ChevronRight size={15} className={cx('transition-transform duration-150', isOpen && 'rotate-90')} />
                         </button>
                         <span className="font-medium text-fg">{name(g.module) ?? g.module}</span>
-                        {name(g.module) && <span className="font-mono text-[11px] text-fg-3">{g.module}</span>}
+                        {name(g.module) && <span className="font-mono text-caption text-fg-3">{g.module}</span>}
                         {split && gPlatforms.map((p) => <Badge key={p} tone={PLATFORM_TONE[p]}>{CASE_PLATFORM_LABEL[p]}</Badge>)}
                         {gPhases.map((p) => <Badge key={p}>{p}</Badge>)}
                         <div className="flex-1" />
                         {done.map(([s, n]) => (
-                          <span key={s} className="inline-flex items-center gap-1 text-[11.5px] text-fg-3 capitalize" title={`${n} ${s}`}><span className={cx('size-1.5 rounded-full', STATUS_DOT[s])} />{n} {s}</span>
+                          <span key={s} className="inline-flex items-center gap-1 text-caption text-fg-3 capitalize" title={`${n} ${s}`}><span className={cx('size-1.5 rounded-full', STATUS_DOT[s])} />{n} {s}</span>
                         ))}
-                        <span className="text-[12px] text-fg-2">{g.cases.length === total ? `${total} case${total === 1 ? '' : 's'}` : `${g.cases.length} of ${total}`}</span>
+                        <span className="text-caption text-fg-2">{g.cases.length === total ? `${total} case${total === 1 ? '' : 's'}` : `${g.cases.length} of ${total}`}</span>
                       </div>
                     </td>
                   </tr>
@@ -474,7 +474,7 @@ export function TestCasesView({ project }: { project: Project }) {
                     <Fragment key={s.name || '—'}>
                       {named && (
                         <tr className="border-b border-line">
-                          <td colSpan={colCount} className="bg-surface-1/30 py-1.5 pl-10 text-[11.5px] font-medium text-fg-3">{s.name || 'Other'} <span className="font-normal">· {s.cases.length}</span></td>
+                          <td colSpan={colCount} className="bg-surface-1/30 py-1.5 pl-10 text-caption font-medium text-fg-3">{s.name || 'Other'} <span className="font-normal">· {s.cases.length}</span></td>
                         </tr>
                       )}
                       {s.cases.map((c) => rows.get(c.id))}
@@ -489,7 +489,7 @@ export function TestCasesView({ project }: { project: Project }) {
       {/* Watch the cases come in and instruct the agent without leaving this page. */}
       <AgentConsole project={project} prefer={generation?.session.id ?? regen?.session.id} />
 
-      <Dialog open={coverageOpen} onClose={() => setCoverageOpen(false)} width={1100} title={split && tab !== 'all' ? `Coverage by module · ${tab === 'app' ? 'Mobile' : 'Web'}` : 'Coverage by module'}
+      <Dialog open={coverageOpen} onClose={() => setCoverageOpen(false)} width={1200} title={split && tab !== 'all' ? `Coverage by module · ${tab === 'app' ? 'Mobile' : 'Web'}` : 'Coverage by module'}
         description="Test cases per module and category. Empty cells are categories with no case yet: a gap to fill, or one that does not apply. Click a number to see those cases.">
         <CoverageMatrix cases={all} name={name} onPick={(m, t) => { setModule(m); setType(t ?? ''); setStatus(''); setPriority(''); setBasis(''); setPhase(''); setQ(''); setCoverageOpen(false); }} />
       </Dialog>
@@ -497,8 +497,8 @@ export function TestCasesView({ project }: { project: Project }) {
       <GenerateDialog project={project} docs={scopeDocs} existing={everything.length} open={generateOpen} onClose={() => setGenerateOpen(false)} platform={split && tab !== 'all' ? tab : undefined} />
       <RegenerateDialog project={project} cases={everything} open={regenOpen} onClose={() => setRegenOpen(false)} />
       {regen && regen.regeneration.state === 'review' && <RegenerationReview key={regen.regeneration.id} project={project} view={regen} open={reviewOpen} onClose={() => setReviewOpen(false)} />}
-      <Dialog open={!!open} onClose={() => setOpen(null)} width={760} title={open === 'new' ? 'New test case' : open ? `${open.code} · ${open.title}` : ''}>
-        {open && <TestCaseForm project={project} tc={open === 'new' ? undefined : open} modulePlatform={open !== 'new' ? platforms.get(open.module)?.platform : undefined} onDone={() => setOpen(null)} />}
+      <Dialog open={!!open} onClose={() => setOpen(null)} width={1160} title={open === 'new' ? 'New test case' : open ? `${open.code} · ${open.title}` : ''}>
+        {open && <TestCaseForm project={project} tc={open === 'new' ? undefined : open} onDone={() => setOpen(null)} />}
       </Dialog>
     </div>
   );
@@ -512,22 +512,22 @@ function ModuleMenu({ modules, counts, name, value, onPick, onManage }: {
   const shown = modules.filter((m) => `${m} ${name(m) ?? ''}`.toLowerCase().includes(f.toLowerCase()));
   const item = (m: string, label: ReactNode, n?: number) => (
     <button key={m || 'all'} type="button" role="menuitemradio" aria-checked={value === m} onClick={() => onPick(m)}
-      className={cx('flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-surface-3', value === m && 'bg-surface-3')}>
+      className={cx('flex w-full items-center gap-2 rounded-tag px-2 py-1.5 text-left hover:bg-surface-3', value === m && 'bg-surface-3')}>
       <span className="w-3 shrink-0">{value === m && <Check size={12} />}</span>
       <span className="min-w-0 flex-1 truncate">{label}</span>
-      {n !== undefined && <span className="text-[11px] text-fg-3">{n}</span>}
+      {n !== undefined && <span className="text-caption text-fg-3">{n}</span>}
     </button>
   );
   return (
     <div className="w-[280px]">
-      <Input autoFocus value={f} onChange={(e) => setF(e.target.value)} placeholder="Find a module…" className="mb-1 h-7 text-[12px]" aria-label="Find a module" />
+      <Input compact autoFocus value={f} onChange={(e) => setF(e.target.value)} placeholder="Find a module…" className="mb-1" aria-label="Find a module" />
       <div className="max-h-72 overflow-y-auto">
         {!f && item('', 'All modules')}
-        {shown.map((m) => item(m, name(m) ? <>{name(m)} <span className="font-mono text-[11px] text-fg-3">{m}</span></> : <span className="font-mono">{m}</span>, counts.get(m)))}
+        {shown.map((m) => item(m, name(m) ? <>{name(m)} <span className="font-mono text-caption text-fg-3">{m}</span></> : <span className="font-mono">{m}</span>, counts.get(m)))}
         {!shown.length && <div className="px-2 py-1.5 text-fg-3">No module matches</div>}
       </div>
       {onManage && (
-        <button type="button" onClick={onManage} className="mt-1 flex w-full items-center gap-2 rounded-md border-t border-line px-2 pt-2 pb-1.5 text-left text-fg-2 hover:text-fg">
+        <button type="button" onClick={onManage} className="mt-1 flex w-full items-center gap-2 rounded-tag border-t border-line px-2 pt-2 pb-1.5 text-left text-fg-2 hover:text-fg">
           <Tags size={12} />Name modules and set App or Web
         </button>
       )}
@@ -565,16 +565,16 @@ function ModulesDialog({ project, cases, platforms, open, onClose }: {
   };
   const tooLong = rows.some((r) => (draft[r.code]?.name.length ?? 0) > 80);
   return (
-    <Dialog open={open} onClose={onClose} width={720} title="Modules"
+    <Dialog open={open} onClose={onClose} width={860} title="Modules"
       description='Name each module and choose where its cases run. Mobile cases show on the Mobile tab, Web cases on the Web tab, Mobile + web on both. Platforms marked "guessed" were read from the wording of the cases: check them.'>
       <div className="max-h-[60vh] overflow-auto">
-        <table className="w-full border-collapse text-[12.5px]">
-          <thead className="sticky top-0 bg-surface-1 text-left text-[11.5px] text-fg-3">
+        <table className="w-full border-collapse text-label">
+          <thead className="sticky top-0 z-10 bg-surface-2 text-left mp-overline">
             <tr className="border-b border-line">
-              <th className="py-2 pr-3 font-medium">Code</th>
-              <th className="py-2 pr-3 font-medium">Name</th>
-              <th className="w-[150px] py-2 pr-3 font-medium">Platform</th>
-              <th className="w-[60px] py-2 text-right font-medium">Cases</th>
+              <th className="py-2 pr-3">Code</th>
+              <th className="py-2 pr-3">Name</th>
+              <th className="w-[150px] py-2 pr-3">Platform</th>
+              <th className="w-[60px] py-2 text-right">Cases</th>
             </tr>
           </thead>
           <tbody>
@@ -584,13 +584,13 @@ function ModulesDialog({ project, cases, platforms, open, onClose }: {
               return (
                 <tr key={r.code} className="border-b border-line">
                   <td className="py-1.5 pr-3 font-mono text-fg-2">{r.code}</td>
-                  <td className="py-1.5 pr-3"><Input value={d.name} maxLength={80} onChange={(e) => set({ name: e.target.value })} placeholder="e.g. Farmer app – Login" aria-label={`Name of ${r.code}`} className="h-7 text-[12px]" /></td>
+                  <td className="py-1.5 pr-3"><Input compact value={d.name} maxLength={80} onChange={(e) => set({ name: e.target.value })} placeholder="e.g. Farmer app – Login" aria-label={`Name of ${r.code}`} /></td>
                   <td className="py-1.5 pr-3">
                     <div className="flex items-center gap-1.5">
-                      <Select value={d.platform} onChange={(e) => set({ platform: e.target.value as CasePlatform })} aria-label={`Platform of ${r.code}`} className="h-7 text-[12px]">
+                      <Select compact value={d.platform} onChange={(e) => set({ platform: e.target.value as CasePlatform })} aria-label={`Platform of ${r.code}`}>
                         {CASE_PLATFORMS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
                       </Select>
-                      {platforms.get(r.code)?.guessed && <span className="text-[11px] text-warning">guessed</span>}
+                      {platforms.get(r.code)?.guessed && <span className="text-caption text-warning">guessed</span>}
                     </div>
                   </td>
                   <td className="py-1.5 text-right text-fg-3">{r.count}</td>
@@ -615,18 +615,18 @@ function CoverageMatrix({ cases, name, onPick }: { cases: TestCase[]; name: (m: 
   const totals = TYPES.map((t) => rows.reduce((n, r) => n + (r.byType[t] ?? 0), 0));
   return (
     <div className="max-h-[65vh] overflow-auto">
-      <table className="w-full border-collapse text-[12px]">
-        <thead className="sticky top-0 bg-surface-1 text-fg-3">
+      <table className="w-full border-collapse text-caption">
+        <thead className="sticky top-0 z-10 bg-surface-2 mp-overline">
           <tr className="border-b border-line">
-            <th className="py-2 pr-3 text-left font-medium">Module</th>
-            {TYPES.map((t) => <th key={t} className="px-1 py-2 text-center font-medium whitespace-nowrap">{t}</th>)}
-            <th className="py-2 pl-2 text-right font-medium">Total</th>
+            <th className="py-2 pr-3 text-left">Module</th>
+            {TYPES.map((t) => <th key={t} className="px-1 py-2 text-center whitespace-nowrap">{t}</th>)}
+            <th className="py-2 pl-2 text-right">Total</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((r) => (
             <tr key={r.module} className="border-b border-line">
-              <td className="py-1.5 pr-3 text-fg-2"><button type="button" className="font-mono hover:underline" onClick={() => onPick(r.module)}>{r.module}</button>{name(r.module) && <div className="line-clamp-1 text-[11px] text-fg-3">{name(r.module)}</div>}</td>
+              <td className="py-1.5 pr-3 text-fg-2"><button type="button" className="font-mono hover:underline" onClick={() => onPick(r.module)}>{r.module}</button>{name(r.module) && <div className="line-clamp-1 text-caption text-fg-3">{name(r.module)}</div>}</td>
               {TYPES.map((t) => {
                 const n = r.byType[t] ?? 0;
                 return (
@@ -649,7 +649,7 @@ function CoverageMatrix({ cases, name, onPick }: { cases: TestCase[]; name: (m: 
   );
 }
 
-function TestCaseForm({ project, tc, modulePlatform, onDone }: { project: Project; tc?: TestCase; modulePlatform?: CasePlatform; onDone: () => void }) {
+function TestCaseForm({ project, tc, onDone }: { project: Project; tc?: TestCase; onDone: () => void }) {
   const [d, setD] = useState(() => ({
     title: tc?.title ?? '', module: tc?.module ?? project.module, type: tc?.type ?? 'Functional', priority: tc?.priority ?? 'Medium',
     preconditions: tc?.preconditions ?? '', testData: tc?.testData ?? '', steps: tc?.steps.length ? tc.steps : [''], expected: tc?.expected ?? '',
@@ -671,11 +671,6 @@ function TestCaseForm({ project, tc, modulePlatform, onDone }: { project: Projec
         : (() => { const i = d.steps.findIndex((s) => s.length > LIMITS.step); return i >= 0 && `Step ${i + 1} is too long (max ${LIMITS.step.toLocaleString()} characters)`; })(),
     expected: first(rules.required(d.expected, 'Expected result'), rules.max(d.expected, LIMITS.longText, 'Expected result')),
     actual: first(tc && d.status === 'failed' && !d.actual.trim() && 'Describe what actually happened for a failed case', rules.max(d.actual, LIMITS.longText, 'Actual result')),
-    submodule: rules.max(d.submodule, 80, 'Submodule'),
-    role: rules.max(d.role, 60, 'Role'),
-    phase: rules.max(d.phase, 40, 'Phase'),
-    release: rules.max(d.release, 40, 'Release'),
-    sowRef: rules.max(d.sowRef, 120, 'SOW reference'),
     notes: first(d.basis === 'clarification' && !d.notes.trim() && 'Write the question to ask the PM/BA', rules.max(d.notes, LIMITS.longText, 'Comments')),
   });
 
@@ -713,39 +708,20 @@ function TestCaseForm({ project, tc, modulePlatform, onDone }: { project: Projec
         <Field label="Priority" required><Select value={d.priority} onChange={(e) => set('priority', e.target.value as Priority)}>{PRIORITIES.map((p) => <option key={p}>{p}</option>)}</Select></Field>
         <Field label="Status" required><Select value={d.status} onChange={(e) => set('status', e.target.value as TestCaseStatus)} className="capitalize">{STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}</Select></Field>
       </div>
-      <div className="grid grid-cols-4 gap-3">
-        <Field label="Submodule" error={v.err('submodule')}><Input value={d.submodule} onChange={(e) => set('submodule', e.target.value)} placeholder="Email registration" /></Field>
-        <Field label="Role" error={v.err('role')}><Input value={d.role} onChange={(e) => set('role', e.target.value)} placeholder="Course Creator" /></Field>
-        <Field label="Platform">
-          <Select value={d.platform} onChange={(e) => set('platform', e.target.value as CasePlatform | '')} aria-label="Platform">
-            <option value="">{modulePlatform ? `Module's (${CASE_PLATFORM_LABEL[modulePlatform]})` : "Module's"}</option>
-            {CASE_PLATFORMS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
-          </Select>
-        </Field>
-        <Field label="Requirement" hint={CASE_BASES.find((b) => b.value === d.basis)?.hint}>
-          <Select value={d.basis} onChange={(e) => set('basis', e.target.value as CaseBasis | '')} aria-label="Requirement">
-            <option value="">Not set</option>
-            {CASE_BASES.map((b) => <option key={b.value} value={b.value}>{CASE_BASIS_LABEL[b.value]}</option>)}
-          </Select>
-        </Field>
-      </div>
-      <div className="grid grid-cols-4 gap-3">
-        <Field label="Phase" error={v.err('phase')}><Input value={d.phase} onChange={(e) => set('phase', e.target.value)} placeholder="Phase 1" /></Field>
-        <Field label="Release" error={v.err('release')}><Input value={d.release} onChange={(e) => set('release', e.target.value)} placeholder="Phase 3+4" /></Field>
-        <div className="col-span-2"><Field label="SOW reference" error={v.err('sowRef')}><Input value={d.sowRef} onChange={(e) => set('sowRef', e.target.value)} placeholder="§4.2.1 Step 2" /></Field></div>
-      </div>
+      {/* Submodule, role, platform, requirement, phase, release and SOW reference are not edited here:
+          the agent fills them, and the values a case already has are saved unchanged. */}
       <div className="grid grid-cols-2 gap-3">
-        <Field label="Preconditions" error={v.err('preconditions')}><Textarea rows={3} value={d.preconditions} onChange={(e) => set('preconditions', e.target.value)} placeholder="App installed, user logged out…" /></Field>
-        <Field label="Test data" error={v.err('testData')}><Textarea rows={3} value={d.testData} onChange={(e) => set('testData', e.target.value)} placeholder="Email: qa.user+001@example.com" className="font-mono text-[12px]" /></Field>
+        <Field label="Preconditions" error={v.err('preconditions')}><Textarea rows={4} value={d.preconditions} onChange={(e) => set('preconditions', e.target.value)} placeholder="App installed, user logged out…" /></Field>
+        <Field label="Test data" error={v.err('testData')}><Textarea rows={4} value={d.testData} onChange={(e) => set('testData', e.target.value)} placeholder="Email: qa.user+001@example.com" className="font-mono" /></Field>
       </div>
       <div className={v.err('steps') ? 'mp-invalid' : ''}>
-        <span className="mb-1.5 flex items-center gap-0.5 text-[12px] font-medium text-fg-2">Steps<span className="text-danger">*</span></span>
+        <span className="mb-1.5 flex items-center gap-0.5 text-label font-semibold text-fg">Steps<span className="text-danger">*</span></span>
         <div className="space-y-1.5">
           {d.steps.map((s, i) => (
             <div key={i} className="flex items-center gap-2">
-              <span className="w-5 text-right font-mono text-[12px] text-fg-3">{i + 1}.</span>
+              <span className="w-5 text-right font-mono text-caption text-fg-3">{i + 1}.</span>
               <Input value={s} onChange={(e) => set('steps', d.steps.map((x, j) => (j === i ? e.target.value : x)))} placeholder="Tap **Sign in**"
-                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); set('steps', [...d.steps.slice(0, i + 1), '', ...d.steps.slice(i + 1)]); } }} />
+ onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); set('steps', [...d.steps.slice(0, i + 1), '', ...d.steps.slice(i + 1)]); } }} />
               <IconButton size="sm" label="Remove step" disabled={d.steps.length === 1} onClick={() => set('steps', d.steps.filter((_, j) => j !== i))}><X size={13} /></IconButton>
             </div>
           ))}
@@ -753,7 +729,7 @@ function TestCaseForm({ project, tc, modulePlatform, onDone }: { project: Projec
           {v.err('steps') && <FieldError>{v.err('steps')}</FieldError>}
         </div>
       </div>
-      <Field label="Expected result" required error={v.err('expected')}><Textarea rows={2} value={d.expected} onChange={(e) => set('expected', e.target.value)} placeholder='Error "Invalid email or password" is shown under the form' /></Field>
+      <Field label="Expected result" required error={v.err('expected')}><Textarea rows={3} value={d.expected} onChange={(e) => set('expected', e.target.value)} placeholder='Error "Invalid email or password" is shown under the form' /></Field>
       {tc && <Field label="Actual result" required={d.status === 'failed'} error={v.err('actual')}><Textarea rows={2} value={d.actual} onChange={(e) => set('actual', e.target.value)} /></Field>}
       <Field label="Comments" required={d.basis === 'clarification'} error={v.err('notes')} hint={d.basis === 'clarification' ? 'The question for the PM/BA: the case can pass or fail only once it is answered.' : 'Constraints, evidence or anything a tester should know.'}>
         <Textarea rows={2} value={d.notes} onChange={(e) => set('notes', e.target.value)} placeholder={d.basis === 'clarification' ? 'What is the approved time for a payment to show on both surfaces?' : ''} />
@@ -763,7 +739,7 @@ function TestCaseForm({ project, tc, modulePlatform, onDone }: { project: Projec
         {tc && <Button variant="danger" icon={<Trash2 size={14} />} onClick={() => void remove()}>Delete</Button>}
         <div className="flex-1" />
         <Button variant="ghost" onClick={onDone}>Cancel</Button>
-        {v.count > 0 && <span className="text-[12px] text-danger">Fix {v.count} field{v.count > 1 ? 's' : ''}</span>}
+        {v.count > 0 && <span className="text-caption text-danger">Fix {v.count} field{v.count > 1 ? 's' : ''}</span>}
         <Button variant="primary" loading={busy} onClick={() => void save()}>Save</Button>
       </div>
     </div>

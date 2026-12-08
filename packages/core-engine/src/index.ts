@@ -11,3 +11,11 @@ export {
 export { ScreenRecorder, MAX_RECORD_SECONDS } from './recorder';
 export { BadRequestError, assertSerial, assertPackageName, assertAvdName, assertPermissionName, isValidPackageName } from './validate';
 export { parsePermissions, type AppPermission } from './parse/permissions';
+export { IosEngine, DEFAULT_WDA_BUNDLE_ID, modelName, type IosEngineOptions } from './ios/ios-engine';
+export { WdaClient, WdaError, type WdaAlert } from './ios/wda';
+export { Usbmux, UsbmuxError, usbmuxFetch, type UsbmuxDevice } from './ios/usbmux';
+export { GoIosError, goIosPath, setGoIosPath, setBundledGoIosDir, execGoIos, parseGoIosJson, friendly as friendlyGoIosError } from './ios/goios';
+export { parseIosSource } from './ios/source';
+export { parseSyslogLine } from './ios/syslog';
+export { isUdid, assertUdid, isValidBundleId, assertBundleId } from './validate';
+export { parseProvisioningProfile, profileProblem, wdaBundleIdFor, parseXmlPlist, type ProvisioningProfile } from './ios/profile';

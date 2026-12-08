@@ -1,0 +1,14 @@
+/* The landing page's preloader (preloader.tsx): the 3D loader covers the page while it loads, on the
+   page colour as in V2. Its script lifts it; if the script fails, the cover lifts itself at 4 s. With
+   reduced motion the page opens straight away. */
+@layer components {
+  .preloader { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: var(--color-page); animation: preloader-out 0.4s ease 4s forwards; }
+  .preloader[data-lifted] { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.4s ease, visibility 0s linear 0.4s; }
+  .preloader[data-instant] { transition: none; }
+  @media (prefers-reduced-motion: reduce) {
+    .preloader { display: none; }
+  }
+  @keyframes preloader-out {
+    to { opacity: 0; visibility: hidden; }
+  }
+}

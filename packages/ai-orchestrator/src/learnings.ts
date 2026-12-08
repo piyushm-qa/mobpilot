@@ -9,7 +9,7 @@ export interface QaLearning {
   id: string;
   /** Date the team gave it (YYYY-MM-DD). */
   added: string;
-  area: 'Test cases' | 'UI' | 'Content' | 'Android' | 'App + web' | 'Security' | 'Bugs' | 'Product insights';
+  area: 'Test cases' | 'UI' | 'Content' | 'Android' | 'iPhone' | 'App + web' | 'Security' | 'Bugs' | 'Product insights' | 'Forms';
   /** What to do, written as an instruction to the agent. */
   rule: string;
 }
@@ -66,6 +66,21 @@ export const QA_LEARNINGS: QaLearning[] = [
   {
     id: 'L013', added: '2026-12-01', area: 'Forms',
     rule: 'After a form is submitted successfully (sign-up, sign-in, checkout, contact), check the screenshot, not only the DOM: the form should close and a success state should replace it, telling the user what happens next (for example "open the email and click the link, then sign in") with a button to the next step. A success message shown under a form that is still on screen is a UI bug, even when the element has the hidden attribute or the success text exists.',
+  },  {
+    id: 'L014', added: '2026-12-03', area: 'Security',
+    rule: 'Test every upload field (documents, images, avatars, imports) as an attacker would. Try a script or program disguised as a document: .php, .jsp, .aspx, .js, .html, .svg with a script inside, .exe, .sh or .bat, double extensions (report.pdf.php), upper-case extensions (.PhP), a faked file type, an oversized file and a file name with ../ in it. The upload must be refused by what the file really contains, not only by its name. Nothing uploaded may ever run: open the link of each stored file, logged in and logged out. It must download, or show as a plain image, from separate storage (Content-Disposition: attachment, a safe Content-Type, X-Content-Type-Options: nosniff). It must never execute or open as a page on the product site itself, and another user must not be able to read it. Use only a harmless test file that prints a unique marker, never a real attack: a file that runs could create users or take over the system, so a marker that executes, or an uploaded page that runs its script, is a Critical [Security] bug, with proof.',
+  },
+  {
+    id: 'L015', added: '2026-12-07', area: 'Bugs',
+    rule: 'Retest a fixed bug exactly as it was reported: same role, account, test data, platform and preconditions, the same steps from a clean start, and look at the original screenshot first. If the bug needed particular data or a state, set it up again first. Repeat it (twice for Always, three times for Once, five times for Intermittent) and close it as fixed only when the expected result shows every time and the original problem is gone, with the screen showing it when you record the retest. A partial fix is still failing: say what changed and what did not. When you cannot reach the steps or set up the data (login, data, device, environment, a 429) the retest is blocked, never fixed. A different defect found on the way is a new bug; never report the retested bug again.',
+  },
+  {
+    id: 'L016', added: '2026-12-07', area: 'Test cases',
+    rule: 'A regression pass re-runs what exists, it does not explore: retest the open bugs first, then run every automation script, then execute every case in scope exactly as written, Critical first, and record a result for each one. A case that passed before and fails now is a regression: check the open bugs, then report it and say it passed before. A case its script failed is checked by hand before it counts as a bug. A case the documents changed on purpose is outdated, not a bug: mark it blocked with the reason. Never skip a case or mark it passed without seeing the expected result; anything you did not run stays not run in the report.',
+  },
+  {
+    id: 'L017', added: '2026-12-08', area: 'iPhone',
+    rule: 'On an iPhone, read the iphone-testing section of the MobPilot guide before acting. Permission requests and system alerts are drawn outside the app: after any step that can ask for a permission, and whenever a tap does nothing, check for a pop-up with handle_alert, and test both answers. iOS asks for each permission once per install, so test the first request and the "Don\'t Allow" path before anything else. There is no Back button: use the app\'s back arrow or the edge swipe. Ask which TestFlight version and build is installed and put it in every bug.',
   },
 ];
 

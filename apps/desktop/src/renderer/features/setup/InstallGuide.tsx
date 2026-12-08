@@ -48,6 +48,15 @@ const TOOLS: Tool[] = [
     links: {}, after: { all: 'Press **Install Chromium** in the checks list above (about 150 MB).' },
   },
   {
+    id: 'apple-usb', name: 'Apple Devices app', why: 'Only for iPhone testing: Windows needs Apple’s USB driver to see an iPhone.', optional: true,
+    links: { win32: [{ label: 'Apple Devices in the Microsoft Store', url: 'https://apps.microsoft.com/search?query=Apple%20Devices' }] },
+    after: {
+      win32: 'Or install iTunes, which has the same driver. Then connect the iPhone, unlock it, tap **Trust**, and finish in **Settings → iPhone**.',
+      darwin: 'Not needed on a Mac: macOS has Apple’s USB service built in.',
+      linux: 'On Linux install `usbmuxd` from your distribution instead.',
+    },
+  },
+  {
     id: 'emulator', name: 'Android Studio (emulator)', why: 'Only needed if you test on a virtual device instead of a phone.', optional: true,
     links: { all: [{ label: 'Download Android Studio', url: 'https://developer.android.com/studio' }] },
     after: { all: 'Open **Device Manager → Create device**, pick a Pixel image (API 30+), and finish. It then shows up in Devices.' },
@@ -75,15 +84,15 @@ export function InstallGuide() {
     <Card className="mt-6 p-5">
       <div className="mb-1 flex items-center gap-2">
         <Download size={15} className="text-accent" />
-        <h3 className="text-[14px] font-semibold">Downloads & install guide</h3>
+        <h3 className="text-body-s font-semibold">Downloads & install guide</h3>
         <Badge tone="neutral">{osName(os)}</Badge>
         <div className="flex-1" />
-        <button type="button" className="text-[12px] text-fg-3 hover:text-fg-2" onClick={() => setShowAll(!showAll)}>{showAll ? 'Only show missing' : 'Show all tools'}</button>
+        <button type="button" className="text-caption text-fg-3 hover:text-fg-2" onClick={() => setShowAll(!showAll)}>{showAll ? 'Only show missing' : 'Show all tools'}</button>
       </div>
-      <p className="mb-4 text-[12.5px] text-fg-3">
+      <p className="mb-4 text-label text-fg-3">
         {missing.length === 0 ? 'Everything is installed. Nice.' : `${missing.length} tool${missing.length > 1 ? 's' : ''} to install. After installing, press Re-check above.`}
       </p>
-      {list.length === 0 && <div className="flex items-center gap-2 text-[13px] text-success"><CheckCircle2 size={15} />All tools are ready.</div>}
+      {list.length === 0 && <div className="flex items-center gap-2 text-body-s text-success"><CheckCircle2 size={15} />All tools are ready.</div>}
       <div className="space-y-3">
         {list.map((t) => {
           const s = status(t);
@@ -91,14 +100,14 @@ export function InstallGuide() {
           const cmd = t.commands?.[os];
           const after = t.after?.[os] ?? t.after?.all;
           return (
-            <div key={t.id} className="rounded-xl border border-line bg-surface-2 p-4">
+            <div key={t.id} className="rounded-card border border-line bg-surface-2 p-4">
               <div className="flex items-center gap-2">
-                <span className="text-[13px] font-semibold">{t.name}</span>
-                {t.optional && <span className="text-[11.5px] text-fg-3">optional</span>}
+                <span className="text-body-s font-semibold">{t.name}</span>
+                {t.optional && <span className="text-caption text-fg-3">optional</span>}
                 <div className="flex-1" />
                 {s === 'ok' ? <Badge tone="success">installed</Badge> : s === 'error' ? <Badge tone="danger">missing</Badge> : s ? <Badge tone="warning">check</Badge> : null}
               </div>
-              <p className="mt-0.5 text-[12.5px] text-fg-3">{t.why}</p>
+              <p className="mt-0.5 text-label text-fg-3">{t.why}</p>
               {links.length > 0 && (
                 <div className="mt-2.5 flex flex-wrap gap-2">
                   {links.map((l) => (
@@ -107,7 +116,7 @@ export function InstallGuide() {
                 </div>
               )}
               {cmd && <Command text={cmd} shell={os === 'win32' ? 'PowerShell' : 'Terminal'} />}
-              {after && <p className="mt-2 text-[12px] text-fg-2" dangerouslySetInnerHTML={{ __html: inline(after) }} />}
+              {after && <p className="mt-2 text-caption text-fg-2" dangerouslySetInnerHTML={{ __html: inline(after) }} />}
             </div>
           );
         })}
@@ -121,9 +130,9 @@ function Command({ text, shell }: { text: string; shell: string }) {
     try { await navigator.clipboard.writeText(text); toast('success', 'Copied'); } catch { toast('error', 'Could not copy'); }
   };
   return (
-    <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-line bg-surface-1 py-1.5 pr-1.5 pl-3">
-      <span className="shrink-0 text-[11px] text-fg-3">{shell}</span>
-      <code className="min-w-0 flex-1 truncate font-mono text-[12px]">{text}</code>
+    <div className="mt-2.5 flex items-center gap-2 rounded-control border border-line bg-surface-1 py-1.5 pr-1.5 pl-3">
+      <span className="shrink-0 text-caption text-fg-3">{shell}</span>
+      <code className="min-w-0 flex-1 truncate font-mono text-caption">{text}</code>
       <Button size="sm" variant="ghost" icon={<Copy size={12} />} onClick={() => void copy()}>Copy</Button>
     </div>
   );
@@ -132,6 +141,6 @@ function Command({ text, shell }: { text: string; shell: string }) {
 /** `code` and **bold** only — the strings are ours, but escape anyway. */
 function inline(s: string) {
   return s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!)
-    .replace(/`([^`]+)`/g, '<code class="font-mono text-[11.5px] text-fg">$1</code>')
+    .replace(/`([^`]+)`/g, '<code class="font-mono text-caption text-fg">$1</code>')
     .replace(/\*\*([^*]+)\*\*/g, '<b class="font-semibold text-fg">$1</b>');
 }

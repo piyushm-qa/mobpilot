@@ -6,9 +6,13 @@ import type { Project } from '@mobpilot/shared';
 const put = vi.fn(async (_p: string, b: unknown) => ({ ...(b as object), id: 'prj_1' }));
 const post = vi.fn(async (_p: string, b: unknown) => ({ ...(b as object), id: 'prj_2' }));
 vi.mock('../../lib/api', () => ({ put: (p: string, b: unknown) => put(p, b), post: (p: string, b: unknown) => post(p, b), get: vi.fn() }));
-vi.mock('./AppPicker', () => ({ AppPicker: ({ value }: { value: string }) => <div>{value}</div> }));
+vi.mock('./AppPicker', () => ({
+  AppPicker: ({ value, label, onChange }: { value: string; label?: string; onChange: (v: string) => void }) => (
+    <input aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} />
+  ),
+}));
 
-const { ProjectForm, urlListError } = await import('./ProjectForm');
+const { ProjectForm, mobileAppsOf, urlListError } = await import('./ProjectForm');
 
 const legacy = {
   id: 'prj_1', name: 'Farmmm', platform: 'android', appPackage: 'com.wmt.farmerprosperity.android', env: 'Dev', module: 'GEN',
@@ -68,5 +72,92 @@ describe('Project form → web URLs', () => {
     expect(grids.some((c) => c.includes('grid-cols-[1fr'))).toBe(false);
     expect(grids.some((c) => c.includes('sm:grid-cols-[minmax(0,1fr)_200px]') && c.includes('grid-cols-1'))).toBe(true);
     expect(grids.every((c) => c.includes('grid-cols-1'))).toBe(true);
+  });
+});
+
+describe('Project form → Android, iOS or both', () => {
+  const android = () => screen.queryByRole('textbox', { name: 'Android package' });
+  const ios = () => screen.queryByRole('textbox', { name: 'iOS bundle ID' });
+  const card = (name: RegExp) => screen.getByRole('button', { name });
+  const save = (label = /save changes/i) => fireEvent.click(screen.getByRole('button', { name: label }));
+
+  it('offers Android, iOS, both and web when creating a project, and shows only the IDs the choice needs', () => {
+    render(<ProjectForm onSaved={() => {}} />);
+    expect(card(/^Android app/).getAttribute('aria-pressed')).toBe('true');
+    expect(android()).toBeTruthy();
+    expect(ios()).toBeNull();
+    fireEvent.click(card(/^iOS app/));
+    expect(android()).toBeNull();
+    expect(screen.queryByRole('textbox', { name: 'Launch activity' })).toBeNull();
+    expect(ios()).toBeTruthy();
+    // The iPhone is set up once for the whole app, not per project.
+    expect(screen.getByText(/set up once, in Settings → iPhone, and works for every project/)).toBeTruthy();
+    fireEvent.click(card(/^Android and iOS app/));
+    expect(android()).toBeTruthy();
+    expect(ios()).toBeTruthy();
+    expect(card(/^Website/)).toBeTruthy();
+  });
+
+  it('requires every ID the choice needs and checks their format', async () => {
+    render(<ProjectForm onSaved={() => {}} />);
+    fireEvent.change(screen.getByRole('textbox', { name: /project name/i }), { target: { value: 'Shopper' } });
+    fireEvent.click(card(/^Android and iOS app/));
+    save(/create project/i);
+    expect(await screen.findByText('Android package is required')).toBeTruthy();
+    expect(screen.getByText('iOS bundle ID is required')).toBeTruthy();
+    fireEvent.change(ios()!, { target: { value: 'com farm' } });
+    expect(await screen.findByText('Use a bundle ID like com.example.app')).toBeTruthy();
+    fireEvent.change(android()!, { target: { value: 'com.shop' } });
+    fireEvent.change(ios()!, { target: { value: 'com.shop.ios' } });
+    save(/create project/i);
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[0]![1]).toMatchObject({ platform: 'android', appPackage: 'com.shop', iosBundleId: 'com.shop.ios' });
+  });
+
+  it('creates an iOS-only project without asking for an Android package', async () => {
+    render(<ProjectForm onSaved={() => {}} />);
+    fireEvent.change(screen.getByRole('textbox', { name: /project name/i }), { target: { value: 'Shopper iOS' } });
+    fireEvent.click(card(/^iOS app/));
+    fireEvent.change(ios()!, { target: { value: 'com.shop.ios' } });
+    save(/create project/i);
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[0]![1]).toMatchObject({ platform: 'android', appPackage: '', appActivity: '', iosBundleId: 'com.shop.ios' });
+  });
+
+  it('opens a saved project on the apps it has, and lets it add or drop one', async () => {
+    render(<ProjectForm project={legacy} onSaved={() => {}} />);
+    expect(card(/^Android app/).getAttribute('aria-pressed')).toBe('true');
+    expect(ios()).toBeNull();
+    // Mobile stays mobile once saved; the Android, iOS and both choices stay open.
+    expect((card(/^Website/) as HTMLButtonElement).disabled).toBe(true);
+    expect((card(/^iOS app/) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(card(/^Android and iOS app/));
+    fireEvent.change(ios()!, { target: { value: 'com.wmt.farm.ios' } });
+    save();
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+    expect(put.mock.calls[0]![1]).toMatchObject({ appPackage: 'com.wmt.farmerprosperity.android', iosBundleId: 'com.wmt.farm.ios' });
+    cleanup();
+
+    render(<ProjectForm project={{ ...legacy, iosBundleId: 'com.wmt.farm.ios' }} onSaved={() => {}} />);
+    expect(card(/^Android and iOS app/).getAttribute('aria-pressed')).toBe('true');
+    expect((ios() as HTMLInputElement).value).toBe('com.wmt.farm.ios');
+    // Dropping Android clears its package and launch activity, instead of leaving them saved but hidden.
+    fireEvent.click(card(/^iOS app/));
+    save();
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(2));
+    expect(put.mock.calls[1]![1]).toMatchObject({ appPackage: '', appActivity: '', iosBundleId: 'com.wmt.farm.ios' });
+  });
+
+  it('keeps a saved web project a web project', () => {
+    render(<ProjectForm project={{ ...legacy, platform: 'web', appPackage: undefined }} onSaved={() => {}} />);
+    expect(card(/^Website/).getAttribute('aria-pressed')).toBe('true');
+    for (const name of [/^Android app/, /^iOS app/, /^Android and iOS app/]) expect((card(name) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('reads the apps from the saved IDs', () => {
+    expect(mobileAppsOf({ appPackage: 'com.shop' })).toBe('android');
+    expect(mobileAppsOf({ iosBundleId: 'com.shop.ios' })).toBe('ios');
+    expect(mobileAppsOf({ appPackage: 'com.shop', iosBundleId: 'com.shop.ios' })).toBe('both');
+    expect(mobileAppsOf({})).toBe('android');
   });
 });

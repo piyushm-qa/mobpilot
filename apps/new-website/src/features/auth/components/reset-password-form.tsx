@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { IconAlert } from "@/components/icons";
+import { IconAlert, IconLock } from "@/components/icons";
 import s from "@/components/layout/auth.module.css";
 import { FormField, fieldAria } from "@/components/ui/form-field";
 import { FormMessage } from "@/components/ui/form-message";
@@ -67,6 +67,7 @@ export function ResetPasswordForm() {
           <PasswordInput
             name="password"
             autoComplete="new-password"
+            prefix={<IconLock />}
             placeholder="Create a new password"
             value={password}
             onChange={(event) => {
@@ -81,7 +82,8 @@ export function ResetPasswordForm() {
           <PasswordInput
             name="confirm"
             autoComplete="new-password"
-            placeholder="Enter the new password again"
+            prefix={<IconLock />}
+            placeholder="Re-enter the new password"
             maxLength={LIMITS.passwordMaxBytes}
             value={confirm}
             onChange={(event) => {

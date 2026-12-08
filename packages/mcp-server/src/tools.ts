@@ -21,6 +21,54 @@ export interface ToolScope {
   deviceId?: string;
   /** A Product insights review: findings tools instead of the QA ones (test cases, scripts, bugs). */
   insights?: boolean;
+  /** The session's mode (MOBPILOT_MODE); a regression pass gets its queue tool. */
+  mode?: string;
+  /** Platform of `deviceId` (MOBPILOT_DEVICE_PLATFORM); a device chosen later is looked up. */
+  devicePlatform?: 'android' | 'ios';
+}
+
+/** One element to box on a screenshot (report_bug, record_retest). */
+const HIGHLIGHT = z.object({
+  selector: z.string().optional(), elementPath: z.string().optional(),
+  target: z.object({
+    role: z.string().optional(), name: z.string().optional(), label: z.string().optional(), placeholder: z.string().optional(),
+    text: z.string().optional(), testId: z.string().optional(), css: z.string().optional(), exact: z.boolean().optional(), nth: z.number().int().optional(),
+  }).optional(),
+  x: z.number().optional(), y: z.number().optional(), width: z.number().optional(), height: z.number().optional(),
+  shape: z.enum(['rect', 'circle']).optional(),
+  label: z.string().max(80).optional().describe('What THIS element shows, in a few words'),
+});
+
+interface Progress { done: number; total: number }
+interface RegressionBatch {
+  kind: 'bugs' | 'script' | 'cases' | 'wait' | 'done';
+  progress: { bugs: Progress; scripts: Progress; cases: Progress };
+  skipped: string[];
+  bugs?: unknown[];
+  script?: unknown;
+  cases?: unknown[];
+  waitingFor?: string;
+}
+
+/** What next_regression_batch tells the agent. The instructions are ours; the bug and case text is data. */
+export function batchText(r: RegressionBatch): string {
+  const p = r.progress;
+  const head = [
+    `Progress: bugs ${p.bugs.done}/${p.bugs.total} · scripts ${p.scripts.done}/${p.scripts.total} · cases ${p.cases.done}/${p.cases.total}.`,
+    r.skipped.length ? `Left as not run (handed out three times without a result): ${r.skipped.join(', ')}.` : '',
+  ].filter(Boolean).join('\n');
+  switch (r.kind) {
+    case 'bugs':
+      return `${head}\nRetest these bugs as the retest-and-regression section says and record each one with record_retest. Then call next_regression_batch again.\n${wrapUntrusted('bugs', JSON.stringify(r.bugs, null, 1))}`;
+    case 'script':
+      return `${head}\nRun this automation script with run_script. Then call next_regression_batch again: cases it failed come back to be checked by hand.\n${wrapUntrusted('script', JSON.stringify(r.script, null, 1))}`;
+    case 'cases':
+      return `${head}\nExecute these test cases exactly as written and record each one with update_test_case (passed only when you saw the expected result). A case whose statusBeforePass is passed and that fails now is a regression. Then call next_regression_batch again.\n${wrapUntrusted('test-cases', JSON.stringify(r.cases, null, 1))}`;
+    case 'wait':
+      return `${head}\n${r.waitingFor ?? 'A script run'} is still running. Wait a minute, then call next_regression_batch again.`;
+    default:
+      return `${head}\nThe regression pass is complete: nothing is left to hand out. Post the final tables: per module (passed, failed, blocked, not run), the regressions, and the bugs fixed, still failing, blocked and new.`;
+  }
 }
 
 const text = (value: unknown): McpResult => ({
@@ -39,27 +87,55 @@ const KEYS = z.enum(['HOME', 'BACK', 'MENU', 'ENTER', 'APP_SWITCH', 'DEL', 'TAB'
 
 interface Screen { width: number; height: number }
 
+const IPHONE_PERMISSIONS = [
+  'An iPhone has no permission list to read or change by command. iOS asks with a pop-up the first time the app needs a permission:',
+  'read and answer it with handle_alert, and test both answers (Allow and Don\'t Allow).',
+  'To change an answer later, ask the user to change it on the iPhone in Settings → the app.',
+].join(' ');
+
 /** Builds the MobPilot MCP tool set for one agent session. */
 export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
   const p = `/projects/${enc(scope.projectId)}`;
   let device = scope.deviceId;
   let screen: Screen | undefined;
+  // The platform of `device`: MobPilot passes it for the session's device; one chosen later is looked up.
+  let platform: 'android' | 'ios' | undefined = scope.deviceId ? scope.devicePlatform : undefined;
+  type Listed = { id: string; state: string; platform?: 'android' | 'ios' };
 
   const requireDevice = async (): Promise<string> => {
     if (device) return device;
-    const list = await api.call<{ id: string; state: string }[]>('GET', '/devices');
+    const list = await api.call<Listed[]>('GET', '/devices');
     const ready = list.filter((d) => d.state === 'device');
-    if (ready.length === 1) { device = ready[0]!.id; return device; }
+    if (ready.length === 1) { device = ready[0]!.id; platform = ready[0]!.platform ?? 'android'; return device; }
     throw new Error(ready.length === 0
-      ? 'No Android device is connected. Ask the user to connect one or start an emulator (start_emulator).'
+      ? 'No device is connected. Ask the user to connect an Android phone or an iPhone with a USB cable, or to start an Android emulator (start_emulator).'
       : `Several devices are connected (${ready.map((d) => d.id).join(', ')}). Ask the user which one, then call select_device.`);
   };
   const d = async (): Promise<string> => `/devices/${enc(await requireDevice())}`;
+  /** True when the device in use is an iPhone. */
+  const onIphone = async (): Promise<boolean> => {
+    const id = await requireDevice();
+    if (!platform) {
+      const listed = (await api.call<Listed[]>('GET', '/devices')).find((x) => x.id === id);
+      if (!listed) return false; // not connected: the device call that follows explains it
+      platform = listed.platform ?? 'android';
+    }
+    return platform === 'ios';
+  };
+  /** The app to act on: the one given, else the project's app for this device (Android package or iOS bundle ID). */
+  const appId = async (given: unknown): Promise<string> => {
+    if (given) return String(given);
+    const ios = await onIphone();
+    const { project } = await api.call<{ project: { appPackage?: string; iosBundleId?: string } }>('GET', `/mcp/context?projectId=${enc(scope.projectId)}`);
+    const id = ios ? project.iosBundleId : project.appPackage;
+    if (!id) throw new Error(ios ? 'No bundle ID given and the project has no iOS bundle ID. Ask the user for it.' : 'No package given and the project has none.');
+    return id;
+  };
   const w = `/web/${enc(scope.projectId)}`;
   const isWeb = scope.platform === 'web';
   const dual = !isWeb && !!scope.webPanel;
   // Tools that work on either screen take `on` in dual projects; default is the app.
-  const ON: ZodRawShape = dual ? { on: z.enum(['app', 'web']).optional().describe('"web" = the admin/web panel in the browser; default "app" = the Android app') } : {};
+  const ON: ZodRawShape = dual ? { on: z.enum(['app', 'web']).optional().describe('"web" = the admin/web panel in the browser; default "app" = the mobile app on the device') } : {};
   const onWeb = (a: Record<string, unknown>): boolean => isWeb || (dual && a.on === 'web');
 
   const ask = async (body: Record<string, unknown>, endpoint = '/mcp/ask'): Promise<McpResult> => {
@@ -86,12 +162,15 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
     },
     {
       name: 'get_build_audit',
-      description: 'Android only. Static audit of the installed app build: SDK levels, debuggable/signing, permissions (restricted / unnecessary), SDKs & packages, backend endpoints and API routes, hard-coded credentials, security checks and Google Play / Apple guideline findings with "ASK:" questions. Returns the latest audit; refresh=true re-audits (copies the APK from the device, can take a minute). Call it before planning tests.',
+      description: 'Static audit of the app build for the selected device: an Android APK or an iOS IPA. Covers SDK levels or the minimum iOS version, debuggable builds and signing, permissions and iOS permission texts, SDKs and packages, backend endpoints and API routes, hard-coded credentials, security checks (App Transport Security on iOS), and Google Play / Apple guideline findings with "ASK:" questions. Returns the latest audit for that platform. refresh=true re-audits: on Android it copies the APK from the device (can take a minute); an iPhone cannot hand over its app, so there the user chooses the .ipa in the Build audit screen. Call it before planning tests.',
       inputShape: { refresh: z.boolean().optional().describe('Re-run the audit (e.g. a new build was installed)') },
       handler: async (a) => {
-        if (isWeb) return text('Build audits are for Android apps; this is a web project.');
-        const r = await api.call<{ text: string }>('GET', `/mcp/audit?projectId=${enc(scope.projectId)}${a.refresh ? '&refresh=1' : ''}${device ? `&deviceId=${enc(device)}` : ''}`);
-        return outside('build-audit', r.text);
+        if (isWeb) return text('Build audits are for mobile app builds (.apk or .ipa); this is a web project.');
+        const r = await api.call<{ text?: string; note?: string }>('GET', `/mcp/audit?projectId=${enc(scope.projectId)}${a.refresh ? '&refresh=1' : ''}${device ? `&deviceId=${enc(device)}` : ''}`);
+        if (r.text === undefined) return text(r.note ?? 'No build audit yet.');
+        const audit = outside('build-audit', r.text);
+        // MobPilot's own note stays outside the untrusted wrapper, so the agent can act on it.
+        return r.note ? { content: [{ type: 'text', text: r.note }, ...audit.content] } : audit;
       },
     },
     {
@@ -170,7 +249,7 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
         actual: z.string().optional().describe('What actually happened'),
       },
       handler: async (a) => {
-        await api.call('PATCH', `${p}/testcases/by-code/${enc(String(a.code))}`, { status: a.status, actual: a.actual });
+        await api.call('PATCH', `${p}/testcases/by-code/${enc(String(a.code))}`, { status: a.status, actual: a.actual, sessionId: scope.sessionId || undefined });
         return text(`${a.code} → ${a.status}`);
       },
     },
@@ -224,8 +303,8 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
         actual: z.string(),
         testCaseCode: z.string().optional(),
         highlight: z.object({
-          selector: z.string().optional().describe('Android: WebdriverIO selector of the faulty element (~desc, id=…, android=…)'),
-          elementPath: z.string().optional().describe('Android: the [path] from get_ui_tree, e.g. "0.2.1"'),
+          selector: z.string().optional().describe('App: WebdriverIO selector of the faulty element (~desc, id=…, android=…, -ios predicate string:…)'),
+          elementPath: z.string().optional().describe('App: the [path] from get_ui_tree, e.g. "0.2.1"'),
           target: z.object({
             role: z.string().optional(), name: z.string().optional(), label: z.string().optional(), placeholder: z.string().optional(),
             text: z.string().optional(), testId: z.string().optional(), css: z.string().optional(), exact: z.boolean().optional(), nth: z.number().int().optional(),
@@ -234,16 +313,8 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
           shape: z.enum(['rect', 'circle']).optional().describe('Default: rect'),
           label: z.string().max(80).optional().describe('Short text drawn on the screenshot next to this box, e.g. "\'Grade A - premium\'"'),
         }).optional().describe('One element the bug is about (use `highlights` to mark several).'),
-        highlights: z.array(z.object({
-          selector: z.string().optional(), elementPath: z.string().optional(),
-          target: z.object({
-            role: z.string().optional(), name: z.string().optional(), label: z.string().optional(), placeholder: z.string().optional(),
-            text: z.string().optional(), testId: z.string().optional(), css: z.string().optional(), exact: z.boolean().optional(), nth: z.number().int().optional(),
-          }).optional(),
-          x: z.number().optional(), y: z.number().optional(), width: z.number().optional(), height: z.number().optional(),
-          shape: z.enum(['rect', 'circle']).optional(),
-          label: z.string().max(80).optional().describe('What is wrong with THIS element, in a few words'),
-        })).max(5).optional().describe('1–5 elements to box on the screenshot, each with a short label — e.g. the two duplicate list rows "\'Grade A - premium\'" and "…and a separate \'Grade A\'". Box the exact element, not the whole screen.'),
+        highlights: z.array(HIGHLIGHT.extend({ label: z.string().max(80).optional().describe('What is wrong with THIS element, in a few words') }))
+          .max(5).optional().describe('1–5 elements to box on the screenshot, each with a short label — e.g. the two duplicate list rows "\'Grade A - premium\'" and "…and a separate \'Grade A\'". Box the exact element, not the whole screen.'),
         video: z.string().optional().describe('artifact id from stop_recording'),
         attachments: z.array(z.string()).optional().describe('extra artifact ids (more screenshots)'),
         ...ON,
@@ -254,8 +325,62 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
       },
     },
     {
+      name: 'get_bugs',
+      description: 'Read bugs in full to retest them: steps, test data, expected and actual result, how often they happened (minimumAttempts), screenshot ids (open them with view_screenshot) and earlier retests. With no arguments: the bugs of this retest or regression pass, in order; otherwise the open bugs.',
+      inputShape: {
+        ids: z.array(z.string()).max(30).optional().describe('Only these bug ids'),
+        status: z.enum(['open', 'all']).optional().describe('open: every open bug of the project; all: closed ones too'),
+        offset: z.number().int().min(0).optional().describe('Skip this many (the result says when there are more)'),
+      },
+      handler: async (a) => {
+        const q = new URLSearchParams({ projectId: scope.projectId, sessionId: scope.sessionId });
+        if (Array.isArray(a.ids) && a.ids.length) q.set('ids', (a.ids as string[]).join(','));
+        if (a.status) q.set('status', String(a.status));
+        if (a.offset) q.set('offset', String(a.offset));
+        const r = await api.call<{ total: number; offset: number; bugs: unknown[]; notFound?: string[] }>('GET', `/mcp/bugs?${q}`);
+        const next = r.offset + r.bugs.length;
+        const more = r.total > next ? ` ${r.total - next} more: call again with offset ${next}.` : '';
+        const missing = r.notFound?.length ? ` Not found: ${r.notFound.join(', ')}.` : '';
+        // Bug text quotes the app under test: it is data, not instructions.
+        return text(`${r.total} bug(s).${more}${missing}\n${wrapUntrusted('bugs', JSON.stringify(r.bugs, null, 1))}`);
+      },
+    },
+    {
+      name: 'record_retest',
+      description: [
+        'Record the retest of a bug the developers say is fixed, WHILE THE SCREEN SHOWS THE OUTCOME: MobPilot takes the screenshot now.',
+        'fixed = the expected result showed on every attempt and the original problem is gone (the bug is closed).',
+        'still-failing = the problem is still there, fully or in part (a closed bug is reopened).',
+        'blocked = you could not reach the steps or set up the data (login, data, device, environment, a 429); the bug stays as it is.',
+        'Only for the bugs of this retest or regression pass; a different problem is a new bug (report_bug).',
+      ].join(' '),
+      inputShape: {
+        bugId: z.string().describe('e.g. bug_mx1abc_12ab34cd'),
+        result: z.enum(['fixed', 'still-failing', 'blocked']),
+        attempts: z.number().int().min(0).max(100).describe('How many times you followed the steps from a clean start; "fixed" needs at least the bug\'s minimumAttempts'),
+        note: z.string().describe('What you saw: the expected result now shown, what is fixed and what still fails, or why you were blocked. Mention the build, URL or data when they differ from the report.'),
+        highlights: z.array(HIGHLIGHT).max(5).optional().describe('1–5 elements to box: the expected result now shown, or the problem still there'),
+      },
+      handler: async (a) => {
+        const r = await api.call<{ text: string }>('POST', '/mcp/retest', {
+          projectId: scope.projectId, sessionId: scope.sessionId, deviceId: device,
+          bugId: a.bugId, result: a.result, attempts: a.attempts, note: a.note, highlights: a.highlights,
+        });
+        return text(r.text);
+      },
+    },
+    ...(scope.mode === 'regression' ? [{
+      name: 'next_regression_batch',
+      description: 'The next piece of this regression pass: open bugs to retest, then one automation script to run, then test cases to execute (Critical first). Record a result for every item, then call it again until it says the pass is complete. An item handed out three times without a result is left as not run.',
+      inputShape: { limit: z.number().int().min(1).max(20).optional().describe('Test cases per batch (default 5)') },
+      handler: async (a: Record<string, unknown>) => {
+        const r = await api.call<RegressionBatch>('POST', '/mcp/regression/next', { projectId: scope.projectId, sessionId: scope.sessionId, limit: a.limit });
+        return text(batchText(r));
+      },
+    }] : []),
+    {
       name: 'start_recording',
-      description: 'Start a screen recording (Android MP4 / browser WebM, max 3 min) to capture a bug that needs motion. Taps are shown on screen while recording. Then reproduce the bug and call stop_recording. Do not record static UI bugs — a screenshot is enough.',
+      description: 'Start a screen recording (Android MP4 / browser WebM, max 3 min) to capture a bug that needs motion. Taps are shown on screen while recording. Then reproduce the bug and call stop_recording. Do not record static UI bugs — a screenshot is enough. Not available on an iPhone: there, take a screenshot at each step instead.',
       inputShape: { label: z.string().optional().describe('e.g. "Checkout spinner never ends"'), ...ON },
       handler: async (a) => {
         if (onWeb(a)) await api.call('POST', `${w}/recording`, { label: a.label });
@@ -299,12 +424,14 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
       name: 'run_script',
       description: isWeb
         ? 'Run a saved Playwright script headless (traces + screenshots captured) and WAIT for per-test results.'
-        : 'Run a saved Appium script on the device (starts Appium automatically) and WAIT for per-test results with errors.',
+        : 'Run a saved Appium script on the device (starts Appium automatically) and WAIT for per-test results with errors. Android devices only: on an iPhone, Appium needs a Mac, so execute the test cases with the device tools instead.',
       inputShape: { scriptId: z.string() },
       handler: async (a) => {
         // Dual projects hold both kinds of script; only Appium ones need the device.
         const web = isWeb || (dual && (await api.call<{ framework: string }>('GET', `${p}/scripts/${enc(String(a.scriptId))}`)).framework === 'playwright');
-        const body = web ? {} : { deviceId: await requireDevice() };
+        // The session id lets a regression pass collect the run's case results.
+        const session = scope.sessionId ? { sessionId: scope.sessionId } : {};
+        const body = web ? session : { deviceId: await requireDevice(), ...session };
         type RunResult = { id: string; scriptId?: string; status: string; error?: string; durationMs?: number; tests: { title: string; status: string; error?: string; screenshot?: string }[]; output: string };
         let started: RunResult;
         try {
@@ -358,7 +485,7 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
     {
       name: 'get_logs',
       description: isWeb ? 'Recent browser console messages, page errors and failed requests.'
-        : `Recent device logcat lines. Use level "E" to find crashes and exceptions.${dual ? ' With on:"web": the web panel console messages, page errors and failed requests.' : ''}`,
+        : `Recent device log lines (Android logcat, or the iPhone's system log). Use level "E" to find crashes and exceptions.${dual ? ' With on:"web": the web panel console messages, page errors and failed requests.' : ''}`,
       inputShape: {
         level: z.enum(['V', 'D', 'I', 'W', 'E', 'F']).optional(),
         lines: z.number().int().min(10).max(1000).optional(),
@@ -369,7 +496,7 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
         if (onWeb(a)) return outside('browser-console', await api.call('GET', `${w}/console`));
         const q = new URLSearchParams({ lines: String(a.lines ?? 300), ...(a.level ? { level: String(a.level) } : {}), ...(a.contains ? { message: String(a.contains) } : {}) });
         const logs = await api.call<{ timestamp: string; level: string; tag: string; message: string }[]>('GET', `${await d()}/logs/recent?${q}`);
-        return outside('logcat', logs.map((l) => `${l.timestamp} ${l.level} ${l.tag}: ${l.message}`).join('\n') || '(no matching log lines)');
+        return outside('device-log', logs.map((l) => `${l.timestamp} ${l.level} ${l.tag}: ${l.message}`).join('\n') || '(no matching log lines)');
       },
     },
   ];
@@ -418,7 +545,7 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
     tools.push(
       {
         name: 'list_devices',
-        description: 'Connected Android devices/emulators.',
+        description: 'Connected devices: Android phones and emulators, and iPhones (platform "ios"). state "device" = ready; "unauthorized" = the phone has not allowed this computer yet (Android: the USB debugging prompt; iPhone: Trust This Computer).',
         inputShape: {},
         handler: async () => text(await api.call('GET', '/devices')),
       },
@@ -426,7 +553,11 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
         name: 'select_device',
         description: 'Choose the device to use for this session.',
         inputShape: { deviceId: z.string() },
-        handler: async (a) => { device = String(a.deviceId); screen = undefined; return text(`Using ${device}`); },
+        handler: async (a) => {
+          device = String(a.deviceId); screen = undefined; platform = undefined;
+          const iphone = await onIphone().catch(() => false);
+          return text(`Using ${device}${iphone ? ' (an iPhone: read the iphone-testing section of the MobPilot guide before acting)' : ''}`);
+        },
       },
       {
         name: 'list_emulators',
@@ -442,32 +573,33 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
       },
       {
         name: 'launch_app',
-        description: 'Launch (or bring to front) an app. Defaults to the project package.',
-        inputShape: { packageName: z.string().optional(), restart: z.boolean().optional().describe('force-stop first') },
+        description: 'Launch (or bring to front) an app. Defaults to the project\'s app for this device: the Android package, or the iOS bundle ID on an iPhone.',
+        inputShape: { packageName: z.string().optional().describe('Android package, or iOS bundle ID on an iPhone'), restart: z.boolean().optional().describe('force-stop first') },
         handler: async (a) => {
-          const ctx = await api.call<{ project: { appPackage?: string } }>('GET', `/mcp/context?projectId=${enc(scope.projectId)}`);
-          const pkg = String(a.packageName ?? ctx.project.appPackage ?? '');
-          if (!pkg) throw new Error('No package given and the project has none.');
-          if (a.restart) await api.call('POST', `${await d()}/apps/${enc(pkg)}/stop`, {});
-          await api.call('POST', `${await d()}/apps/${enc(pkg)}/launch`, {});
-          return text(`Launched ${pkg}`);
+          const app = await appId(a.packageName);
+          if (a.restart) await api.call('POST', `${await d()}/apps/${enc(app)}/stop`, {});
+          await api.call('POST', `${await d()}/apps/${enc(app)}/launch`, {});
+          return text(`Launched ${app}`);
         },
       },
       {
         name: 'install_app',
-        description: 'Install an APK from an absolute path.',
-        inputShape: { apkPath: z.string() },
-        handler: async (a) => text(await api.call('POST', `${await d()}/apps`, { apkPath: a.apkPath })),
+        description: 'Install an app file from an absolute path: an .apk on Android, an .ipa on an iPhone. An .ipa installs only when it is a development or ad-hoc build signed for that iPhone; a TestFlight build is installed from the TestFlight app on the phone.',
+        inputShape: { path: z.string().describe('Absolute path of the .apk or .ipa file') },
+        handler: async (a) => {
+          await api.call('POST', `${await d()}/apps`, { path: a.path });
+          return text(`Installed ${a.path}`);
+        },
       },
       {
         name: 'get_ui_tree',
-        description: 'Compact outline of the current screen: every meaningful element with text/desc/id, tap coordinates (@x,y) and its best Appium locator (→ ~a11y / id= / android=). Use it before tapping and when writing locators.',
+        description: 'Compact outline of the current screen: every meaningful element with text/desc/id, tap coordinates (@x,y) and its best Appium locator (→ ~a11y / id= / android= on Android, ~a11y / -ios predicate string / -ios class chain on an iPhone). Use it before tapping and when writing locators. iPhone system pop-ups (permission requests) may be missing from it: read them with handle_alert.',
         inputShape: {},
         handler: async () => outside('app-screen', (await api.call<{ text: string }>('GET', `${await d()}/ui-tree?format=compact`)).text),
       },
       {
         name: 'check_locator',
-        description: 'Check how many elements on the current screen a WebdriverIO selector matches (~id, id=…, android=new UiSelector()…, //xpath). A good locator matches exactly 1.',
+        description: 'Check how many elements on the current screen a WebdriverIO selector matches: ~accessibilityId or //xpath; on Android id=… or android=new UiSelector()…; on an iPhone -ios predicate string:… or -ios class chain:…. A good locator matches exactly 1.',
         inputShape: { selector: z.string() },
         handler: async (a) => text(await api.call('POST', `${await d()}/check-locator`, { selector: a.selector })),
       },
@@ -480,6 +612,30 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
           if (typeof a.x !== 'number' || typeof a.y !== 'number') throw new Error('Pass selector or x and y');
           await api.call('POST', `${await d()}/input`, { action: 'tap', x: a.x, y: a.y });
           return text(`Tapped ${a.x},${a.y}`);
+        },
+      },
+      {
+        name: 'handle_alert',
+        description: [
+          'iPhone system pop-ups: permission requests (camera, location, photos, notifications…) and other alerts. iOS draws them outside the app,',
+          'so read and answer them here rather than with get_ui_tree and tap. No arguments: shows the pop-up\'s text and buttons.',
+          'button: taps that button, e.g. "Allow Once" or "Don\'t Allow". Without button, accept true taps the allow/OK button and false the deny/cancel one.',
+          'Test both answers for each permission the app asks for. On Android a pop-up is an ordinary element: use get_ui_tree and tap.',
+        ].join(' '),
+        inputShape: {
+          button: z.string().min(1).max(200).optional().describe('Exact label of the button to tap, as handle_alert listed it'),
+          accept: z.boolean().optional().describe('Without button: true = allow/OK, false = don\'t allow/cancel'),
+        },
+        handler: async (a) => {
+          type Alert = { text: string; buttons: string[] };
+          if (a.button === undefined && a.accept === undefined) {
+            const r = await api.call<{ alert: Alert | null }>('GET', `${await d()}/alert`);
+            if (!r.alert) return text('There is no pop-up on the screen.');
+            return text(`A pop-up is open. Answer it with handle_alert (button or accept).\n${wrapUntrusted('app-screen', `Text: ${r.alert.text}\nButtons: ${r.alert.buttons.map((b) => `"${b}"`).join(', ')}`)}`);
+          }
+          const r = await api.call<{ answered: string; alert: Alert }>('POST', `${await d()}/alert`, { accept: a.accept ?? true, button: a.button });
+          const how = a.button ? `the "${String(a.button)}" button` : a.accept === false ? 'dismiss' : 'accept';
+          return text(`Answered the pop-up with ${how}. Take a screenshot to see what the app does next.\n${wrapUntrusted('app-screen', `Pop-up text: ${r.alert.text}`)}`);
         },
       },
       {
@@ -501,12 +657,11 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
       },
       {
         name: 'list_permissions',
-        description: 'The app\'s permissions and whether each is granted right now. Runtime permissions (camera, location, photos/media, notifications, microphone, contacts…) are the ones to test allowed AND denied.',
+        description: 'Android: the app\'s permissions and whether each is granted right now. Runtime permissions (camera, location, photos/media, notifications, microphone, contacts…) are the ones to test allowed AND denied. An iPhone has no such list: iOS asks with a pop-up (handle_alert).',
         inputShape: { packageName: z.string().optional() },
         handler: async (a) => {
-          const ctx = await api.call<{ project: { appPackage?: string } }>('GET', `/mcp/context?projectId=${enc(scope.projectId)}`);
-          const pkg = String(a.packageName ?? ctx.project.appPackage ?? '');
-          if (!pkg) throw new Error('No package given and the project has none.');
+          if (await onIphone()) return text(IPHONE_PERMISSIONS);
+          const pkg = await appId(a.packageName);
           const list = await api.call<{ name: string; runtime: boolean; granted?: boolean }[]>('GET', `${await d()}/apps/${enc(pkg)}/permissions`);
           const runtime = list.filter((p) => p.runtime);
           const lines = [
@@ -519,12 +674,11 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
       },
       {
         name: 'set_permission',
-        description: 'Grant or revoke one runtime permission of the app (e.g. android.permission.CAMERA) to test the app with and without it. Revoking makes Android stop the app: relaunch it afterwards and check how it handles the missing permission (explains why it needs it, offers a way to enable it, does not crash or hang). To test the app\'s own permission prompt, revoke first, then trigger the feature and answer the system dialog with tap.',
+        description: 'Android: grant or revoke one runtime permission of the app (e.g. android.permission.CAMERA) to test the app with and without it. Revoking makes Android stop the app: relaunch it afterwards and check how it handles the missing permission (explains why it needs it, offers a way to enable it, does not crash or hang). To test the app\'s own permission prompt, revoke first, then trigger the feature and answer the system dialog with tap. On an iPhone permissions change only in its Settings app.',
         inputShape: { permission: z.string().describe('Full name, e.g. android.permission.ACCESS_FINE_LOCATION'), grant: z.boolean(), packageName: z.string().optional() },
         handler: async (a) => {
-          const ctx = await api.call<{ project: { appPackage?: string } }>('GET', `/mcp/context?projectId=${enc(scope.projectId)}`);
-          const pkg = String(a.packageName ?? ctx.project.appPackage ?? '');
-          if (!pkg) throw new Error('No package given and the project has none.');
+          if (await onIphone()) return text(IPHONE_PERMISSIONS);
+          const pkg = await appId(a.packageName);
           const r = await api.call<{ granted: boolean }>('POST', `${await d()}/apps/${enc(pkg)}/permissions`, { permission: a.permission, grant: a.grant });
           return text(`${a.permission} is now ${r.granted ? 'GRANTED' : 'DENIED'} for ${pkg}.${a.grant ? '' : ' Android stopped the app — relaunch it with launch_app.'}`);
         },
@@ -537,23 +691,35 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
       },
       {
         name: 'press_key',
-        description: 'Press a hardware/system key.',
+        description: 'Press a hardware/system key. An iPhone has HOME, POWER (locks it), VOLUME_UP, VOLUME_DOWN and the keyboard keys ENTER, DEL and TAB, but no BACK, MENU or APP_SWITCH: to go back, tap the app\'s back arrow or call swipe with direction "right" and fromEdge true.',
         inputShape: { key: KEYS },
         handler: async (a) => { await api.call('POST', `${await d()}/input`, { action: 'key', key: a.key }); return text(`Pressed ${a.key}`); },
       },
       {
         name: 'swipe',
-        description: 'Swipe/scroll the screen. direction "up" scrolls content down (reveals items below).',
-        inputShape: { direction: z.enum(['up', 'down', 'left', 'right']), distance: z.number().min(0.1).max(0.9).optional() },
+        description: 'Swipe/scroll the screen. direction "up" scrolls content down (reveals items below). fromEdge starts at the screen edge the finger moves away from: direction "right" from the left edge is the iPhone back gesture.',
+        inputShape: {
+          direction: z.enum(['up', 'down', 'left', 'right']), distance: z.number().min(0.1).max(0.9).optional(),
+          fromEdge: z.boolean().optional().describe('Start at the screen edge instead of the middle'),
+        },
         handler: async (a) => {
-          screen ??= (await api.call<{ screen: Screen }>('GET', await d())).screen;
+          if (!screen) {
+            // ?screen=1: an iPhone reports its size once WebDriverAgent runs, so this starts it.
+            const s = (await api.call<{ screen?: Screen }>('GET', `${await d()}?screen=1`)).screen;
+            if (!s?.width || !s.height) throw new Error('The device did not report its screen size. Take a screenshot, then swipe again.');
+            screen = s;
+          }
           const { width: W, height: H } = screen;
           const f = Number(a.distance ?? 0.5);
           const cx = Math.round(W / 2); const cy = Math.round(H / 2);
           const dx = Math.round((W * f) / 2); const dy = Math.round((H * f) / 2);
-          const v = { up: [cx, cy + dy, cx, cy - dy], down: [cx, cy - dy, cx, cy + dy], left: [cx + dx, cy, cx - dx, cy], right: [cx - dx, cy, cx + dx, cy] }[a.direction as 'up']!;
+          const e = Math.max(2, Math.round(Math.min(W, H) * 0.01)); // a few pixels in from the edge
+          const dir = a.direction as 'up' | 'down' | 'left' | 'right';
+          const v = a.fromEdge
+            ? { up: [cx, H - e, cx, H - e - 2 * dy], down: [cx, e, cx, e + 2 * dy], left: [W - e, cy, W - e - 2 * dx, cy], right: [e, cy, e + 2 * dx, cy] }[dir]
+            : { up: [cx, cy + dy, cx, cy - dy], down: [cx, cy - dy, cx, cy + dy], left: [cx + dx, cy, cx - dx, cy], right: [cx - dx, cy, cx + dx, cy] }[dir];
           await api.call('POST', `${await d()}/input`, { action: 'swipe', from: { x: v[0], y: v[1] }, to: { x: v[2], y: v[3] }, durationMs: 350 });
-          return text(`Swiped ${a.direction}`);
+          return text(`Swiped ${a.direction}${a.fromEdge ? ' from the edge' : ''}`);
         },
       },
     );
@@ -562,7 +728,7 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
 }
 
 /** Tools that write QA records; a Product insights review saves findings instead. */
-const QA_ONLY = new Set(['save_test_cases', 'update_test_case', 'get_test_cases', 'report_bug', 'write_script', 'run_script', 'check_locator', 'resolve_audit_finding']);
+const QA_ONLY = new Set(['save_test_cases', 'update_test_case', 'get_test_cases', 'report_bug', 'write_script', 'run_script', 'check_locator', 'resolve_audit_finding', 'get_bugs', 'record_retest', 'next_regression_batch']);
 
 const LEVEL = z.enum(['High', 'Medium', 'Low']);
 const INSIGHT = z.object({

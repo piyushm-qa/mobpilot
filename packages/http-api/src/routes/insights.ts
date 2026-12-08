@@ -54,6 +54,7 @@ const ReviewInput = z.object({
   platform: z.enum(['web', 'android']),
   url: z.string().trim().url().refine((u) => /^https?:\/\//i.test(u), 'must start with http:// or https://').optional(),
   appPackage: z.string().trim().regex(/^[A-Za-z][\w]*(\.[A-Za-z_][\w]*)+$/, 'must look like com.example.app').optional(),
+  iosBundleId: z.string().trim().max(155).regex(/^[A-Za-z0-9][A-Za-z0-9-]*(\.[A-Za-z0-9-]+)+$/, 'must look like com.example.app').optional(),
   deviceId: z.string().max(200).optional(),
   env: z.enum(['Dev', 'UAT', 'Prod']).default('Dev'),
   /** What to look at, roles, test accounts: goes to the agent as "My request". */
@@ -106,10 +107,10 @@ export function registerInsightRoutes(app: FastifyInstance, ctx: ServerContext):
   app.post('/api/v1/insights/reviews', async (req) => {
     const b = parse(ReviewInput, req.body);
     if (b.platform === 'web' && !b.url) throw new HttpError(400, 'url: enter the website address to review');
-    if (b.platform === 'android' && !b.appPackage) throw new HttpError(400, 'appPackage: choose the app to review');
+    if (b.platform === 'android' && !b.appPackage && !b.iosBundleId) throw new HttpError(400, 'appPackage: choose the app to review');
     const project = await store.createProject({
       name: b.name, platform: b.platform, env: b.env, module: 'GEN', description: b.focus, agentInstructions: '', purpose: 'insights', insightsVersion: 1,
-      ...(b.platform === 'web' ? { startUrl: b.url, webUrls: [{ kind: 'web' as const, url: b.url! }] } : { appPackage: b.appPackage }),
+      ...(b.platform === 'web' ? { startUrl: b.url, webUrls: [{ kind: 'web' as const, url: b.url! }] } : { appPackage: b.appPackage, iosBundleId: b.iosBundleId }),
     });
     try {
       const session = await agents.start({ projectId: project.id, mode: 'insights', goal: b.focus, deviceId: b.platform === 'android' ? b.deviceId : undefined, title: `Review of ${b.name}` });

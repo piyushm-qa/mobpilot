@@ -6,9 +6,18 @@ export const API_BASE = bridge?.apiBase ?? 'http://127.0.0.1:8686';
 const TOKEN = bridge?.token ?? '';
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  /** Extra string fields of the error body, e.g. the `sessionId` of a 409 "a pass is running". */
+  constructor(public status: number, message: string, public data: Record<string, string> = {}) {
     super(message);
   }
+}
+
+/** The string fields of an error body besides `error`. */
+function errorData(data: unknown): Record<string, string> {
+  if (!data || typeof data !== 'object') return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(data)) if (k !== 'error' && typeof v === 'string') out[k] = v;
+  return out;
 }
 
 /** Absolute URL with the token attached — for <img src>, downloads and SSE. */
@@ -59,7 +68,7 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
   const data = text ? safeJson(text) : undefined;
   if (!res.ok) {
     const msg = (data && typeof data === 'object' && 'error' in data ? String((data as { error: unknown }).error) : text) || res.statusText;
-    throw new ApiError(res.status, msg);
+    throw new ApiError(res.status, msg, errorData(data));
   }
   return data as T;
 }

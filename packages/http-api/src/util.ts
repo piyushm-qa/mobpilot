@@ -1,7 +1,8 @@
 import type { z } from 'zod';
 
 export class HttpError extends Error {
-  constructor(readonly status: number, message: string) {
+  /** `data` is sent with the error (e.g. the id of the session in the way, so the app can offer to stop it). */
+  constructor(readonly status: number, message: string, readonly data?: Record<string, string>) {
     super(message);
     this.name = 'HttpError';
   }
@@ -66,7 +67,8 @@ export function statusFor(err: unknown): number {
     case 'NotFoundError': return 404;
     case 'ConflictError': return 409;
     case 'UnavailableError': return 503;
-    case 'AdbError': return 502;
+    // The phone or its tools failed: adb on Android, go-ios or WebDriverAgent on an iPhone.
+    case 'AdbError': case 'GoIosError': case 'WdaError': case 'UsbmuxError': return 502;
     default: {
       const code = (err as { statusCode?: number }).statusCode;
       return typeof code === 'number' && code >= 400 && code < 600 ? code : 500;

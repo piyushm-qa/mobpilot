@@ -17,8 +17,10 @@ export function SubmitButton({
 }: Omit<ButtonProps, "loading" | "htmlType"> & { pendingLabel: string; pending?: boolean }) {
   const status = useFormStatus();
   const pending = Boolean(pendingProp) || status.pending;
+  // Design system: a form's primary action is the 48px button; secondary ones keep the default size.
+  const size = props.size ?? (props.type && props.type !== "primary" ? undefined : "large");
   return (
-    <Button type="primary" htmlType="submit" block loading={pending} {...props}>
+    <Button type="primary" htmlType="submit" block loading={pending} {...props} size={size}>
       {pending ? pendingLabel : children}
     </Button>
   );

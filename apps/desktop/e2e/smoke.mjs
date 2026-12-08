@@ -207,7 +207,7 @@ try {
     await page.getByRole('button', { name: 'Integrations' }).click();
     await page.getByText('Jira Cloud').waitFor();
     await page.keyboard.press('Control+k');
-    await page.getByPlaceholder('Jump to a project or page…').waitFor();
+    await page.getByRole('dialog', { name: 'Search and jump' }).waitFor();
     await shot('command-palette');
     await page.keyboard.press('Escape');
   });

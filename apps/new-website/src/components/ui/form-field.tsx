@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { IconCheck } from "@/components/icons";
+import { IconCheck, IconCircleAlert } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import s from "./form-field.module.css";
 
@@ -47,7 +47,12 @@ export function FormField({ id, label, required, optional, hint, hintMet, error,
         </span>
       )}
       <span id={`${id}-error`} className={s.error} aria-live="polite">
-        {error}
+        {error ? (
+          <>
+            <IconCircleAlert />
+            {error}
+          </>
+        ) : null}
       </span>
     </div>
   );

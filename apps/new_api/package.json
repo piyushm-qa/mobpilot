@@ -102,6 +102,7 @@
     "pg": "^8.16.3",
     "pg-hstore": "^2.3.4",
     "sequelize": "^6.37.7",
+    "sharp": "^0.35.6",
     "socket.io": "^4.8.1",
     "stripe": "^18.5.0",
     "swagger-jsdoc": "^6.2.8",

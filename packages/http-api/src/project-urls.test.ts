@@ -116,8 +116,8 @@ describe('web-only sessions for Android projects', () => {
     expect(s.body.target).toBe('web');
     expect(s.body.deviceId).toBeUndefined();
     const prompt = JSON.parse(prompts[0]!).message.content as string;
-    expect(prompt).toContain('WEB ONLY this session (no Android device): Web version of the app https://app.farm.example.com');
-    expect(prompt).toContain('do not use the Android tools');
+    expect(prompt).toContain('WEB ONLY this session (no device): Web version of the app https://app.farm.example.com');
+    expect(prompt).toContain('do not use the device tools');
 
     // A normal session on the same project still targets the app.
     const app = await call<{ target?: string }>('POST', `/projects/${p.id}/sessions`, { mode: 'kickoff', deviceId: 'emulator-5554' });

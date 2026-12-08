@@ -4,7 +4,8 @@ import { S3Client } from "@aws-sdk/client-s3";
 import multerS3 from "multer-s3";
 import { extname } from "path";
 import envs from "./envConfig";
-import generalResponse from "../helpers/generalResponse";
+import { fail } from "../helpers/generalResponse";
+import { createError } from "../helpers/common";
 
 // S3 client, created on first use (lazy singleton, .claude/docs/design-patterns.md:61-65):
 // processes that never upload (tests, migrations, seeders, the tenant worker) need no AWS settings.
@@ -58,38 +59,33 @@ const s3Storage = multerS3({
   },
 });
 
-// File type checker
+/**
+ * A first, cheap filter on the type the client declares. It is a claim, not a check: the real
+ * check decodes the bytes (services/profilePictureService.ts, .claude/docs/storage-and-uploads.md:29-34).
+ * A rejection is a 400 INVALID_UPLOAD, never a 500.
+ */
 const checkFileType = (
   file: Express.Multer.File,
   cb: multer.FileFilterCallback,
   fileType: string[]
 ) => {
-  if (fileType.length > 0) {
-    if (fileType.includes(file.mimetype)) {
-      cb(null, true);
-    } else {
-      cb(
-        new Error(
-          `Only${fileType.map(
-            (type) => ` ${type.replace("image/", ".")}`
-          )} file format allowed!`
-        )
-      );
-    }
-  } else {
+  if (fileType.length === 0 || fileType.includes(file.mimetype)) {
     cb(null, true);
+  } else {
+    cb(createError("This file type is not accepted here.", "INVALID_UPLOAD", 400));
   }
 };
 
 // Export the multer configuration as middleware
 // Common file type configurations
+// No SVG: it is a document that can run script, so it never goes in a shared image allow-list
+// (.claude/docs/storage-and-uploads.md:68-70).
 export const IMAGE_TYPES = [
   "image/jpeg",
   "image/jpg",
   "image/png",
   "image/gif",
   "image/webp",
-  "image/svg+xml",
 ];
 export const DOCUMENT_TYPES = [
   "application/pdf",
@@ -122,14 +118,7 @@ export const multerInterceptorConfig = (
   // Return middleware function
   return (req: Request, res: Response, next: NextFunction) => {
     upload(req, res, (err) => {
-      if (err) {
-        console.log("Multer error:", err);
-
-        if (err instanceof multer.MulterError) {
-          return generalResponse(res, null, err.message, "error", 400);
-        }
-        return generalResponse(res, null, err.message, "error", 500);
-      }
+      if (err) return fail(res, err);
       next();
     });
   };
@@ -152,13 +141,7 @@ export const multerInterceptorConfigSingleImageUpload = (
 
   return (req: Request, res: Response, next: NextFunction) => {
     upload(req, res, (err) => {
-      if (err) {
-        console.log("Multer error:", err);
-        if (err instanceof multer.MulterError) {
-          return generalResponse(res, null, err.message, "error", 400);
-        }
-        return generalResponse(res, null, err.message, "error", 500);
-      }
+      if (err) return fail(res, err);
       next();
     });
   };
@@ -173,6 +156,9 @@ export const multerInterceptorConfigProfilePicture = (
     storage: multer.memoryStorage(), // Just store in memory
     limits: {
       fileSize: filesize ? filesize * 1024 * 1024 : undefined,
+      files: 1,
+      fields: 5,
+      parts: 6,
     },
     fileFilter: (req, file, cb) => {
       checkFileType(file, cb, filetype);
@@ -181,13 +167,7 @@ export const multerInterceptorConfigProfilePicture = (
 
   return (req: Request, res: Response, next: NextFunction) => {
     upload(req, res, (err) => {
-      if (err) {
-        console.log("Multer error:", err);
-        if (err instanceof multer.MulterError) {
-          return generalResponse(res, null, err.message, "error", 400);
-        }
-        return generalResponse(res, null, err.message, "error", 500);
-      }
+      if (err) return fail(res, err);
       next();
     });
   };
@@ -210,13 +190,7 @@ export const multerMaskUploadConfig = (
 
   return (req: Request, res: Response, next: NextFunction) => {
     upload(req, res, (err) => {
-      if (err) {
-        console.log("Multer error:", err);
-        if (err instanceof multer.MulterError) {
-          return generalResponse(res, null, err.message, "error", 400);
-        }
-        return generalResponse(res, null, err.message, "error", 500);
-      }
+      if (err) return fail(res, err);
       next();
     });
   };

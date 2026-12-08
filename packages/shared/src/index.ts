@@ -2,10 +2,13 @@
 
 export type DeviceState = 'device' | 'offline' | 'unauthorized';
 
+export type DevicePlatform = 'android' | 'ios';
+
 export interface Device {
-  id: string;            // adb serial
+  /** adb serial (Android) or UDID (iPhone). */
+  id: string;
   name: string;
-  platform: 'android';
+  platform: DevicePlatform;
   state: DeviceState;
   isEmulator: boolean;
 }
@@ -19,9 +22,20 @@ export interface Screen {
 export interface DeviceDetail extends Device {
   model: string;
   manufacturer: string;
-  androidVersion: string;
-  apiLevel: number;
+  /** Android only. */
+  androidVersion?: string;
+  /** Android only. */
+  apiLevel?: number;
+  /** iPhone only, e.g. "17.4". */
+  iosVersion?: string;
+  /** In screenshot pixels, the unit taps and element bounds use on every platform. */
   screen: Screen;
+}
+
+/** "Android 14 (API 34)" or "iOS 17.4", for bug reports and device lists. */
+export function deviceOsLabel(d: Pick<DeviceDetail, 'platform' | 'androidVersion' | 'apiLevel' | 'iosVersion'>): string {
+  if (d.platform === 'ios') return `iOS ${d.iosVersion || 'unknown'}`;
+  return `Android ${d.androidVersion || 'unknown'}${d.apiLevel ? ` (API ${d.apiLevel})` : ''}`;
 }
 
 export interface Bounds {
@@ -54,7 +68,10 @@ export interface UiNode {
 }
 
 export interface AppInfo {
+  /** Android package or iOS bundle ID. */
   packageName: string;
+  /** Display name, when the platform reports one (iPhone). */
+  name?: string;
   /** Preinstalled/system package (false = installed by the user). */
   system?: boolean;
 }
@@ -115,7 +132,7 @@ export type InputCommand =
 // ─── Locators ───────────────────────────────────────────────────────────────
 
 /** Appium locator strategies, in MobPilot's order of preference. */
-export type LocatorStrategy = 'accessibility id' | 'id' | '-android uiautomator' | 'xpath';
+export type LocatorStrategy = 'accessibility id' | 'id' | '-android uiautomator' | '-ios predicate string' | '-ios class chain' | 'xpath';
 
 export interface RankedLocator {
   strategy: LocatorStrategy;
@@ -137,11 +154,31 @@ export interface InspectedNode {
 
 // ─── Projects & documents ───────────────────────────────────────────────────
 
+/**
+ * 'android' is a mobile app project: Android, iOS or both, tested on whichever device is connected.
+ * The value is older than iOS support and kept so saved projects keep working.
+ */
 export type ProjectPlatform = 'android' | 'web';
 export type ProjectEnv = 'Dev' | 'UAT' | 'Prod';
 export type ProjectPurpose = 'qa' | 'insights';
 /** True for a Product insights review project. */
 export const isInsightsReview = (p: Pick<Project, 'purpose'>): boolean => p.purpose === 'insights';
+
+/** The app under test on a device of this platform: the Android package or the iOS bundle ID. */
+export function appIdFor(p: Pick<Project, 'appPackage' | 'iosBundleId'>, platform: DevicePlatform): string | undefined {
+  return (platform === 'ios' ? p.iosBundleId : p.appPackage) || undefined;
+}
+
+/** "Android", "iOS" or "Android and iOS": which apps a mobile project tests. */
+export function mobileKind(p: Pick<Project, 'appPackage' | 'iosBundleId'>): string {
+  if (p.appPackage && p.iosBundleId) return 'Android and iOS';
+  return p.iosBundleId ? 'iOS' : 'Android';
+}
+
+/** Every app ID a mobile project has, Android first, for wording that covers both ("com.shop, com.shop.ios"). */
+export function appIds(p: Pick<Project, 'appPackage' | 'iosBundleId'>): string[] {
+  return [...new Set([p.appPackage, p.iosBundleId].filter((x): x is string => !!x))];
+}
 
 export interface Project {
   id: string;
@@ -149,6 +186,8 @@ export interface Project {
   platform: ProjectPlatform;
   /** Android: package under test, e.g. com.example.app */
   appPackage?: string;
+  /** iOS: bundle ID under test, e.g. com.example.app. A mobile project has this, `appPackage`, or both. */
+  iosBundleId?: string;
   /** Android: launch activity; optional, Appium resolves it when omitted. */
   appActivity?: string;
   /**
@@ -321,7 +360,7 @@ export interface ProjectDoc {
 
 // ─── Agent sessions ─────────────────────────────────────────────────────────
 
-export type SessionMode = 'kickoff' | 'explore' | 'generate' | 'heal' | 'chat' | 'regenerate' | 'testcases' | 'security' | 'insights';
+export type SessionMode = 'kickoff' | 'explore' | 'generate' | 'heal' | 'chat' | 'regenerate' | 'testcases' | 'security' | 'insights' | 'retest' | 'regression';
 export type SessionStatus = 'running' | 'waiting' | 'done' | 'error' | 'stopped';
 
 export interface Session {
@@ -335,6 +374,8 @@ export interface Session {
   target?: 'web';
   /** Claude CLI session id — lets a finished session be resumed with --resume. */
   claudeSessionId?: string;
+  /** The retest or regression pass this session works through. */
+  passId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -456,14 +497,22 @@ export interface TodoItem {
   activeForm?: string;
 }
 
+/**
+ * A picture in a tool result. The agent's stream carries it as base64 `data`; the session log
+ * keeps only `file`, a screenshot saved beside the log and served by the API, so a long session's
+ * log stays small enough to read.
+ */
+export interface ToolImage { mimeType: string; data?: string; file?: string }
+
 /** Event as persisted for a session and streamed to the renderer. */
 export type AgentEvent =
-  | { kind: 'init'; claudeSessionId: string; model?: string; tools?: string[] }
+  /** `mcpServers`: each MCP server's connection status as the CLI reports it (connected, failed, pending…). */
+  | { kind: 'init'; claudeSessionId: string; model?: string; tools?: string[]; mcpServers?: { name: string; status: string }[] }
   | { kind: 'text'; text: string; messageId?: string }
   | { kind: 'text_delta'; text: string; messageId?: string }
   | { kind: 'thinking'; text: string }
   | { kind: 'tool_use'; toolUseId: string; toolName: string; input: unknown }
-  | { kind: 'tool_result'; toolUseId: string; isError: boolean; text: string; images?: { data: string; mimeType: string }[] }
+  | { kind: 'tool_result'; toolUseId: string; isError: boolean; text: string; images?: ToolImage[] }
   | { kind: 'todos'; todos: TodoItem[] }
   | { kind: 'question'; question: AgentQuestion }
   | { kind: 'answer'; questionId: string; answer: QuestionAnswer }
@@ -642,9 +691,45 @@ export interface Bug {
   external?: { system: 'clickup' | 'jira'; id: string; url: string };
   /** Android project with a web side: the screen the bug is on. Older bugs: see `bugSurface`. */
   surface?: Surface;
+  /** Every retest after a fix, oldest first. */
+  retests?: BugRetest[];
   createdAt: string;
   updatedAt: string;
 }
+
+/** Outcome of retesting a bug the developers say is fixed. */
+export type BugRetestResult = 'fixed' | 'still-failing' | 'blocked';
+export const BUG_RETEST_LABEL: Record<BugRetestResult, string> = { fixed: 'Fixed', 'still-failing': 'Still failing', blocked: 'Blocked' };
+
+export interface BugRetest {
+  id: string;
+  /** The agent session that retested it. */
+  sessionId: string;
+  /** The retest or regression pass it was part of. */
+  passId?: string;
+  result: BugRetestResult;
+  /** What the agent saw: what is fixed, what still fails, or why it could not be checked. */
+  note: string;
+  /** How many times the steps were followed. */
+  attempts: number;
+  environment: string;
+  /** Artifact ids of the screenshot taken when the result was recorded (annotated copy first). */
+  attachments: string[];
+  at: string;
+}
+
+/**
+ * Times a retest follows the steps before a bug may be closed as fixed. A bug that did not happen every time
+ * needs more clean runs before its absence means anything.
+ */
+export const MIN_RETEST_ATTEMPTS: Record<NonNullable<Bug['reproducibility']>, number> = { Always: 2, Intermittent: 5, Once: 3 };
+export const minRetestAttempts = (b: Pick<Bug, 'reproducibility'>): number => MIN_RETEST_ATTEMPTS[b.reproducibility ?? 'Always'] ?? 2;
+
+/** The status a reopened bug goes back to: "filed" while it still has its Jira/ClickUp ticket. */
+export const reopenStatus = (b: Pick<Bug, 'external'>): BugStatus => (b.external ? 'filed' : 'open');
+
+/** The most recent retest of a bug, if any. */
+export const lastRetest = (b: Pick<Bug, 'retests'>): BugRetest | undefined => b.retests?.[b.retests.length - 1];
 
 export type ScriptFramework = 'appium-wdio' | 'playwright';
 
@@ -699,6 +784,215 @@ export interface Run {
   error?: string;
   /** True when this script version has both passed and failed runs. */
   flaky?: boolean;
+  /** The agent session that started it (run_script); a pass collects its results through it. */
+  sessionId?: string;
+}
+
+// ─── Retests and regression passes ──────────────────────────────────────────
+
+/**
+ * One retest or regression pass: what it set out to check (a snapshot taken when it started) and the result
+ * of every case it reached. A case's own status still shows its latest result; the pass keeps its own copy,
+ * so a later run cannot change what this pass found, and what it never reached is reported as not run.
+ */
+export type PassKind = 'retest' | 'regression';
+export type PassCaseStatus = 'passed' | 'failed' | 'blocked';
+
+export interface PassScope {
+  /** Only these modules; every module when unset. */
+  modules?: string[];
+  /** Only these priorities; every priority when unset. */
+  priorities?: Priority[];
+  /** Retest the open bugs before anything else. */
+  retestBugs: boolean;
+  /** Run the automation scripts before the cases. */
+  runScripts: boolean;
+  /** 'web': an Android project tested on its web side only, without a device. */
+  target?: 'web';
+}
+
+/** One case of a pass, copied when the pass started (the case itself can change or be deleted later). */
+export interface PassItem {
+  code: string;
+  title: string;
+  module: string;
+  priority: Priority;
+  platform: CasePlatform;
+  /** The case's status when the pass started: a case that passed before and fails now is a regression. */
+  baseline: TestCaseStatus;
+  /** Why the pass leaves this case out (it needs a device, it is a draft…); unset for the cases it runs. */
+  excluded?: string;
+}
+
+/** A case result recorded in a pass. A case can be recorded twice (a script, then the agent): the newest counts. */
+export interface PassCaseResult {
+  code: string;
+  status: PassCaseStatus;
+  actual?: string;
+  at: string;
+  /** The agent executing the case, or an automation script run. */
+  source: 'agent' | 'script';
+  runId?: string;
+}
+
+export interface PassCaseCounts {
+  /** Cases the pass runs. */
+  total: number;
+  passed: number;
+  failed: number;
+  blocked: number;
+  notRun: number;
+  /** Passed before the pass and failed in it. */
+  regressions: number;
+  /** Cases in scope the pass leaves out, each with its reason. */
+  excluded: number;
+}
+
+export interface TestPass {
+  id: string;
+  projectId: string;
+  sessionId: string;
+  kind: PassKind;
+  scope: PassScope;
+  /** Bugs to retest, in order. */
+  bugIds: string[];
+  /** Automation scripts to run, in order. */
+  scriptIds: string[];
+  /** Case counts, updated as results come in. The cases and their results are stored beside the pass. */
+  counts: PassCaseCounts;
+  environment: string;
+  /** What the user said changed, passed to the agent. */
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PassModuleSummary { module: string; total: number; passed: number; failed: number; blocked: number; notRun: number }
+
+export interface PassBugCounts {
+  total: number;
+  fixed: number;
+  stillFailing: number;
+  blocked: number;
+  notRetested: number;
+  /** New bugs the pass's session reported. */
+  reported: number;
+}
+
+export interface PassScriptCounts { total: number; run: number; passed: number; failed: number }
+
+export interface PassSummary {
+  cases: PassCaseCounts;
+  /** Per module; only in the view of a single pass. */
+  modules?: PassModuleSummary[];
+  bugs: PassBugCounts;
+  scripts: PassScriptCounts;
+}
+
+/** A pass as the app shows it: the record, its session and the counts. */
+export interface PassView {
+  pass: TestPass;
+  session: { id: string; status: SessionStatus; live: boolean };
+  summary: PassSummary;
+}
+
+const PRIORITY_RANK: Record<Priority, number> = { Critical: 0, High: 1, Medium: 2, Low: 3 };
+export const PRIORITIES: Priority[] = ['Critical', 'High', 'Medium', 'Low'];
+
+/** The cases in a pass's scope, in the order it takes them: Critical first, then by module, then by code. */
+export function orderPassCases<T extends Pick<TestCase, 'code' | 'module' | 'priority'>>(cases: T[], scope: Pick<PassScope, 'modules' | 'priorities'>): T[] {
+  const modules = scope.modules?.length ? new Set(scope.modules) : undefined;
+  const priorities = scope.priorities?.length ? new Set(scope.priorities) : undefined;
+  return cases
+    .filter((c) => (!modules || modules.has(c.module)) && (!priorities || priorities.has(c.priority)))
+    .sort((a, b) => (PRIORITY_RANK[a.priority] ?? 4) - (PRIORITY_RANK[b.priority] ?? 4)
+      || a.module.localeCompare(b.module) || a.code.localeCompare(b.code, undefined, { numeric: true }));
+}
+
+/** The result that counts for each case: the newest one recorded. */
+export function latestPassResults(results: PassCaseResult[]): Map<string, PassCaseResult> {
+  const out = new Map<string, PassCaseResult>();
+  for (const r of results) out.set(r.code, r);
+  return out;
+}
+
+/**
+ * Whether the pass still has to execute a case: nothing recorded yet, or only a failed script run. A script can
+ * fail on a stale locator or a timing problem, so the agent checks such a case by hand before it counts as a bug.
+ */
+export const passCaseOpen = (r: PassCaseResult | undefined): boolean => !r || (r.source === 'script' && r.status !== 'passed');
+
+/** Case counts of a pass from its items and results. */
+export function countPassCases(items: PassItem[], results: Map<string, PassCaseResult>): PassCaseCounts {
+  const c: PassCaseCounts = { total: 0, passed: 0, failed: 0, blocked: 0, notRun: 0, regressions: 0, excluded: 0 };
+  for (const i of items) {
+    if (i.excluded) { c.excluded++; continue; }
+    c.total++;
+    const r = results.get(i.code);
+    if (!r) { c.notRun++; continue; }
+    c[r.status]++;
+    if (r.status === 'failed' && i.baseline === 'passed') c.regressions++;
+  }
+  return c;
+}
+
+/** Results per module (cases the pass runs only), modules by name. */
+export function passModules(items: PassItem[], results: Map<string, PassCaseResult>): PassModuleSummary[] {
+  const by = new Map<string, PassModuleSummary>();
+  for (const i of items) {
+    if (i.excluded) continue;
+    const m = by.get(i.module) ?? { module: i.module, total: 0, passed: 0, failed: 0, blocked: 0, notRun: 0 };
+    m.total++;
+    const r = results.get(i.code);
+    if (r) m[r.status]++; else m.notRun++;
+    by.set(i.module, m);
+  }
+  return [...by.values()].sort((a, b) => a.module.localeCompare(b.module));
+}
+
+/** The retest of a bug that belongs to a pass (its latest one, when it was retested twice). */
+export function passRetest(b: Pick<Bug, 'retests'>, pass: Pick<TestPass, 'id'>): BugRetest | undefined {
+  const list = b.retests ?? [];
+  for (let i = list.length - 1; i >= 0; i--) if (list[i]!.passId === pass.id) return list[i];
+  return undefined;
+}
+
+/** Bug outcomes of a pass, read from the bugs' retest history. */
+export function passBugCounts(pass: Pick<TestPass, 'id' | 'sessionId' | 'bugIds'>, bugs: Pick<Bug, 'id' | 'sessionId' | 'retests'>[]): PassBugCounts {
+  const byId = new Map(bugs.map((b) => [b.id, b]));
+  const out: PassBugCounts = { total: pass.bugIds.length, fixed: 0, stillFailing: 0, blocked: 0, notRetested: 0, reported: 0 };
+  for (const id of pass.bugIds) {
+    const bug = byId.get(id);
+    const r = bug && passRetest(bug, pass);
+    if (!r) out.notRetested++;
+    else if (r.result === 'fixed') out.fixed++;
+    else if (r.result === 'still-failing') out.stillFailing++;
+    else out.blocked++;
+  }
+  out.reported = bugs.filter((b) => b.sessionId === pass.sessionId && !pass.bugIds.includes(b.id)).length;
+  return out;
+}
+
+/** The latest run of each of the pass's scripts that its session started. */
+export function passScriptRuns<R extends Pick<Run, 'scriptId' | 'sessionId' | 'startedAt'>>(pass: Pick<TestPass, 'sessionId' | 'scriptIds'>, runs: R[]): Map<string, R> {
+  const latest = new Map<string, R>();
+  for (const r of runs) {
+    if (r.sessionId !== pass.sessionId || !pass.scriptIds.includes(r.scriptId)) continue;
+    const prev = latest.get(r.scriptId);
+    if (!prev || r.startedAt > prev.startedAt) latest.set(r.scriptId, r);
+  }
+  return latest;
+}
+
+export function passScriptCounts(pass: Pick<TestPass, 'sessionId' | 'scriptIds'>, runs: Pick<Run, 'scriptId' | 'sessionId' | 'status' | 'startedAt'>[]): PassScriptCounts {
+  const latest = passScriptRuns(pass, runs);
+  const out: PassScriptCounts = { total: pass.scriptIds.length, run: 0, passed: 0, failed: 0 };
+  for (const r of latest.values()) {
+    if (r.status === 'running' || r.status === 'queued') continue;
+    out.run++;
+    if (r.status === 'passed') out.passed++; else if (r.status === 'failed' || r.status === 'error') out.failed++;
+  }
+  return out;
 }
 
 export type ArtifactKind = 'screenshot' | 'trace' | 'video' | 'log' | 'report';
@@ -721,7 +1015,7 @@ export type CheckStatus = 'ok' | 'warn' | 'error' | 'checking';
 export interface DoctorCheck {
   id: string;
   label: string;
-  group: 'agent' | 'android' | 'web' | 'optional';
+  group: 'agent' | 'android' | 'ios' | 'web' | 'optional';
   required: boolean;
   status: CheckStatus;
   detail: string;
@@ -737,6 +1031,10 @@ export interface DoctorCheck {
 export interface AppSettings {
   claudeBin?: string;
   androidHome?: string;
+  /** go-ios binary for iPhones; empty = the copy bundled with MobPilot, then PATH. */
+  goIosPath?: string;
+  /** Bundle ID WebDriverAgent was signed with; empty = Appium's default (com.facebook.WebDriverAgentRunner.xctrunner). */
+  wdaBundleId?: string;
   /** Claude model alias passed with --model; empty = CLI default. */
   agentModel?: string;
   appiumPort: number;
@@ -933,6 +1231,67 @@ export interface BuildAudit {
   counts: Record<AuditSeverity, number> & { clarify: number };
   /** Rule-set date, so readers know how current the store rules are. */
   rulesAsOf: string;
+  /** Missing = an Android build (audits saved before iOS builds could be audited). */
+  platform?: 'android' | 'ios';
+  /**
+   * iOS builds (IPA) only. `app` then holds what both platforms share: packageName is the bundle ID,
+   * versionName the marketing version, framework, debuggable (get-task-allow), sizeBytes, abis.
+   * Android-only fields in `app` are left at neutral values (false, null, empty).
+   */
+  ios?: IosBuildInfo;
+}
+
+/** How an iOS build was signed, which decides where it installs. */
+export type IosDistribution = 'development' | 'ad-hoc' | 'enterprise' | 'app-store' | 'unknown';
+
+export interface IosBuildInfo {
+  displayName?: string;
+  /** CFBundleVersion, the build number. */
+  build?: string;
+  /** MinimumOSVersion, e.g. "15.0". */
+  minimumOS?: string;
+  deviceFamily: ('iPhone' | 'iPad' | 'TV' | 'Watch' | 'Vision')[];
+  distribution: IosDistribution;
+  /** App Store and TestFlight binaries are encrypted: their code strings can't be read. null = unknown. */
+  encrypted: boolean | null;
+  /** The embedded provisioning profile, when the IPA has one (development, ad-hoc and enterprise builds). */
+  profile?: {
+    name: string;
+    teamName?: string;
+    teamId?: string;
+    /** ISO date. */
+    expires?: string;
+    /** Device UDIDs the build may be installed on (development and ad-hoc). */
+    devices: string[];
+  };
+  /** Entitlement keys the app is signed with, e.g. aps-environment, com.apple.developer.associated-domains. */
+  entitlements: string[];
+  /** Push environment from the entitlements: "development" or "production". */
+  pushEnvironment?: string;
+  ats: {
+    /** NSAllowsArbitraryLoads: plain HTTP allowed everywhere. */
+    arbitraryLoads: boolean;
+    arbitraryLoadsInWebContent: boolean;
+    localNetworking: boolean;
+    /** Domains with NSExceptionAllowsInsecureHTTPLoads or a lowered TLS version. */
+    insecureDomains: string[];
+    /** NSPinnedDomains keys. */
+    pinnedDomains: string[];
+  };
+  /** CFBundleURLSchemes: custom URL schemes other apps can open. */
+  urlSchemes: string[];
+  /** applinks:/webcredentials: domains from the associated-domains entitlement. */
+  associatedDomains: string[];
+  /** PrivacyInfo.xcprivacy present in the app bundle. */
+  privacyManifest: boolean;
+  /** NS…UsageDescription keys and the text iOS shows in the permission pop-up. */
+  usageDescriptions: Record<string, string>;
+  /** UIBackgroundModes, e.g. location, audio, remote-notification. */
+  backgroundModes: string[];
+  /** UIFileSharingEnabled: the Documents folder is visible in Finder and the Files app. */
+  fileSharing: boolean;
+  /** Embedded frameworks (Frameworks/*.framework), by name. */
+  frameworks: string[];
 }
 // ─── Product insights (product experience & feature improvement reviews) ─────
 
@@ -1074,3 +1433,4 @@ export const insightClassLabel = (c: string): string => {
 
 export { wrapUntrusted, UNTRUSTED_RULE } from './untrusted';
 export { redactSecrets, redactUrl } from './redact';
+export { IPHONES, iphoneByName, iphoneByType, type IphoneCutout, type IphoneFront, type IphoneModel } from './iphones';

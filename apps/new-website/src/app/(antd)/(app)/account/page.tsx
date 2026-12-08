@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { AccountSections, AccountSkeleton } from "@/features/account/components/account-sections";
+import { AccountLoading, AccountSections } from "@/features/account/components/account-sections";
 
 export const metadata: Metadata = {
   title: "Your account",
@@ -14,7 +14,7 @@ export const metadata: Metadata = {
  */
 export default function AccountPage() {
   return (
-    <Suspense fallback={<AccountSkeleton />}>
+    <Suspense fallback={<AccountLoading />}>
       <AccountSections />
     </Suspense>
   );

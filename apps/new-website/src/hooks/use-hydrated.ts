@@ -24,3 +24,15 @@ export function useBrowserTimeZone(): string {
     () => ""
   );
 }
+
+/**
+ * A query parameter after hydration; "" on the server and during hydration, so a static page renders
+ * the same markup and needs no Suspense boundary for useSearchParams (signup's ?email= prefill).
+ */
+export function useSearchParamAfterHydration(name: string): string {
+  return useSyncExternalStore(
+    subscribe,
+    () => new URLSearchParams(window.location.search).get(name) ?? "",
+    () => ""
+  );
+}

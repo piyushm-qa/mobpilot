@@ -1,8 +1,8 @@
 # MobPilot | Product walkthrough and rebuild guide
 
-MobPilot is a desktop QA studio that helps a team answer **“Does this Android app or website behave the way we promised?”** A tester supplies the product, its requirements and a goal. An AI assistant reads the brief, asks about gaps, operates the product and saves work the team can inspect and repeat. The team gets test cases, runnable scripts, results and bug reports with evidence. A separate **Product insights** review answers a different question: **“Where do users struggle, and what should we improve?”**
+MobPilot is a desktop QA studio that helps a team answer **“Does this mobile app or website behave the way we promised?”** It tests Android apps on phones and emulators, iOS apps on an iPhone connected to the computer, and websites in Chromium. A tester supplies the product, its requirements and a goal. An AI assistant reads the brief, asks about gaps, operates the product and saves work the team can inspect and repeat. The team gets test cases, runnable scripts, results and bug reports with evidence. A separate **Product insights** review answers a different question: **“Where do users struggle, and what should we improve?”**
 
-This guide describes the MobPilot 2.0.0 desktop source in the 24 November 2026 working tree. Start with the walkthrough to explain the product to a colleague. Use the architecture, skill inventory and build instructions to implement or run it. All paths below are relative to the repository root unless marked as runtime data.
+This guide describes the MobPilot 2.0.0 desktop source in the 8 December 2026 working tree. Start with the walkthrough to explain the product to a colleague. Use the architecture, skill inventory and build instructions to implement or run it. All paths below are relative to the repository root unless marked as runtime data.
 
 ## Follow one test from requirement to evidence
 
@@ -10,8 +10,8 @@ Imagine a team preparing to release a shopping app. Its requirements say that an
 
 | Stage | What the team does | What MobPilot produces |
 |---|---|---|
-| 1. Set up | Open the setup guide. Connect a phone or emulator for Android, or install Chromium for web. Sign in to Claude Code for agent sessions. | A readiness check that identifies missing tools or a device awaiting authorization. |
-| 2. Create the project | Choose the platform and environment, enter the app package or website URL, attach the requirements and describe the goal. An Android project can also have related web URLs, such as an admin panel. | A project that keeps the target, documents, instructions and later evidence together. |
+| 1. Set up | Open the setup guide. Connect an Android phone or emulator, connect an iPhone (see [Test on an iPhone](#test-on-an-iphone)), or install Chromium for web. Sign in to Claude Code for agent sessions. | A readiness check that identifies missing tools or a device awaiting authorization. |
+| 2. Create the project | Choose the platform and environment, enter the website URL or the app's Android package, iOS bundle ID or both, attach the requirements and describe the goal. A mobile project can also have related web URLs, such as an admin panel. | A project that keeps the target, documents, instructions and later evidence together. |
 | 3. Agree on coverage | Start a kickoff in Studio. The assistant reads the requirements and asks what should happen after the customer removes the last item. The tester answers and approves the proposed module plan. | A session history and a coverage plan covering features such as Cart, Checkout and Orders. |
 | 4. Explore and record | Watch the device or browser in Studio. The assistant inspects controls, removes the last item and checks the screen. The tester can reply or redirect the session. | A case such as `TC_CART_001`, with starting conditions, steps, expected outcome and an actual result once exercised. |
 | 5. Make the check repeatable | Select stable cases for automation. The assistant writes editable scripts and runs them against the chosen target. | A versioned script and a run with individual results, output and available evidence. The team can run it again on the next build. |
@@ -30,10 +30,11 @@ Tester → Electron desktop (React screens)
                     ▼
               Local Fastify API ──────→ Project records and evidence on disk
                     │
-                    ├─ Device engine → Android Debug Bridge → phone or emulator
+                    ├─ Device engine ─┬→ Android Debug Bridge → phone or emulator
+                    │                 └→ go-ios and WebDriverAgent → iPhone over USB
                     ├─ Live browser → Playwright → Chromium
                     ├─ Script runners → Appium/WebdriverIO or Playwright Test
-                    ├─ Build audit, reports, issue trackers and webhooks
+                    ├─ Build audit (APK or IPA), reports, issue trackers and webhooks
                     │
                     └─ Agent manager → Claude Code CLI
                                           │ tool call over standard input/output
@@ -45,7 +46,7 @@ Tester → Electron desktop (React screens)
 
 Electron’s main process starts the API on the loopback address, normally port 8686, and chooses a free port if needed. The desktop bridge supplies the actual connection details. The renderer requests project data and subscribes to server-sent events (SSE) for live updates. Native operations such as file selection use Electron’s preload bridge. The agent uses the Model Context Protocol (MCP) adapter to reach the same services, so a case saved during a conversation appears in the project’s Test cases view.
 
-**Live exploration and repeatable execution have separate jobs.** Android exploration uses ADB for input, screenshots, UI trees, permissions and logs. Android automation runs TypeScript specs through WebdriverIO, Appium and UiAutomator2. Web exploration uses a live Playwright browser that exposes snapshots and actions. Saved web specs run through Playwright Test. An Android project with associated web URLs can expose both sets of exploration tools, or target just the web side for a session. Each saved script uses one framework. The dedicated Twin Studio combined-run design is a roadmap item.
+**Live exploration and repeatable execution have separate jobs.** Android exploration uses ADB for input, screenshots, UI trees, permissions and logs. Android automation runs TypeScript specs through WebdriverIO, Appium and UiAutomator2. iPhone exploration uses go-ios for the phone, its apps and its log, and WebDriverAgent on the phone for input, screenshots and the screen's element tree. Appium scripts don't run on an iPhone from this computer, because Appium's iOS driver needs a Mac; they are exported with iOS settings instead. Web exploration uses a live Playwright browser that exposes snapshots and actions. Saved web specs run through Playwright Test. A mobile project with associated web URLs can expose both sets of exploration tools, or target just the web side for a session. Each saved script uses one framework. The dedicated Twin Studio combined-run design is a roadmap item.
 
 ### Components and ownership
 
@@ -57,13 +58,13 @@ Electron’s main process starts the API on the loopback address, normally port 
 | `packages/http-api` | Fastify routes under `/api/v1`, input validation, session and run managers, human questions, SSE, evidence collection and report generation. |
 | `packages/ai-orchestrator` | Builds the session brief and guidance workspace, launches or resumes Claude Code, and turns its streamed JSON output into application events. |
 | `packages/mcp-server` | Registers the tools appropriate to the session and translates calls into HTTP operations scoped to the project, session and target. |
-| `packages/core-engine` | Discovers Android devices and emulators, parses the Android UI hierarchy, ranks locators, sends input and captures device evidence. |
-| `packages/appium-runner` | Starts Appium, sets device capabilities, materializes WebdriverIO scripts, executes them and exports runnable projects. |
+| `packages/core-engine` | Discovers Android devices, emulators and iPhones, parses the Android UI hierarchy and the iOS element tree, ranks locators, sends input and captures device evidence. Its iPhone side runs go-ios, starts WebDriverAgent and reaches it through Apple's USB service on 127.0.0.1 only. |
+| `packages/appium-runner` | Starts Appium, sets device capabilities, materializes WebdriverIO scripts, executes them and exports runnable projects. Exports include iOS settings when the project has an iOS bundle ID. |
 | `packages/web-runner` | Owns live Chromium sessions, executes Playwright Test scripts and exports web test projects. |
-| `packages/build-audit` | Inspects an APK’s packaged manifest, resources, bytecode and native libraries for reviewable findings. Build audit gives the tester evidence from the package itself. |
+| `packages/build-audit` | Inspects an APK’s packaged manifest, resources, bytecode and native libraries, or an IPA’s Info.plist, provisioning profile, entitlements, privacy manifest, frameworks and executable, for reviewable findings. Build audit gives the tester evidence from the package itself. |
 | `packages/integrations` | Turns a reviewed bug into an issue in Jira or ClickUp using configured credentials. |
 | `packages/webhooks` | Publishes lifecycle events and delivers them to configured subscribers. |
-| `packages/doctor` | Checks local prerequisites and supports setup and troubleshooting. |
+| `packages/doctor` | Checks local prerequisites and supports setup and troubleshooting, including go-ios, Apple's USB service, a trusted iPhone and WebDriverAgent. |
 
 ### What happens when a tester starts a session
 
@@ -73,7 +74,7 @@ Electron’s main process starts the API on the loopback address, normally port 
 4. When the agent calls `ask_user` or `request_approval`, the question broker puts the session into a waiting state. The UI displays the question. Answering it resolves the pending call so the agent can continue with the decision.
 5. The API journals session events and streams updates to the UI. The project store keeps structured outputs independently of the transcript. Sessions can finish, stop or error. A stored Claude session ID allows a later message to resume the conversation.
 
-### The nine session modes
+### The eleven session modes
 
 | Mode | Entry goal and outcome |
 |---|---|
@@ -84,6 +85,8 @@ Electron’s main process starts the API on the loopback address, normally port 
 | `heal` | Diagnose a failed run, propose a repair, obtain approval and verify it by rerunning the script. |
 | `regenerate` | Revise existing cases to match changed requirements, retain their codes and propose obsolete cases for human review. |
 | `security` | Review defensive controls within the team’s test scope using test accounts and dummy data. Record checks, evidence and unverified candidates. |
+| `retest` | Retest bugs the developers marked as fixed, exactly as reported and several times each. A verified fix closes the bug with a screenshot; a failing one stays open or is reopened; an unreachable one is blocked. Started from the Bugs page. |
+| `regression` | Re-run what exists in a chosen scope: retest the open bugs, run the automation scripts, then execute the cases Critical first. Each pass keeps its own results and report, and lists what it did not reach as not run. Started from Studio. |
 | `chat` | Work from a tester’s specific request using the current project context and tools. |
 | `insights` | Explore real user journeys and save an improvement backlog, evidence, coverage and a review report. |
 
@@ -94,17 +97,19 @@ A **mode** sets the assignment, a **skill section** explains how to do the work,
 | Built-in section | Guidance it supplies |
 |---|---|
 | `mobpilot-qa-workflow` | Read the brief, clarify gaps, map modules, agree on coverage, explore, automate and report. |
+| `iphone-testing` | Work on an iPhone: the app's bundle ID and TestFlight builds, pop-ups answered with `handle_alert`, going back without a Back button, iOS locators, and what can't be done on an iPhone from this computer. |
 | `test-case-writer` | Write module-specific cases with concrete data, observable expectations and coverage of success, failure, boundaries, usability and accessibility. Preserve case identity during regeneration. |
 | `appium-script-author` | Organize Android TypeScript specs and page objects, verify locator uniqueness and wait for observable conditions. |
 | `playwright-script-author` | Organize browser specs, prefer accessible roles and labels, and use Playwright’s retrying assertions. |
 | `bug-reporter` | Capture the failing state, annotate relevant screenshot regions and record impact, reproduction steps, expected and actual behavior. Add video when motion matters. |
 | `locator-healer` | Inspect the failed step and current UI, identify what changed, propose a targeted correction and verify the original assertion. |
 | `security-tester` | Review relevant authorization, session, data handling and transport controls. Distinguish confirmed observations from items that need investigation. |
+| `retest-and-regression` | Retest a fixed bug under its original conditions with a minimum number of attempts, and work through a regression pass in queue order, recording a result for every case. |
 | `product-insights` | Review by persona and journey, document observed friction, prioritize improvements and record the method, evidence and limitations. |
 
-**The QA playbook.** The repository’s `.claude/skills/qa-playbook/SKILL.md` consolidates the earlier collection of 51 skills. Its 17 topics cover exploratory testing, Android and mobile, web and browsers, visual and UI checks, accessibility, APIs and integrations, security, payments, email/SMS/OTP, privacy/consent/analytics, performance and resilience, test data/databases/environments, test design and planning, bug reproduction and triage, automation quality, release readiness and reporting, and AI/LLM features. These are testing techniques. A topic such as payments describes how to test a product that takes payments. It does not imply MobPilot ships a payment processor.
+**The QA playbook.** The repository’s `.claude/skills/qa-playbook/SKILL.md` consolidates the earlier collection of 51 skills. Its 18 topics cover exploratory testing, Android and mobile, iPhone and iOS, web and browsers, visual and UI checks, accessibility, APIs and integrations, security, payments, email/SMS/OTP, privacy/consent/analytics, performance and resilience, test data/databases/environments, test design and planning, bug reproduction and triage, automation quality, release readiness and reporting, and AI/LLM features. These are testing techniques. A topic such as payments describes how to test a product that takes payments. It does not imply MobPilot ships a payment processor.
 
-**How to reproduce skill loading.** In the repository, the playbook is a Claude Code project skill. In the desktop product, `packages/ai-orchestrator/src/workspace.ts` provisions `workspace/agent/` under Electron user data. It generates `guides/mobpilot-guide.md` from the eight sections and copies the shipped playbook into `guides/qa-playbook.md`. A generated `CLAUDE.md` indexes both by line offset and length. The agent uses `Read` to retrieve the relevant passages. The standalone Skill tool is disabled in this runtime.
+**How to reproduce skill loading.** In the repository, the playbook is a Claude Code project skill. In the desktop product, `packages/ai-orchestrator/src/workspace.ts` provisions `workspace/agent/` under Electron user data. It generates `guides/mobpilot-guide.md` from the ten sections and copies the shipped playbook into `guides/qa-playbook.md`. A generated `CLAUDE.md` indexes both by line offset and length. The agent uses `Read` to retrieve the relevant passages. The standalone Skill tool is disabled in this runtime.
 
 **How to maintain the guidance.** Edit the workflow and authoring sections in `packages/ai-orchestrator/src/skills.ts`. Edit general testing methods in the repository playbook. Maintain team-specific rules in `packages/ai-orchestrator/src/learnings.ts` and mirror them in `docs/QA_LEARNINGS.md`. For the product review method, edit `docs/skills/product-experience-improvement.md` and run `node scripts/sync-insights-skill.mjs` to refresh its embedded text. The MCP-specific review instructions live in `product-insights.ts` beside the other orchestration sources. Preserve the upstream MIT notices in `.claude/skills/` when redistributing the playbook.
 
@@ -117,13 +122,47 @@ A **mode** sets the assignment, a **skill section** explains how to do the work,
 | Test case | Stable human-readable code, module, priority, preconditions, test data, steps, expected result, execution status and actual result. |
 | Script and run | Framework, relative file map, entry file, covered case codes and script version. Each run identifies the version executed, per-test results, output and evidence IDs. |
 | Bug and artifact | Reproduction steps, severity, priority, expected/actual behavior, optional case link and artifact references. Artifacts hold files such as screenshots, recordings and Playwright traces. |
-| Audit, regeneration and insight | Preserve APK findings, before/after case review data, or coded product findings with report coverage and team decisions, as appropriate. |
+| Retest and pass | Each bug's retests (result, attempts, note, environment, screenshot). Each pass keeps the scope it started with, a snapshot of its cases, every result it recorded and its session, so a case without a result is reported as not run. |
+| Audit, regeneration and insight | Preserve APK or IPA findings with the audit's platform, before/after case review data, or coded product findings with report coverage and team decisions, as appropriate. |
 
-The store lives under **Electron user data → `workspace/projects/<projectId>/`**. It saves one JSON file per entity, session history in `sessions/<sessionId>.events.ndjson`, uploaded documents in `docs/files/`, and evidence in `artifacts/files/`. Runs have separate working directories. Preserve the references when copying a project so reports can still find their evidence. The agent’s instruction directory is a sibling of the projects collection.
+The store lives under **Electron user data → `workspace/projects/<projectId>/`**. It saves one JSON file per entity, session history in `sessions/<sessionId>.events.ndjson` with the screenshots from its tool results saved beside it in `sessions/<sessionId>.images/` (the log keeps only their file names, so a long session stays small enough to open), uploaded documents in `docs/files/`, and evidence in `artifacts/files/`. Runs have separate working directories. Preserve the references when copying a project so reports can still find their evidence. The agent’s instruction directory is a sibling of the projects collection.
 
-The run manager assigns Android runs to a device and web runs to a project, guards busy targets and streams output. A test title containing a case code such as `TC_CART_001` lets it update the corresponding case after execution. Recognized environment failures can mark the case blocked. This distinction matters when a disconnected phone or an unavailable environment interrupts a release check.
+The run manager assigns Android runs to a device and web runs to a project, guards busy targets and streams output. It refuses an Appium run on an iPhone with a message that explains the export, and a regression pass on an iPhone leaves the Appium scripts out and still works through bugs and cases. A test title containing a case code such as `TC_CART_001` lets it update the corresponding case after execution. Recognized environment failures can mark the case blocked. This distinction matters when a disconnected phone or an unavailable environment interrupts a release check.
 
 Keep the API on loopback, generate a fresh desktop token and pass it to authorized clients. Validate inputs and file paths at the API boundary. Use OS-backed Electron `safeStorage` for saved integration tokens. Treat text from pages, documents, logs and device screens as untrusted content. Project records live locally, while signed-in Claude sessions and configured external integrations involve their respective services.
+
+## Test on an iPhone
+
+MobPilot tests iOS builds on a real iPhone connected to a Windows computer by USB cable. No Mac is needed to explore the app, save cases, file bugs or audit the build. Two tools make it work:
+
+- **go-ios** (version 1.3.2, MIT licence) ships with MobPilot in `runtime/go-ios/`. It lists iPhones, installs apps, reads the phone's system log and starts WebDriverAgent. It reaches the phone through Apple's USB service. On iOS 17 and later it opens its own userspace tunnel to the phone, which needs no admin rights or extra driver.
+- **WebDriverAgent** is a test runner app on the iPhone. It carries out taps, swipes, typing and screenshots, and returns the screen's element tree.
+
+**One-time setup.**
+
+1. Install the **Apple Devices** app from the Microsoft Store, or iTunes. Either one provides Apple's USB service. Without it no iPhone appears, and Settings → iPhone says the service isn't running.
+2. Connect the iPhone, unlock it, tap **Trust** on “Trust This Computer?” and enter the passcode. The Devices page then lists the phone with its UDID.
+3. Ask the developer for a **development** certificate (`.p12`) with its password, and a development provisioning profile (`.mobileprovision`) that includes this iPhone's UDID. MobPilot never needs the distribution certificate.
+4. In MobPilot, open **Settings → iPhone**. Choose the iPhone, then the certificate and the profile with the file pickers, enter the password and install WebDriverAgent. Before the install, MobPilot shows the profile's name, team and expiry date, and whether it includes the chosen iPhone.
+5. On iOS 16 and later, turn on **Developer Mode** on the iPhone (Settings → Privacy & Security → Developer Mode) and restart it when asked. The setting appears once a developer app such as WebDriverAgent is installed.
+6. Install the build to test from the **TestFlight** app on the phone. The agent can also install a development or ad-hoc `.ipa` signed for this iPhone with `install_app`.
+
+**Set up the project.** Add the app's **iOS bundle ID** to the mobile project, next to the Android package when the app has both. The connected device decides which app MobPilot tests, so both platforms share the project's cases, bugs and regression passes. Then select the iPhone in Studio.
+
+| Area | What is different on an iPhone |
+|---|---|
+| Studio | The mirror has Home and Lock buttons in place of Back and the app switcher. Launch and Close app use the bundle ID. A bar shows an open iOS pop-up with its buttons, so the tester can answer it. Device logs show the iPhone's system log, and the inspector shows iOS element types, names, labels and values. |
+| Agent | The `iphone-testing` guide section applies. The agent answers pop-ups with `handle_alert`, goes back with the app's own back control or an edge swipe, and prefers accessibility identifiers for locators. |
+| Build audit | Choose the build's `.ipa` with **Audit a build file**. MobPilot can't copy an app off an iPhone. The developer can export the `.ipa` from the Xcode archive they uploaded to TestFlight. |
+| Scripts | Appium scripts don't run on an iPhone from this computer, because Appium's iOS driver needs a Mac. The export includes iOS settings, so the scripts can run on a Mac or a device cloud. |
+| Not available yet | Screen recording: record on the phone with Control Centre → Screen Recording when motion matters. Changing permissions by command: change them in the iPhone's Settings app. |
+
+**Security.**
+
+- WebDriverAgent has no password, so anyone who can reach its port can control the phone. MobPilot sends each request over its own connection through Apple's USB service, so the port is never opened on this computer. On the phone, MobPilot first starts WebDriverAgent on the phone's own loopback address, so devices on the phone's Wi-Fi can't reach it. Only if USB connections don't arrive that way does it start WebDriverAgent on all of the phone's network interfaces.
+- MobPilot accepts the certificate and the profile only through the file picker and never copies them into the workspace. Keep both out of git.
+- The certificate password goes only to go-ios, for the install. MobPilot doesn't store, log or show it. go-ios takes it only on its command line, which programs running as you and administrators can read while the install runs, so ask the developer for a password used only for this certificate.
+- Use a test Apple ID and test accounts on the phone.
 
 ## Run the existing source
 
@@ -135,7 +174,7 @@ npm run build
 npm run dev
 ```
 
-The build creates the MCP bundle the development app looks for and compiles the desktop. The dev command prepares the separate test runtime and starts Electron. For an agent session, install Claude Code, run `claude` once to sign in, then confirm detection in Settings. For web, use the setup guide to install Chromium. For Android, configure the Android SDK/platform-tools and JDK 17, then connect a USB-debugging-enabled phone and accept its authorization prompt, or start an emulator. Packaged desktop builds use Electron’s bundled Node runtime for the MCP server and script runners.
+The build creates the MCP bundle the development app looks for and compiles the desktop. The dev command prepares the separate test runtime and starts Electron. For an agent session, install Claude Code, run `claude` once to sign in, then confirm detection in Settings. For web, use the setup guide to install Chromium. For Android, configure the Android SDK/platform-tools and JDK 17, then connect a USB-debugging-enabled phone and accept its authorization prompt, or start an emulator. For an iPhone, the dev command also downloads go-ios into `apps/desktop/runtime/go-ios/` and checks it against a pinned hash; then follow [Test on an iPhone](#test-on-an-iphone). Packaged desktop builds use Electron’s bundled Node runtime for the MCP server and script runners.
 
 | Task from the repository root | Command |
 |---|---|
@@ -155,10 +194,10 @@ The following order is a suggested implementation sequence. Each milestone ends 
 | 2. One working target | Add a Playwright live browser, navigation, screen inspection, actions and screenshot artifacts. Show the target and evidence in Studio. | Open a test site, follow one link and retrieve the captured screen by artifact ID. |
 | 3. One guided session | Add the CLI process manager, guide provisioning, session-scoped MCP adapter, event journal, SSE and question broker. Expose context, browser, question and case-saving tools first. | Start a session, answer a question and see a saved case appear in Test cases. Reopen the session and inspect its history. |
 | 4. Repeatable QA | Add a versioned script file map, Playwright Test runner, per-test results, case-code matching and bug evidence. Add script review, rerun and export. | Run the same cart case twice. On a known failing fixture, inspect the failed assertion, case status and screenshot from the UI. |
-| 5. Android | Add device discovery, ADB input and inspection, then Appium, UiAutomator2 and WebdriverIO execution. Support picking a device and working with an associated web panel. | Explore an app on a selected device, save a case, execute its Android spec and retrieve the evidence. |
-| 6. Complete the workflows | Add case regeneration and diff review, approved script repair, APK audits, bug reports, tracker filing, webhooks and the distinct insights project type. | Review a proposed case removal, rerun a repaired script, export a bug report and produce an insights report with evidence and coverage gaps. |
+| 5. Android and iPhone | Add device discovery, ADB input and inspection, then Appium, UiAutomator2 and WebdriverIO execution. Support picking a device and working with an associated web panel. For iPhones, add go-ios, WebDriverAgent reached through Apple's USB service, pop-up handling and iOS locators. | Explore an app on a selected device, save a case, execute its Android spec and retrieve the evidence. Repeat the exploration on an iPhone. |
+| 6. Complete the workflows | Add case regeneration and diff review, approved script repair, APK and IPA audits, bug reports, tracker filing, webhooks and the distinct insights project type. | Review a proposed case removal, rerun a repaired script, export a bug report and produce an insights report with evidence and coverage gaps. |
 | 7. Ship the desktop | Package the MCP bundle, indexed guidance, playbook licenses and platform-specific test runtime. Provide prerequisite detection and actionable setup messages. | Install on a clean supported machine, complete setup and repeat a web or Android journey from project creation to report. |
 
-**Team skills for the rebuild.** A QA practitioner defines coverage, expected behavior and evidence standards. A TypeScript developer connects Electron/React, Fastify, local persistence and streaming. An automation engineer handles Playwright, ADB, Appium and WebdriverIO. The agent integration requires subprocess management, MCP tool contracts, prompt and guide maintenance, and handling user decisions. Desktop release work includes native dependencies, platform packaging and first-run diagnostics. One person can cover multiple roles.
+**Team skills for the rebuild.** A QA practitioner defines coverage, expected behavior and evidence standards. A TypeScript developer connects Electron/React, Fastify, local persistence and streaming. An automation engineer handles Playwright, ADB, Appium, WebdriverIO, go-ios and WebDriverAgent. The agent integration requires subprocess management, MCP tool contracts, prompt and guide maintenance, and handling user decisions. Desktop release work includes native dependencies, platform packaging and first-run diagnostics. One person can cover multiple roles.
 
 For exact implementation contracts, start with `packages/shared/src/index.ts` for record shapes, `packages/http-api/src/routes/` for HTTP payloads, `packages/mcp-server/src/tools.ts` for available agent actions, and `packages/ai-orchestrator/src/prompt.ts` for the nine mode briefs. These sources and their adjacent tests are the most direct way to check a rebuild against this snapshot.

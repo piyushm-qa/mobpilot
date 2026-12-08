@@ -1,11 +1,11 @@
-import { appendFile, mkdir, readFile, copyFile, writeFile, stat } from 'node:fs/promises';
-import { basename, extname, join } from 'node:path';
+import { appendFile, mkdir, open, readFile, copyFile, writeFile, stat, rm, type FileHandle } from 'node:fs/promises';
+import { basename, dirname, extname, join } from 'node:path';
 import type {
   Artifact, ArtifactKind, Bug, BuildAudit, DocKind, Project, ProjectDoc, ProjectInput, Run, Script,
-  Session, StoredEvent, AgentEvent, TestCase, TestCaseRegeneration, Insight, InsightReport,
+  Session, StoredEvent, AgentEvent, TestCase, TestCaseRegeneration, Insight, InsightReport, PassCaseResult, PassItem, TestPass, ToolImage,
 } from '@mobpilot/shared';
-import { newId, NotFoundError, safeSegment } from './ids';
-import { KeyedLock, readAllJson, readJson, removePath, writeJson } from './json-file';
+import { InvalidSegmentError, newId, NotFoundError, safeSegment } from './ids';
+import { KeyedLock, readAllJson, readJson, removePath, renameWithRetry, writeJson } from './json-file';
 
 type Entity = { id: string; projectId: string; createdAt?: string; startedAt?: string; updatedAt?: string };
 
@@ -71,7 +71,9 @@ class Collection<T extends Entity> {
  *     project.json
  *     docs/<docId>.json, docs/files/<docId>-<name>
  *     sessions/<sessionId>.json, sessions/<sessionId>.events.ndjson
+ *     sessions/<sessionId>.images/<seq>-<n>.<ext> (tool-result screenshots, kept out of the log)
  *     testcases/ bugs/ scripts/ runs/ artifacts/ (one JSON per entity)
+ *     passes/<passId>.json, passes/<passId>.items.ndjson, passes/<passId>.results.ndjson
  *     artifacts/files/<file>
  */
 export class Store {
@@ -89,6 +91,8 @@ export class Store {
   /** Product insights reviews: the findings, and the report around them (one document, id "report"). */
   readonly insights: Collection<Insight>;
   readonly insightReports: Collection<InsightReport>;
+  /** Retest and regression passes: a small header each; its cases and results are NDJSON files beside it. */
+  readonly passes: Collection<TestPass>;
   private readonly seqs = new Map<string, number>();
 
   constructor(readonly root: string) {
@@ -103,6 +107,7 @@ export class Store {
     this.regenerations = new Collection(this, 'regenerations', 'test-case regeneration');
     this.insights = new Collection(this, 'insights', 'finding');
     this.insightReports = new Collection(this, 'insight-report', 'insights report');
+    this.passes = new Collection(this, 'passes', 'test pass');
   }
 
   projectDir(projectId: string): string {
@@ -171,16 +176,49 @@ export class Store {
     return join(this.projectDir(projectId), 'sessions', `${safeSegment(sessionId)}.events.ndjson`);
   }
 
+  private imagesDir(projectId: string, sessionId: string): string {
+    return join(this.projectDir(projectId), 'sessions', `${safeSegment(sessionId)}.images`);
+  }
+
+  /** Path of a screenshot saved from a session's tool result. Only names the store writes itself are accepted. */
+  sessionImagePath(projectId: string, sessionId: string, name: string): string {
+    if (!IMAGE_NAME.test(name)) throw new InvalidSegmentError(name);
+    return join(this.imagesDir(projectId, sessionId), name);
+  }
+
+  /**
+   * Saves a tool result's pictures as files and returns the event with references in place of the data.
+   * A long test session takes thousands of screenshots: kept inline they made one log over 500 MB, too large to read.
+   */
+  private async saveImages(projectId: string, sessionId: string, event: StoredEvent): Promise<StoredEvent> {
+    if (event.kind !== 'tool_result' || !event.images?.some((i) => i.data !== undefined)) return event;
+    const kept: ToolImage[] = [];
+    for (const [i, img] of event.images.entries()) {
+      if (img.data === undefined) { if (img.file) kept.push(img); continue; }
+      // Types an <img> shows without running anything; others (SVG can carry script) are not kept.
+      const ext = IMAGE_EXT[img.mimeType];
+      if (!ext) continue;
+      const file = `${event.seq}-${i}.${ext}`;
+      const path = this.sessionImagePath(projectId, sessionId, file);
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, Buffer.from(img.data, 'base64'));
+      kept.push({ mimeType: img.mimeType, file });
+    }
+    const { images: _inline, ...rest } = event;
+    return (kept.length ? { ...rest, images: kept } : rest) as StoredEvent;
+  }
+
   /** Appends an event; streaming text deltas are not persisted (the final text is). */
   async appendEvent(projectId: string, sessionId: string, event: AgentEvent): Promise<StoredEvent> {
     const key = `${projectId}/${sessionId}`;
     let seq = this.seqs.get(key);
     if (seq === undefined) seq = (await this.readEvents(projectId, sessionId)).length;
-    const stored = { ...event, seq, ts: now() } as StoredEvent;
+    let stored = { ...event, seq, ts: now() } as StoredEvent;
     // Deltas are transient (never persisted), so they must not consume a seq:
     // persisted seqs stay dense and survive a restart (seq = line count).
     if (event.kind === 'text_delta') return stored;
     this.seqs.set(key, seq + 1);
+    stored = await this.saveImages(projectId, sessionId, stored);
     {
       await this.lock.run(`events/${key}`, async () => {
         const file = this.eventsFile(projectId, sessionId);
@@ -191,26 +229,99 @@ export class Store {
     return stored;
   }
 
+  /** A session's events, read line by line: a long session's log can be larger than one string may hold. */
   async readEvents(projectId: string, sessionId: string): Promise<StoredEvent[]> {
-    let raw: string;
+    const events: StoredEvent[] = [];
+    let inline = false;
+    await forEachLine(this.eventsFile(projectId, sessionId), (line) => {
+      if (inline || !line.trim()) return;
+      let e: StoredEvent;
+      try { e = JSON.parse(line) as StoredEvent; } catch { return; /* skip torn line */ }
+      // A log written before screenshots were saved as files: stop holding its pictures in memory.
+      if (hasInlineImages(e)) { inline = true; events.length = 0; return; }
+      events.push(e);
+    });
+    if (!inline) return events;
+    return this.lock.run(`events/${projectId}/${sessionId}`, () => this.moveInlineImages(projectId, sessionId));
+  }
+
+  /**
+   * Rewrites an older session log once, moving its inline screenshots to files. Every line and
+   * seq stays, so numbering continues where it was. Runs under the log's lock, so no append interleaves.
+   */
+  private async moveInlineImages(projectId: string, sessionId: string): Promise<StoredEvent[]> {
+    const file = this.eventsFile(projectId, sessionId);
+    const events: StoredEvent[] = [];
+    const lines: string[] = [];
+    let moved = false;
+    await forEachLine(file, async (line) => {
+      if (!line.trim()) return;
+      let e: StoredEvent | undefined;
+      try { e = JSON.parse(line) as StoredEvent; } catch { /* a torn line is kept as it is and skipped on read */ }
+      if (e && hasInlineImages(e)) {
+        e = await this.saveImages(projectId, sessionId, e);
+        line = JSON.stringify(e);
+        moved = true;
+      }
+      if (e) events.push(e);
+      lines.push(line);
+    });
+    if (!moved) return events; // another reader moved them first
+    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
     try {
-      raw = await readFile(this.eventsFile(projectId, sessionId), 'utf8');
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
-      throw e;
+      await writeFile(tmp, lines.map((l) => `${l}\n`).join(''), 'utf8');
+      await renameWithRetry(tmp, file);
+    } catch {
+      // The screenshots are saved and these events point at them; the log is rewritten on the next read.
+      await rm(tmp, { force: true }).catch(() => undefined);
     }
-    const out: StoredEvent[] = [];
-    for (const line of raw.split('\n')) {
-      if (!line.trim()) continue;
-      try { out.push(JSON.parse(line) as StoredEvent); } catch { /* skip torn line */ }
-    }
-    return out;
+    return events;
   }
 
   async deleteSession(projectId: string, sessionId: string): Promise<void> {
     await this.sessions.remove(projectId, sessionId);
     await removePath(this.eventsFile(projectId, sessionId));
+    await removePath(this.imagesDir(projectId, sessionId));
     this.seqs.delete(`${projectId}/${sessionId}`);
+  }
+
+  // ─── Retest and regression passes ─────────────────────────────────────────
+  // Not .json, so the collection's list() never reads them: a full pass can hold thousands of cases.
+
+  private passFile(projectId: string, passId: string, part: 'items' | 'results'): string {
+    return join(this.projectDir(projectId), 'passes', `${safeSegment(passId)}.${part}.ndjson`);
+  }
+
+  /** Writes the cases a pass covers, once, when it starts. */
+  async writePassItems(projectId: string, passId: string, items: PassItem[]): Promise<void> {
+    const file = this.passFile(projectId, passId, 'items');
+    await mkdir(dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+    await writeFile(tmp, items.map((i) => `${JSON.stringify(i)}\n`).join(''), 'utf8');
+    await renameWithRetry(tmp, file);
+  }
+
+  async readPassItems(projectId: string, passId: string): Promise<PassItem[]> {
+    return readNdjson<PassItem>(this.passFile(projectId, passId, 'items'));
+  }
+
+  /** Appends one case result. Results are never rewritten: the newest result of a case counts. */
+  async appendPassResult(projectId: string, passId: string, result: PassCaseResult): Promise<void> {
+    await this.lock.run(`pass-results/${projectId}/${passId}`, async () => {
+      const file = this.passFile(projectId, passId, 'results');
+      await mkdir(dirname(file), { recursive: true });
+      await appendFile(file, `${JSON.stringify(result)}\n`, 'utf8');
+    });
+  }
+
+  async readPassResults(projectId: string, passId: string): Promise<PassCaseResult[]> {
+    return readNdjson<PassCaseResult>(this.passFile(projectId, passId, 'results'));
+  }
+
+  async deletePass(projectId: string, passId: string): Promise<void> {
+    await this.passes.remove(projectId, passId);
+    await rm(this.passFile(projectId, passId, 'items'), { force: true });
+    await rm(this.passFile(projectId, passId, 'results'), { force: true });
   }
 
   // ─── Artifacts ────────────────────────────────────────────────────────────
@@ -316,6 +427,67 @@ export class Store {
   async writeSettings(value: unknown): Promise<void> {
     await writeJson(join(this.root, 'settings.json'), value);
   }
+}
+
+/** One JSON value per line. A missing file is empty; a torn last line (a crash mid-append) is skipped. */
+/** Screenshot types a session keeps, by file extension. */
+const IMAGE_EXT: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' };
+/** `<seq>-<index>.<ext>`: the only names saveImages writes, so a request can never point elsewhere. */
+const IMAGE_NAME = /^\d{1,9}-\d{1,3}\.(png|jpg|webp|gif)$/;
+
+const hasInlineImages = (e: StoredEvent): boolean =>
+  e.kind === 'tool_result' && !!e.images?.some((i) => typeof i.data === 'string');
+
+/**
+ * Calls `onLine` for each line of a file, reading 1 MB at a time, so a file larger than the
+ * biggest possible string can still be read. Splitting on the newline byte never cuts a UTF-8 character.
+ */
+async function forEachLine(file: string, onLine: (line: string) => void | Promise<void>): Promise<void> {
+  let fh: FileHandle;
+  try {
+    fh = await open(file, 'r');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw e;
+  }
+  try {
+    const buf = Buffer.allocUnsafe(1024 * 1024);
+    let partial: Buffer[] = [];
+    for (;;) {
+      const { bytesRead } = await fh.read(buf, 0, buf.length, null);
+      if (bytesRead === 0) break;
+      const chunk = buf.subarray(0, bytesRead);
+      let start = 0;
+      for (let nl = chunk.indexOf(10); nl !== -1; nl = chunk.indexOf(10, start)) {
+        partial.push(chunk.subarray(start, nl));
+        const line = Buffer.concat(partial).toString('utf8');
+        partial = [];
+        start = nl + 1;
+        await onLine(line);
+      }
+      // The buffer is reused by the next read, so keep a copy of the unfinished line.
+      if (start < chunk.length) partial.push(Buffer.from(chunk.subarray(start)));
+    }
+    if (partial.length) await onLine(Buffer.concat(partial).toString('utf8'));
+  } finally {
+    await fh.close();
+  }
+}
+
+async function readNdjson<T>(file: string): Promise<T[]> {
+  let raw: string;
+  try {
+    raw = await readFile(file, 'utf8');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw e;
+  }
+  const out: T[] = [];
+  for (const line of raw.split('\n')) {
+    if (!line.trim()) continue;
+    try { out.push(JSON.parse(line) as T); } catch { /* torn line */ }
+  }
+  return out;
 }
 
 async function readAllJsonDirs(dir: string): Promise<string[]> {

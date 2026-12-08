@@ -69,15 +69,15 @@ function AgentsMenu({ list, currentId, latest, onPick, onStudio }: { list: Sessi
   return (
     <div ref={ref} className="relative shrink-0">
       <button type="button" onClick={() => setOpen((o) => !o)} aria-haspopup="true" aria-expanded={open} title="Show the agents"
-        className={cx('inline-flex h-7 items-center gap-2 rounded-full border px-2.5 text-[12px] font-medium transition-colors',
+        className={cx('inline-flex h-7 items-center gap-2 rounded-full border px-2.5 text-caption font-medium transition-colors',
           open ? 'border-line-strong bg-surface-3 text-fg' : 'border-line bg-surface-2 text-fg-2 hover:bg-surface-3 hover:text-fg')}>
         <StatusDot tone={tone} pulse={pulse} />
         {count} {count === 1 ? 'agent' : 'agents'}
       </button>
       {open && (
-        <div role="menu" aria-label="Agents" className="absolute bottom-full left-0 z-30 mb-2 w-[380px] max-w-[calc(100vw-32px)] rounded-xl border border-line bg-surface-2 p-1 text-[12.5px] shadow-xl">
-          <div className="flex items-center justify-between px-2.5 pt-1.5 pb-1 text-[11.5px] text-fg-3">
-            <span className="font-medium uppercase tracking-wide">Agents</span>
+        <div role="menu" aria-label="Agents" className="absolute bottom-full left-0 z-30 mb-2 w-[380px] max-w-[calc(100vw-32px)] rounded-tile border border-line bg-surface-2 p-1 text-label shadow-xl">
+          <div className="flex items-center justify-between px-2.5 pt-1.5 pb-1 text-caption text-fg-3">
+            <span className="font-bold">Agents</span>
             <span>{count} working · {list.length} in this project</span>
           </div>
           <div className="max-h-[320px] overflow-y-auto">
@@ -85,12 +85,12 @@ function AgentsMenu({ list, currentId, latest, onPick, onStudio }: { list: Sessi
             {list.map((s) => (
               <button key={s.id} type="button" role="menuitemradio" aria-checked={s.id === currentId}
                 onClick={() => { onPick(s.id); setOpen(false); }}
-                className={cx('flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors', s.id === currentId ? 'bg-surface-3' : 'hover:bg-surface-3')}>
+                className={cx('flex w-full items-start gap-2.5 rounded-control px-2.5 py-2 text-left transition-colors', s.id === currentId ? 'bg-surface-3' : 'hover:bg-surface-3')}>
                 <span className="mt-1.5"><StatusDot tone={SESSION_STATUS_TONE[s.status]} pulse={s.status === 'running' || s.status === 'waiting'} /></span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-medium" title={s.title}>{s.title}</span>
-                  <span className="block text-[11.5px] text-fg-3">{SESSION_STATUS_LABEL[s.status]} · {timeAgo(s.updatedAt)}</span>
-                  {s.id === currentId && latest && <span className="mt-0.5 line-clamp-2 block text-[11.5px] text-fg-2">{latest}</span>}
+                  <span className="block text-caption text-fg-3">{SESSION_STATUS_LABEL[s.status]} · {timeAgo(s.updatedAt)}</span>
+                  {s.id === currentId && latest && <span className="mt-0.5 line-clamp-2 block text-caption text-fg-2">{latest}</span>}
                 </span>
                 {s.id === currentId && <Check size={14} className="mt-1 shrink-0 text-accent" />}
               </button>
@@ -99,12 +99,12 @@ function AgentsMenu({ list, currentId, latest, onPick, onStudio }: { list: Sessi
           <div className="mt-1 border-t border-line px-1 pt-1">
             {currentId && (
               <button type="button" onClick={() => { setOpen(false); onStudio(currentId); }}
-                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-fg-2 hover:bg-surface-3 hover:text-fg">
+                className="flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-fg-2 hover:bg-surface-3 hover:text-fg">
                 <ArrowRight size={13} /> Open this conversation in Studio
               </button>
             )}
             <button type="button" onClick={() => { setOpen(false); onStudio(); }}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-fg-2 hover:bg-surface-3 hover:text-fg">
+              className="flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-fg-2 hover:bg-surface-3 hover:text-fg">
               <ArrowRight size={13} /> Start or manage agents in Studio
             </button>
           </div>
@@ -140,7 +140,7 @@ export function AgentConsole({ project, prefer, onOpenStudio }: { project: Proje
         <Composer key={current.id} bare projectId={project.id} sessionId={current.id} status={status} placeholder={placeholder}
           toolbar={agents} onSent={() => invalidate(keys.sessions(project.id))} />
       ) : (
-        <div className="flex items-center gap-2.5 text-[12.5px]">
+        <div className="flex items-center gap-2.5 text-label">
           {agents}
           <span className="min-w-0 flex-1 truncate text-fg-3">{sessions.loading ? 'Loading sessions…' : 'No agent session yet. Generate test cases, or start one in Studio.'}</span>
         </div>

@@ -25,6 +25,7 @@ import {
   IMAGE_TYPES,
   multerInterceptorConfigProfilePicture,
 } from "@/utils/multerConfig";
+import { PROFILE_PICTURE_MAX_MB, profilePictureLimiter, requireUploadSize } from "@/middlewares/uploadGuards";
 
 const router: Router = express.Router();
 
@@ -61,12 +62,15 @@ router.put(
   updateProfileAdmin
 );
 
+// The permission check runs before anything is uploaded or buffered (storage-and-uploads.md:313-317).
 router.put(
   "/update-profile-picture/:userId",
   authMiddleware,
-  multerInterceptorConfigProfilePicture(IMAGE_TYPES, 10), // 10MB max file size for profile pictures
   checkPermissions("user_management", ["update"]),
   validationMiddleware(UserByIdSchema, "params"),
+  profilePictureLimiter(),
+  requireUploadSize(PROFILE_PICTURE_MAX_MB * 1024 * 1024),
+  multerInterceptorConfigProfilePicture(IMAGE_TYPES, PROFILE_PICTURE_MAX_MB),
   validationMiddleware(UpdateProfilePictureSchema),
   updateProfilePictureAdmin
 );

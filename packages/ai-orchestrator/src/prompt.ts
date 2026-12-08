@@ -1,4 +1,4 @@
-import { projectUrlName, projectUrls, type Project, type ProjectDoc, type SessionMode } from '@mobpilot/shared';
+import { appIds, projectUrlName, projectUrls, type DevicePlatform, type Project, type ProjectDoc, type SessionMode } from '@mobpilot/shared';
 
 export interface PromptContext {
   project: Project;
@@ -7,10 +7,12 @@ export interface PromptContext {
   /** What the user typed as the goal (may be empty for kickoff). */
   goal: string;
   deviceId?: string;
+  /** The selected device's platform: it decides which app ID (Android package or iOS bundle ID) is under test. */
+  devicePlatform?: DevicePlatform;
   /** For heal mode: the script + failing run. */
   scriptId?: string;
   runId?: string;
-  /** 'web': an Android project tested on its web URLs only, without a device. */
+  /** 'web': a mobile project tested on its web URLs only, without a device. */
   target?: 'web';
 }
 
@@ -54,6 +56,18 @@ const MODE_BRIEF: Record<SessionMode, string> = {
     'cookies and headers. Test accounts and dummy data only, nothing destructive. Post your plan in the chat first. ' +
     'Save the checks as Security test cases, record each result, and report a bug only with proof seen twice; ' +
     'list anything unproven as a candidate. Finish with a table: check, result.',
+  retest:
+    'RETEST BUGS. The developers say the bugs below are fixed. Read the retest-and-regression section of the MobPilot guide ' +
+    'first and follow it. Retest only these bugs: do not explore, write test cases or scripts, or retest other bugs. ' +
+    'For each one: get_bugs, look at its original screenshot, reproduce its preconditions and data, follow its steps ' +
+    'exactly as reported, and record the outcome with record_retest (fixed, still failing or blocked) while the screen ' +
+    'shows it. A new problem found on the way is a new bug (report_bug). Finish with a table: bug (its title, not its id), result, attempts, note.',
+  regression:
+    'REGRESSION PASS. Read the retest-and-regression section of the MobPilot guide first and follow it. Re-run what ' +
+    'exists: call next_regression_batch and work through what it gives you (open bugs first, then automation scripts, ' +
+    'then the test cases exactly as written, Critical first), recording every result, until it says the pass is ' +
+    'complete. Do not explore or write new test cases. Post a progress line after each module. Finish with a table ' +
+    'per module (passed, failed, blocked, not run), the regressions, and the bugs fixed, still failing and new.',
   regenerate:
     'REGENERATE TEST CASES. The old test cases in scope (below) were deleted when I clicked Regenerate. Write a complete ' +
     'new set from the current documents, project instructions and app (follow "Regenerating test cases" in the ' +
@@ -67,17 +81,28 @@ function clip(text: string, max: number, rest: string): string {
   return text.length <= max ? text : `${text.slice(0, max).trimEnd()}… (truncated — ${rest})`;
 }
 
+/** The app under test, for the device's platform; both app IDs when no device is selected yet. */
+function mobileApp(p: Project, platform?: DevicePlatform): string {
+  if (platform === 'ios') return `iPhone app ${p.iosBundleId ?? '(iOS bundle ID not set — ask me)'}`;
+  if (platform === 'android') return `Android app ${p.appPackage ?? '(Android package not set — ask me)'}`;
+  const ids = [p.appPackage && `Android ${p.appPackage}`, p.iosBundleId && `iOS ${p.iosBundleId}`].filter(Boolean);
+  return ids.length ? `Mobile app (${ids.join(', ')})` : 'Mobile app (app ID not set — ask me)';
+}
+
 /** The first user message of a session: compact context + the mode brief + the goal. */
 export function buildRunPrompt(c: PromptContext): string {
   const p = c.project;
   const urls = projectUrls(p);
   const urlList = urls.map((u) => `${projectUrlName(u)} ${u.url}`).join('; ');
+  // Retests and regression passes re-check what exists: they never write cases.
+  const rechecks = c.mode === 'retest' || c.mode === 'regression';
   const target = p.platform === 'android' && c.target === 'web'
-    ? `WEB ONLY this session (no Android device): ${urlList || '(no web URL set — ask me)'}. Test these with the web_* tools; `
-      + `do not use the Android tools and do not ask me to connect a device. The Android app ${p.appPackage ?? ''} is the same product on the same backend: `
-      + 'write web cases (module by module, as usual) and note in your summary which checks also need the app later.'
+    ? `WEB ONLY this session (no device): ${urlList || '(no web URL set — ask me)'}. Test these with the web_* tools; `
+      + `do not use the device tools and do not ask me to connect a device. The app (${appIds(p).join(', ')}) is the same product on the same backend: `
+      + (rechecks ? 'note in your summary what still needs checking in the app.' : 'write web cases (module by module, as usual) and note in your summary which checks also need the app later.')
     : p.platform === 'android'
-    ? `Android app ${p.appPackage ?? '(package not set — ask me)'}${c.deviceId ? ` on device ${c.deviceId}` : ' (no device selected — ask me to connect one)'}`
+    ? `${mobileApp(p, c.deviceId ? c.devicePlatform ?? 'android' : undefined)}${c.deviceId ? ` on ${c.devicePlatform === 'ios' ? 'iPhone' : 'device'} ${c.deviceId}` : ' (no device selected — ask me to connect one)'}`
+      + (c.deviceId && c.devicePlatform === 'ios' ? ' (an iPhone: read the iphone-testing section of the MobPilot guide before acting)' : '')
       + (urls.length ? ` + web: ${urlList} (same backend — test the app and the web side together; see "App + web panel" in the mobpilot-qa-workflow section; the browser opens the first URL, web_goto opens the others)` : '')
     : `Website ${p.startUrl ?? '(URL not set — ask me)'}${urls.length > 1 ? ` (other URLs: ${urls.slice(1).map((u) => `${projectUrlName(u)} ${u.url}`).join('; ')})` : ''}`;
   const docs = c.docs.length

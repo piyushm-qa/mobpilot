@@ -10,18 +10,21 @@
 <!-- Cloud API base URL. Change per environment. The CSP connect-src below must list the same origin. -->
 <meta name="mobpilot-api" content="http://localhost:8787">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src http://localhost:8787; form-action 'none'; base-uri 'none'; object-src 'none'">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%235b4bf0'/%3E%3Cpath d='M9 22 23 9l-4 15-4-5z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 242 264' width='242' height='264'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='264' gradientUnits='userSpaceOnUse'%3E%3Cstop offset='0' stop-color='%23A156FF'/%3E%3Cstop offset='.485' stop-color='%235000B1'/%3E%3Cstop offset='1' stop-color='%2322004B'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath fill='url(%23g)' d='M136.75 4.22L226.25 55.89A31.5 31.5 0 0 1 242 83.17L242 180.83A31.5 31.5 0 0 1 226.25 208.11L136.75 259.78A31.5 31.5 0 0 1 105.25 259.78L15.75 208.11A31.5 31.5 0 0 1 0 180.83L0 83.17A31.5 31.5 0 0 1 15.75 55.89L105.25 4.22A31.5 31.5 0 0 1 136.75 4.22Z'/%3E%3Cpath fill='%23FFFFFF' d='M18.5 76L121 135.18L223.5 76L223.5 196.5L176.75 223.49L176.75 150L121 182.19L65.25 150L65.25 223.49L18.5 196.5Z'/%3E%3C/svg%3E">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@600;700&family=Inter:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500&display=swap">
 <link rel="stylesheet" href="assets/auth.css">
+<link rel="stylesheet" href="assets/mp-loader.css">
 <script src="assets/auth.js" defer></script>
+<script type="module" src="assets/logo3d.js"></script>
 </head>
 <body data-page="account">
 <svg class="sprite" width="0" height="0" aria-hidden="true">
   <defs>
-    <linearGradient id="mpg" x1="0.1" y1="0" x2="0.9" y2="1"><stop offset="0" stop-color="#8f7bff"/><stop offset="0.55" stop-color="#5b6cff"/><stop offset="1" stop-color="#1fc8e6"/></linearGradient>
-    <symbol id="logo" viewBox="0 0 512 512"><rect x="24" y="24" width="464" height="464" rx="116" fill="url(#mpg)"/><circle cx="256" cy="262" r="148" fill="none" stroke="#fff" stroke-opacity="0.28" stroke-width="16"/><g transform="rotate(38 256 262)"><path d="M256 128 L346 372 L256 320 L166 372 Z" fill="#fff" stroke="#fff" stroke-width="26" stroke-linejoin="round"/><path d="M256 128 L256 320 L166 372 Z" fill="#c9d4ff" opacity="0.55"/></g><circle cx="361" cy="367" r="21" fill="#fff"/></symbol>
+    <linearGradient id="mpg" x1="0" y1="0" x2="0" y2="264" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#a156ff"/><stop offset=".485" stop-color="#5000b1"/><stop offset="1" stop-color="#22004b"/></linearGradient>
+    <symbol id="logo" viewBox="-11 0 264 264"><path fill="url(#mpg)" d="M136.75 4.22L226.25 55.89A31.5 31.5 0 0 1 242 83.17L242 180.83A31.5 31.5 0 0 1 226.25 208.11L136.75 259.78A31.5 31.5 0 0 1 105.25 259.78L15.75 208.11A31.5 31.5 0 0 1 0 180.83L0 83.17A31.5 31.5 0 0 1 15.75 55.89L105.25 4.22A31.5 31.5 0 0 1 136.75 4.22Z"/><path fill="#fff" d="M18.5 76L121 135.18L223.5 76L223.5 196.5L176.75 223.49L176.75 150L121 182.19L65.25 150L65.25 223.49L18.5 196.5Z"/></symbol><symbol id="wordmark" viewBox="52.3333 0 137 44"><path transform="translate(52.3333)" d="M2.242 34v-23.039h3.899l7.617 15.297 7.617-15.297h3.906v23.039h-4.062v-13.758l-6.688 13.758h-1.539l-6.687-13.758v13.758zM36.736 34.477q-2.61 0-4.578-1.164-1.969-1.172-3.063-3.227-1.094-2.055-1.094-4.727 0-2.703 1.117-4.757 1.125-2.055 3.086-3.204 1.969-1.156 4.532-1.156 2.609 0 4.586 1.172 1.976 1.164 3.078 3.219 1.101 2.055 1.101 4.726 0 2.688-1.109 4.743-1.109 2.054-3.086 3.218-1.977 1.157-4.57 1.157zM36.736 30.414q2.093 0 3.125-1.414 1.039-1.414 1.039-3.641 0-2.304-1.055-3.679-1.047-1.375-3.109-1.375-1.422 0-2.336 .64-.914 .641-1.352 1.782-.437 1.132-.437 2.632 0 2.321 1.047 3.688 1.046 1.367 3.078 1.367zM56.703 34.477q-2.578 0-4.305-1.196-1.726-1.203-2.601-3.265-.868-2.063-.868-4.657 0-2.593 .86-4.656 .867-2.062 2.547-3.258 1.679-1.203 4.14-1.203 2.485 0 4.321 1.188 1.843 1.179 2.859 3.234 1.016 2.055 1.016 4.695 0 2.594-1 4.657-1 2.062-2.797 3.265-1.789 1.196-4.172 1.196zM48.195 34v-23.039h4.383v11.195h-.547v11.844zM56 30.609q1.406 0 2.304-.703 .899-.703 1.329-1.898 .429-1.195 .429-2.649 0-1.437-.445-2.625-.445-1.195-1.383-1.906-.937-.719-2.391-.719-1.367 0-2.21 .657-.836 .656-1.219 1.843-.383 1.18-.383 2.75 0 1.571 .383 2.758 .383 1.18 1.258 1.836 .875 .656 2.328 .656z" fill="#17132e"/><path transform="translate(118.3333)" d="M2.242 34v-23.039h9.727q.336 0 .898 .023 .571 .024 1.024 .102 2.062 .32 3.382 1.359 1.321 1.039 1.946 2.618 .625 1.578 .625 3.515 0 1.938-.633 3.516-.633 1.57-1.953 2.609-1.32 1.039-3.367 1.36-.453 .062-1.032 .101-.57 .031-.89 .031h-5.375v7.805zM6.594 22.125h5.179q.336 0 .735-.031 .406-.031 .742-.125 .875-.242 1.352-.805 .484-.57 .664-1.266 .187-.695 .187-1.32 0-.625-.187-1.32-.18-.695-.664-1.266-.477-.57-1.352-.804-.336-.102-.742-.133-.399-.032-.735-.032h-5.179zM22.563 14.32v-3.843h4.351v3.843zM22.563 34v-17.281h4.351v17.281zM31.235 34v-23.523h4.351v23.523zM47.36 34.477q-2.61 0-4.578-1.164-1.969-1.172-3.063-3.227-1.094-2.055-1.094-4.727 0-2.703 1.118-4.757 1.125-2.055 3.085-3.204 1.969-1.156 4.532-1.156 2.609 0 4.586 1.172 1.976 1.164 3.078 3.219 1.101 2.055 1.101 4.726 0 2.688-1.109 4.743-1.109 2.054-3.086 3.218-1.977 1.157-4.57 1.157zM47.36 30.414q2.093 0 3.125-1.414 1.039-1.414 1.039-3.641 0-2.304-1.055-3.679-1.047-1.375-3.109-1.375-1.422 0-2.336 .64-.914 .641-1.352 1.782-.437 1.132-.437 2.632 0 2.321 1.047 3.688 1.046 1.367 3.078 1.367zM69.217 34q-1.796 .336-3.515 .297-1.719-.039-3.07-.609-1.352-.571-2.055-1.829-.641-1.187-.672-2.406-.031-1.226-.031-2.781v-14.75h4.351v14.492q0 1.008 .024 1.82 .023 .805 .328 1.289 .578 .907 1.836 .993 1.265 .078 2.804-.133zM56.928 20.078v-3.359h12.289v3.359z" fill="#6a00f4"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-mail" viewBox="0 0 24 24"><path d="M4 6.5h16v11H4z M4.5 7l7.5 6 7.5-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4l9 16H3z M12 10v4 M12 17v.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
@@ -31,14 +34,29 @@
   <section class="panel">
     <div class="account">
       <div class="topbar">
-        <a class="brand" href="index.html"><svg aria-hidden="true"><use href="#logo"/></svg>MobPilot</a>
+        <a class="brand" href="index.html" aria-label="MobPilot"><svg aria-hidden="true"><use href="#logo"/></svg><svg class="wordmark" aria-hidden="true" viewBox="0 0 137 44"><use href="#wordmark"/></svg></a>
         <div class="actions">
           <button class="btn btn-quiet" type="button" id="logout">Sign out</button>
           <button class="btn btn-quiet" type="button" id="logout-all">Sign out of all devices</button>
         </div>
       </div>
       <div class="alert" id="page-alert" role="alert"></div>
-      <p class="loading" id="loading">Loading your account…</p>
+      <div class="page-loading" id="loading">
+        <div class="mp-loader" role="status">
+          <div class="mp-loader-view" aria-hidden="true"><div class="mp-loader-stage">
+            <div class="mp-loader-pedestal"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="mp-loader-spin">
+              <div class="mp-loader-face mp-loader-back"><i></i><i class="mp-loader-shade"></i><i class="mp-loader-sheen"></i></div>
+              <div class="mp-loader-sides"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+              <i class="mp-loader-floor"></i>
+              <div class="mp-loader-wall mp-loader-left"><i class="mp-loader-shade"></i></div>
+              <div class="mp-loader-wall mp-loader-right"><i class="mp-loader-shade"></i></div>
+              <div class="mp-loader-face mp-loader-front"><i></i><i class="mp-loader-shade"></i><i class="mp-loader-sheen"></i></div>
+            </div>
+          </div></div>
+          <p class="mp-loader-label">Loading your account…</p>
+        </div>
+      </div>
       <div id="content" hidden>
         <h1 id="hello" class="hello"></h1>
         <div class="alert info" id="verify-banner" hidden>
@@ -51,7 +69,19 @@
             <p class="lead" id="no-orgs">You're not in an organization yet. Create one to start your 14-day trial, or ask your admin for an invitation.</p>
             <ul class="orgs" id="org-list"></ul>
             <div class="setup" id="org-setup" role="status" aria-live="polite" hidden>
-              <span class="spinner" id="org-setup-spinner" aria-hidden="true"></span>
+              <div class="mp-loader" id="org-setup-spinner" aria-hidden="true">
+                <div class="mp-loader-view" aria-hidden="true"><div class="mp-loader-stage">
+                  <div class="mp-loader-pedestal"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                  <div class="mp-loader-spin">
+                    <div class="mp-loader-face mp-loader-back"><i></i><i class="mp-loader-shade"></i><i class="mp-loader-sheen"></i></div>
+                    <div class="mp-loader-sides"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                    <i class="mp-loader-floor"></i>
+                    <div class="mp-loader-wall mp-loader-left"><i class="mp-loader-shade"></i></div>
+                    <div class="mp-loader-wall mp-loader-right"><i class="mp-loader-shade"></i></div>
+                    <div class="mp-loader-face mp-loader-front"><i></i><i class="mp-loader-shade"></i><i class="mp-loader-sheen"></i></div>
+                  </div>
+                </div></div>
+              </div>
               <span id="org-setup-text"></span>
               <button class="btn-link" type="button" id="org-retry" hidden>Try again</button>
             </div>
@@ -59,7 +89,7 @@
               <div class="alert" id="org-alert" role="status"></div>
         <div class="field">
           <label for="name">New organization name</label>
-          <input id="name" name="name" type="text" autocomplete="organization" required aria-describedby="name-err" minlength="2" maxlength="80">
+          <input id="name" name="name" type="text" autocomplete="organization" required aria-describedby="name-err" minlength="2" maxlength="80" placeholder="Enter organization name">
           
           <span class="err" id="name-err" data-err-for="name" aria-live="polite"></span>
         </div>

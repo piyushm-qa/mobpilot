@@ -5,6 +5,7 @@ import {
   IMAGE_TYPES,
   multerInterceptorConfigProfilePicture,
 } from "@/utils/multerConfig";
+import { PROFILE_PICTURE_MAX_MB, profilePictureLimiter, requireUploadSize } from "@/middlewares/uploadGuards";
 import {
   deleteUserAccount,
   getUserDetails,
@@ -28,10 +29,13 @@ router.put(
   updateProfile
 );
 
-// // Update profile picture
+// Update profile picture. Order: member auth (router), rate limit, size check before buffering,
+// multer, validation, handler; the handler decodes the image (.claude/docs/storage-and-uploads.md:307-317).
 router.put(
   "/update-profile-picture",
-  multerInterceptorConfigProfilePicture(IMAGE_TYPES, 10), // 10MB max file size for profile pictures
+  profilePictureLimiter(),
+  requireUploadSize(PROFILE_PICTURE_MAX_MB * 1024 * 1024),
+  multerInterceptorConfigProfilePicture(IMAGE_TYPES, PROFILE_PICTURE_MAX_MB),
   validationMiddleware(UpdateProfilePictureSchema),
   updateProfilePicture
 );

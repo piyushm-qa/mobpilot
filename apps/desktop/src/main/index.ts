@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, safeStorage, shell } from 'electron';
 import { startServer, type MobPilotServer, type SecretCodec } from '@mobpilot/http-api';
 import { findClaudeBin } from '@mobpilot/doctor';
 import { PathGrants, allowPermission, canNavigate, canOpenExternal, canOpenPath, canOpenTrace, canShowItem } from './policy';
@@ -36,6 +36,8 @@ const runtimeDir = process.env['MOBPILOT_RUNTIME_DIR'] ?? resources('runtime');
 const mcpServerPath = process.env['MOBPILOT_MCP_PATH']
   ?? (isDev ? resolve(__dirname, '../../../../packages/mcp-server/dist/bundle.mjs') : join(process.resourcesPath, 'mcp-server', 'bundle.mjs'));
 const iconPath = isDev ? resolve(__dirname, '../../build/icon.png') : join(process.resourcesPath, 'icon.png');
+// The window icon in dark mode: the designer's white mark (the colour mark sinks into a dark title bar).
+const darkIconPath = isDev ? resolve(__dirname, '../../build/icon-dark.png') : join(process.resourcesPath, 'icon-dark.png');
 
 /** Electron's own binary doubles as Node for the MCP server, Appium and test runners. */
 const nodeEnv = { ELECTRON_RUN_AS_NODE: '1' };
@@ -102,8 +104,8 @@ function createWindow(): void {
     minWidth: 1100,
     minHeight: 700,
     title: 'MobPilot',
-    icon: existsSync(iconPath) ? iconPath : undefined,
-    backgroundColor: '#0b0c10',
+    icon: windowIcon(),
+    backgroundColor: windowBackground(),
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
@@ -127,6 +129,34 @@ function createWindow(): void {
   if (devUrl) void win.loadURL(devUrl);
   else void win.loadFile(join(__dirname, '../renderer/index.html'));
 }
+
+// ─── Theme ───────────────────────────────────────────────────────────────────
+// Windows draws the title bar (and native menus and dialogs) from nativeTheme, which otherwise
+// follows the OS dark mode. Light is the app's default; the renderer sends the theme picked in
+// Settings ('light' | 'dark' | 'system') when it starts and whenever it changes.
+nativeTheme.themeSource = 'light';
+function windowBackground(): string {
+  return nativeTheme.shouldUseDarkColors ? '#0e0b1e' : '#f7f6fb'; // --bg of each theme (index.css)
+}
+/** Colour mark on light, white mark on dark (falls back to the colour mark if the file is missing). */
+function windowIcon(): string | undefined {
+  const path = nativeTheme.shouldUseDarkColors && existsSync(darkIconPath) ? darkIconPath : iconPath;
+  return existsSync(path) ? path : undefined;
+}
+/** Background and title-bar icon follow the theme. setIcon exists on Windows and Linux only. */
+function applyThemeToWindow(): void {
+  if (!win || win.isDestroyed()) return;
+  win.setBackgroundColor(windowBackground());
+  const icon = windowIcon();
+  if (icon && process.platform !== 'darwin') win.setIcon(icon);
+}
+ipcMain.on('mobpilot:theme', (_e, source: unknown) => {
+  if (source !== 'light' && source !== 'dark' && source !== 'system') return;
+  nativeTheme.themeSource = source;
+  applyThemeToWindow();
+});
+// With "System", Windows switching between light and dark changes the theme without the renderer.
+nativeTheme.on('updated', applyThemeToWindow);
 
 // ─── IPC: only desktop-integration helpers; all data goes through the API ───
 ipcMain.on('mobpilot:config', (e) => {

@@ -33,13 +33,34 @@ describe('bug report', () => {
     expect(splitModule('No module here')).toEqual({ module: '—', title: 'No module here' });
   });
 
-  it('lays each bug out as Bug ID, Title, Priority, Steps, Expected, Actual, Evidence, in that order', async () => {
+  it('lays each bug out as Bug ID, Title, Priority, Status, Steps, Expected, Actual, Evidence, in that order', async () => {
     const html = await renderBugReportHtml(data([bug({ priority: 'High' })], []), async () => undefined);
     const sheet = html.slice(html.indexOf('<section class="bug"'));
     const rows = [...sheet.matchAll(/<th>([^<]+)<\/th>/g)].map((m) => m[1]);
-    expect(rows).toEqual(['Bug ID', 'Title', 'Priority', 'Steps to reproduce', 'Expected result', 'Actual result', 'Evidence']);
+    expect(rows).toEqual(['Bug ID', 'Title', 'Priority', 'Status', 'Steps to reproduce', 'Expected result', 'Actual result', 'Evidence']);
     expect(sheet).toContain('class="pill p-high"');
+    expect(sheet).toContain('class="pill s-open">Open');
     expect(sheet).toContain('No evidence attached');
+  });
+
+  it('says a bug is closed and why: its latest retest, in the sheet and the summary', async () => {
+    const closed = bug({
+      id: 'bug_c', status: 'closed', retests: [
+        { id: 'rt_1', sessionId: 'ses_1', result: 'still-failing', note: 'Still truncated', attempts: 2, environment: 'Pixel', attachments: [], at: '2026-12-01T09:00:00Z' },
+        { id: 'rt_2', sessionId: 'ses_2', result: 'fixed', note: 'Label shows in full; OTP 123456 accepted', attempts: 2, environment: 'Pixel', attachments: [], at: '2026-12-07T09:00:00Z' },
+      ],
+    });
+    const html = await renderBugReportHtml(data([closed]), async () => undefined);
+    const summary = html.slice(html.indexOf('<table class="summary"'), html.indexOf('</table>'));
+    expect(summary).toContain('<th>Status</th>');
+    expect(summary).toContain('class="pill s-closed">Closed');
+    const sheet = html.slice(html.indexOf('<section class="bug"'));
+    expect(sheet).toContain('class="pill s-closed">Closed');
+    // The latest retest only, with its note (secrets masked).
+    expect(sheet).toMatch(/Retest \d{2} Dec 2026, \d{2}:\d{2}: Fixed, checked 2 times/);
+    expect(sheet).toContain('Label shows in full; OTP [REDACTED] accepted');
+    expect(sheet).not.toContain('Still truncated');
+    expect(sheet).not.toContain('123456');
   });
 
   it('includes the reproduction details and the screenshots, highlighted one first', async () => {

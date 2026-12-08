@@ -9,33 +9,76 @@ type IconProps = SVGProps<SVGSVGElement>;
 
 const base = (props: IconProps): IconProps => ({ "aria-hidden": true, focusable: false, ...props });
 
-/** The MobPilot mark. `gradientId` must be unique on the page (the gradient is referenced by id). */
+/**
+ * The MobPilot mark, from the designer's files (MobPilot-Design-System/6-Source/mobpilot-mark-geometry.json).
+ * Do not redraw, recolour or rotate it. `gradientId` must be unique on the page (the gradient is
+ * referenced by id). Same geometry as the desktop app (apps/desktop/src/renderer/brand/Logo.tsx).
+ */
 export function Logo({ gradientId = "mp-logo", ...props }: IconProps & { gradientId?: string }) {
   return (
-    <svg viewBox="0 0 512 512" {...base(props)}>
+    <svg viewBox="-11 0 264 264" {...base(props)}>
       <defs>
-        <linearGradient id={gradientId} x1="0.1" y1="0" x2="0.9" y2="1">
-          <stop offset="0" stopColor="#8f7bff" />
-          <stop offset="0.55" stopColor="#5b6cff" />
-          <stop offset="1" stopColor="#1fc8e6" />
+        <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="264" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#a156ff" />
+          <stop offset="0.485" stopColor="#5000b1" />
+          <stop offset="1" stopColor="#22004b" />
         </linearGradient>
       </defs>
-      <rect x="24" y="24" width="464" height="464" rx="116" fill={`url(#${gradientId})`} />
-      <circle cx="256" cy="262" r="148" fill="none" stroke="#fff" strokeOpacity="0.28" strokeWidth="16" />
-      <g transform="rotate(38 256 262)">
-        <path d="M256 128 L346 372 L256 320 L166 372 Z" fill="#fff" stroke="#fff" strokeWidth="26" strokeLinejoin="round" />
-        <path d="M256 128 L256 320 L166 372 Z" fill="#c9d4ff" opacity="0.55" />
-      </g>
-      <circle cx="361" cy="367" r="21" fill="#fff" />
+      <path fill={`url(#${gradientId})`} d="M136.75 4.22L226.25 55.89A31.5 31.5 0 0 1 242 83.17L242 180.83A31.5 31.5 0 0 1 226.25 208.11L136.75 259.78A31.5 31.5 0 0 1 105.25 259.78L15.75 208.11A31.5 31.5 0 0 1 0 180.83L0 83.17A31.5 31.5 0 0 1 15.75 55.89L105.25 4.22A31.5 31.5 0 0 1 136.75 4.22Z" />
+      <path fill="#fff" d="M18.5 76L121 135.18L223.5 76L223.5 196.5L176.75 223.49L176.75 150L121 182.19L65.25 150L65.25 223.49L18.5 196.5Z" />
     </svg>
   );
 }
+
+/**
+ * The designer's outlined wordmark ("Mob" in Midnight Ink, "Pilot" in Electric Violet), cut from the
+ * horizontal lockup. Give it the same height as the Logo beside it to keep the lockup's proportions.
+ * Decorative: the link around it carries the name.
+ */
+export const Wordmark = (props: IconProps) => (
+  <svg viewBox="52.3333 0 137 44" {...base(props)}>
+    <path transform="translate(52.3333)" fill="#17132e" d="M2.242 34v-23.039h3.899l7.617 15.297 7.617-15.297h3.906v23.039h-4.062v-13.758l-6.688 13.758h-1.539l-6.687-13.758v13.758zM36.736 34.477q-2.61 0-4.578-1.164-1.969-1.172-3.063-3.227-1.094-2.055-1.094-4.727 0-2.703 1.117-4.757 1.125-2.055 3.086-3.204 1.969-1.156 4.532-1.156 2.609 0 4.586 1.172 1.976 1.164 3.078 3.219 1.101 2.055 1.101 4.726 0 2.688-1.109 4.743-1.109 2.054-3.086 3.218-1.977 1.157-4.57 1.157zM36.736 30.414q2.093 0 3.125-1.414 1.039-1.414 1.039-3.641 0-2.304-1.055-3.679-1.047-1.375-3.109-1.375-1.422 0-2.336 .64-.914 .641-1.352 1.782-.437 1.132-.437 2.632 0 2.321 1.047 3.688 1.046 1.367 3.078 1.367zM56.703 34.477q-2.578 0-4.305-1.196-1.726-1.203-2.601-3.265-.868-2.063-.868-4.657 0-2.593 .86-4.656 .867-2.062 2.547-3.258 1.679-1.203 4.14-1.203 2.485 0 4.321 1.188 1.843 1.179 2.859 3.234 1.016 2.055 1.016 4.695 0 2.594-1 4.657-1 2.062-2.797 3.265-1.789 1.196-4.172 1.196zM48.195 34v-23.039h4.383v11.195h-.547v11.844zM56 30.609q1.406 0 2.304-.703 .899-.703 1.329-1.898 .429-1.195 .429-2.649 0-1.437-.445-2.625-.445-1.195-1.383-1.906-.937-.719-2.391-.719-1.367 0-2.21 .657-.836 .656-1.219 1.843-.383 1.18-.383 2.75 0 1.571 .383 2.758 .383 1.18 1.258 1.836 .875 .656 2.328 .656z" />
+    <path transform="translate(118.3333)" fill="#6a00f4" d="M2.242 34v-23.039h9.727q.336 0 .898 .023 .571 .024 1.024 .102 2.062 .32 3.382 1.359 1.321 1.039 1.946 2.618 .625 1.578 .625 3.515 0 1.938-.633 3.516-.633 1.57-1.953 2.609-1.32 1.039-3.367 1.36-.453 .062-1.032 .101-.57 .031-.89 .031h-5.375v7.805zM6.594 22.125h5.179q.336 0 .735-.031 .406-.031 .742-.125 .875-.242 1.352-.805 .484-.57 .664-1.266 .187-.695 .187-1.32 0-.625-.187-1.32-.18-.695-.664-1.266-.477-.57-1.352-.804-.336-.102-.742-.133-.399-.032-.735-.032h-5.179zM22.563 14.32v-3.843h4.351v3.843zM22.563 34v-17.281h4.351v17.281zM31.235 34v-23.523h4.351v23.523zM47.36 34.477q-2.61 0-4.578-1.164-1.969-1.172-3.063-3.227-1.094-2.055-1.094-4.727 0-2.703 1.118-4.757 1.125-2.055 3.085-3.204 1.969-1.156 4.532-1.156 2.609 0 4.586 1.172 1.976 1.164 3.078 3.219 1.101 2.055 1.101 4.726 0 2.688-1.109 4.743-1.109 2.054-3.086 3.218-1.977 1.157-4.57 1.157zM47.36 30.414q2.093 0 3.125-1.414 1.039-1.414 1.039-3.641 0-2.304-1.055-3.679-1.047-1.375-3.109-1.375-1.422 0-2.336 .64-.914 .641-1.352 1.782-.437 1.132-.437 2.632 0 2.321 1.047 3.688 1.046 1.367 3.078 1.367zM69.217 34q-1.796 .336-3.515 .297-1.719-.039-3.07-.609-1.352-.571-2.055-1.829-.641-1.187-.672-2.406-.031-1.226-.031-2.781v-14.75h4.351v14.492q0 1.008 .024 1.82 .023 .805 .328 1.289 .578 .907 1.836 .993 1.265 .078 2.804-.133zM56.928 20.078v-3.359h12.289v3.359z" />
+  </svg>
+);
 
 const stroke = { fill: "none", stroke: "currentColor", strokeLinecap: "round", strokeLinejoin: "round" } as const;
 
 export const IconCheck = (props: IconProps) => (
   <svg viewBox="0 0 24 24" {...base(props)}>
     <path d="M5 12.5l4.2 4.2L19 7" {...stroke} strokeWidth="2.4" />
+  </svg>
+);
+/* Lucide icons from the MobPilot Design System (24 grid, 2px stroke, round caps): field prefixes,
+   the back link and error messages. */
+const lucide = { ...stroke, strokeWidth: 2 } as const;
+export const IconFieldMail = (props: IconProps) => (
+  <svg viewBox="0 0 24 24" {...base(props)}>
+    <rect width="20" height="16" x="2" y="4" rx="2" {...lucide} />
+    <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" {...lucide} />
+  </svg>
+);
+export const IconLock = (props: IconProps) => (
+  <svg viewBox="0 0 24 24" {...base(props)}>
+    <rect width="18" height="11" x="3" y="11" rx="2" ry="2" {...lucide} />
+    <path d="M7 11V7a5 5 0 0 1 10 0v4" {...lucide} />
+  </svg>
+);
+export const IconUser = (props: IconProps) => (
+  <svg viewBox="0 0 24 24" {...base(props)}>
+    <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" {...lucide} />
+    <circle cx="12" cy="7" r="4" {...lucide} />
+  </svg>
+);
+export const IconBack = (props: IconProps) => (
+  <svg viewBox="0 0 24 24" {...base(props)}>
+    <path d="m15 18-6-6 6-6" {...lucide} />
+  </svg>
+);
+export const IconCircleAlert = (props: IconProps) => (
+  <svg viewBox="0 0 24 24" {...base(props)}>
+    <circle cx="12" cy="12" r="10" {...lucide} />
+    <path d="M12 8v4M12 16h.01" {...lucide} />
   </svg>
 );
 export const IconMail = (props: IconProps) => (

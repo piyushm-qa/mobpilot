@@ -1,13 +1,13 @@
 import AxeBuilder from "@axe-core/playwright";
 import { createVerifiedAccount, expect, signInThroughUi, test } from "./fixtures";
 
-const PUBLIC_PAGES = ["/", "/signup", "/signin", "/verify-email", "/forgot-password", "/reset-password"];
+const PUBLIC_PAGES = ["/", "/signup", "/signin", "/verify-email", "/forgot-password", "/reset-password", "/terms", "/privacy"];
 const WIDTHS = [320, 360, 768, 1024, 1280];
 
 /** Zero serious or critical axe violations is the gate (testing.md:129-131). */
 async function seriousViolations(page: import("@playwright/test").Page) {
   // The side panel's showcase is a decorative picture of the product (aria-hidden): WCAG exempts its text.
-  const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).exclude("[data-decorative]").analyze();
+  const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
   return results.violations
     .filter((v) => v.impact === "serious" || v.impact === "critical")
     .map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);

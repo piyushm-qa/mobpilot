@@ -50,7 +50,7 @@ export function RecordButton({ projectId, base, liveTarget }: { projectId: strin
     <>
       {rec ? (
         <Button size="sm" variant="danger" loading={busy} icon={<Square size={11} className="fill-current" />} onClick={() => void toggle()}
-          title="Stop and save the recording">
+ title="Stop and save the recording">
           <span className="rec-blink mr-0.5 inline-block h-1.5 w-1.5 rounded-full bg-white" />REC {clock(elapsed)} / {clock(state.data?.maxSeconds ?? 180)}
         </Button>
       ) : (
@@ -76,15 +76,15 @@ function AttachDialog({ projectId, video, onClose }: { projectId: string; video:
     } catch (e) { toast.error(e); }
   };
   return (
-    <Dialog open={!!video} onClose={onClose} title="Recording saved" description="Attach it to a bug as evidence, or keep it in the project's artifacts." width={560}
+    <Dialog open={!!video} onClose={onClose} title="Recording saved" description="Attach it to a bug as evidence, or keep it in the project's artifacts." width={680}
       footer={<Button onClick={onClose}>Keep in project only</Button>}>
-      {video && <video src={apiUrl(`/projects/${projectId}/artifacts/${video.id}/file`)} controls autoPlay muted className="mb-3 max-h-64 w-full rounded-lg bg-black" />}
+      {video && <video src={apiUrl(`/projects/${projectId}/artifacts/${video.id}/file`)} controls autoPlay muted className="mb-3 max-h-64 w-full rounded-control bg-black" />}
       <div className="max-h-56 space-y-1 overflow-y-auto">
-        {open.length === 0 && <div className="py-3 text-center text-[12.5px] text-fg-3">No open bugs yet. The agent can attach this when it reports one.</div>}
+        {open.length === 0 && <div className="py-3 text-center text-label text-fg-3">No open bugs yet. The agent can attach this when it reports one.</div>}
         {open.map((b) => (
-          <button key={b.id} type="button" onClick={() => void attach(b)} className="flex w-full items-center gap-2 rounded-lg border border-line px-3 py-2 text-left hover:border-accent hover:bg-surface-2">
-            <span className="min-w-0 flex-1 truncate text-[13px]">{b.title}</span>
-            <span className="text-[11.5px] text-fg-3">{b.severity}</span>
+          <button key={b.id} type="button" onClick={() => void attach(b)} className="flex w-full items-center gap-2 rounded-control border border-line px-3 py-2 text-left hover:border-accent hover:bg-surface-2">
+            <span className="min-w-0 flex-1 truncate text-body-s">{b.title}</span>
+            <span className="text-caption text-fg-3">{b.severity}</span>
           </button>
         ))}
       </div>

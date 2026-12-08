@@ -8,6 +8,7 @@ import { exportPlaywrightProject } from '@mobpilot/web-runner';
 import { fileClickUpTask, fileJiraIssue } from '@mobpilot/integrations';
 import { newId, now } from '@mobpilot/store';
 import { ENV_BUG_REJECTION, createBug } from '../services/bugs';
+import { recordCaseResult } from '../services/passes';
 import type { ServerContext } from '../context';
 import { sendSse } from '../sse';
 import { HttpError, parse } from '../util';
@@ -199,11 +200,19 @@ export function registerQaRoutes(app: FastifyInstance, ctx: ServerContext): void
 
   /** Update by code (agent `update_test_case`). */
   app.patch<{ Params: { pid: string; code: string } }>('/api/v1/projects/:pid/testcases/by-code/:code', async (req) => {
-    const patch = parse(z.object({ status: z.enum(['draft', 'pending', 'passed', 'failed', 'blocked']).optional(), actual: z.string().max(LIMITS.longText).optional() }), req.body);
+    const { sessionId, ...patch } = parse(z.object({
+      status: z.enum(['draft', 'pending', 'passed', 'failed', 'blocked']).optional(),
+      actual: z.string().max(LIMITS.longText).optional(),
+      /** The agent session recording it: a regression pass keeps its own copy of the result. */
+      sessionId: z.string().max(80).optional(),
+    }), req.body);
     const tc = (await store.testCases.list(req.params.pid)).find((c) => c.code === req.params.code);
     if (!tc) throw new HttpError(404, `test case ${req.params.code} not found`);
     const status = patch.status === 'failed' && isEnvironmentError(patch.actual) ? 'blocked' : patch.status;
     const updated = await store.testCases.update(req.params.pid, tc.id, (c) => ({ ...c, ...patch, ...(status ? { status } : {}) }));
+    if (status === 'passed' || status === 'failed' || status === 'blocked') {
+      await recordCaseResult(ctx, req.params.pid, sessionId, { code: tc.code, status, ...(patch.actual ? { actual: patch.actual } : {}), source: 'agent' });
+    }
     ctx.bus.publish({ type: 'testcases.changed', timestamp: now(), projectId: req.params.pid });
     return updated;
   });
@@ -251,7 +260,12 @@ export function registerQaRoutes(app: FastifyInstance, ctx: ServerContext): void
 
   app.put<{ Params: { pid: string; id: string } }>('/api/v1/projects/:pid/bugs/:id', async (req) => {
     const patch = parse(BugInput.partial(), req.body);
-    return store.bugs.update(req.params.pid, req.params.id, (c) => ({ ...c, ...patch }));
+    const before = await store.bugs.get(req.params.pid, req.params.id);
+    const saved = await store.bugs.update(req.params.pid, req.params.id, (c) => ({ ...c, ...patch }));
+    if (saved.status !== before.status) {
+      ctx.bus.publish({ type: 'bug.updated', timestamp: now(), projectId: saved.projectId, bugId: saved.id, title: saved.title, status: saved.status });
+    }
+    return saved;
   });
 
   app.delete<{ Params: { pid: string; id: string } }>('/api/v1/projects/:pid/bugs/:id', async (req) => {
@@ -278,7 +292,9 @@ export function registerQaRoutes(app: FastifyInstance, ctx: ServerContext): void
       if (!token || !settings.jira?.baseUrl) throw new HttpError(400, 'Configure Jira in Settings → Integrations first.');
       filed = await fileJiraIssue({ ...settings.jira, token }, bug, attachments, ctx.safeFetch);
     }
-    return store.bugs.update(req.params.pid, bug.id, (c) => ({ ...c, status: 'filed', external: { system, ...filed } }));
+    const saved = await store.bugs.update(req.params.pid, bug.id, (c) => ({ ...c, status: 'filed', external: { system, ...filed } }));
+    ctx.bus.publish({ type: 'bug.updated', timestamp: now(), projectId: saved.projectId, bugId: saved.id, title: saved.title, status: saved.status });
+    return saved;
   });
 
   // ─── Scripts ──────────────────────────────────────────────────────────────
@@ -302,8 +318,8 @@ export function registerQaRoutes(app: FastifyInstance, ctx: ServerContext): void
   });
 
   app.post<{ Params: { pid: string; id: string } }>('/api/v1/projects/:pid/scripts/:id/run', async (req) => {
-    const { deviceId, wait } = parse(z.object({ deviceId: z.string().optional(), wait: z.boolean().optional() }), req.body);
-    const run = await ctx.runs.start(req.params.pid, req.params.id, { deviceId });
+    const { deviceId, wait, sessionId } = parse(z.object({ deviceId: z.string().optional(), wait: z.boolean().optional(), sessionId: z.string().max(80).optional() }), req.body);
+    const run = await ctx.runs.start(req.params.pid, req.params.id, { deviceId, sessionId });
     return wait ? ctx.runs.wait(req.params.pid, run.id) : run;
   });
 
@@ -316,7 +332,7 @@ export function registerQaRoutes(app: FastifyInstance, ctx: ServerContext): void
     const files: Record<string, string> = {};
     for (const x of all.filter((x) => x.framework === s.framework).reverse()) Object.assign(files, x.files);
     const written = s.framework === 'appium-wdio'
-      ? await exportAppiumProject(dir, { name: project.name, files, target: { appPackage: project.appPackage, appActivity: project.appActivity } })
+      ? await exportAppiumProject(dir, { name: project.name, files, target: { appPackage: project.appPackage, appActivity: project.appActivity, iosBundleId: project.iosBundleId } })
       : await exportPlaywrightProject(dir, project.name, files, project.startUrl);
     return { dir, files: written };
   });

@@ -2,7 +2,7 @@
 
 import { Button, Input } from "antd";
 import { startTransition, useActionState, useEffect, useRef, useState } from "react";
-import { IconAlert, IconCheck, IconMail } from "@/components/icons";
+import { IconAlert, IconCheck, IconFieldMail, IconMail } from "@/components/icons";
 import s from "@/components/layout/auth.module.css";
 import { FormField, fieldAria } from "@/components/ui/form-field";
 import { FormMessage } from "@/components/ui/form-message";
@@ -60,7 +60,7 @@ export function VerifyEmailPanel() {
             Email verified
           </h1>
           <p className={s.lead}>Your email address is confirmed. Sign in to set up your organization and start your 14-day free trial.</p>
-          <Button type="primary" block href="/signin?verified=1">
+          <Button type="primary" size="large" block href="/signin?verified=1">
             Sign in
           </Button>
         </div>
@@ -141,6 +141,7 @@ function ResendForm() {
           type="email"
           autoComplete="email"
           inputMode="email"
+          prefix={<IconFieldMail />}
           placeholder="Enter the email you signed up with"
           defaultValue={form.state.values?.email}
           onChange={() => form.clear("email")}

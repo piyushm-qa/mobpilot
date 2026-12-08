@@ -28,7 +28,7 @@ export function ActionOverlay({ kind, target, size }: { kind: 'device.action' | 
       {shown.map((a) => (
         <div key={a.key}>
           {a.bounds && (
-            <div className="action-flash absolute rounded-md border-2 border-accent bg-accent/15 shadow-[0_0_0_3px_rgb(0_0_0/0.25)]"
+            <div className="action-flash absolute rounded-tag border-2 border-accent bg-accent/15 shadow-[0_0_0_3px_rgb(0_0_0/0.25)]"
               style={{ left: px(a.bounds.x, size.w), top: px(a.bounds.y, size.h), width: px(a.bounds.width, size.w), height: px(a.bounds.height, size.h) }} />
           )}
           {a.x !== undefined && a.y !== undefined && a.action !== 'swipe' && (
@@ -44,7 +44,7 @@ export function ActionOverlay({ kind, target, size }: { kind: 'device.action' | 
         </div>
       ))}
       {last?.label && (
-        <div key={last.key} className="action-flash absolute top-2 left-1/2 flex max-w-[90%] -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/10 bg-black/75 px-2.5 py-1 text-[11.5px] whitespace-nowrap text-white shadow-lg backdrop-blur">
+        <div key={last.key} className="action-flash absolute top-2 left-1/2 flex max-w-[90%] -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/10 bg-black/75 px-2.5 py-1 text-caption whitespace-nowrap text-white shadow-lg backdrop-blur">
           {last.source === 'agent' ? <Bot size={12} className="text-accent" /> : last.source === 'script' ? <Code2 size={12} /> : <Hand size={12} />}
           <span className={cx('font-medium', last.source === 'agent' && 'text-accent')}>{last.source === 'agent' ? 'Agent' : 'Script'}</span>
           <span className="truncate">{last.label}</span>

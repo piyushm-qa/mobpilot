@@ -10,6 +10,8 @@ const EnvSchema = z.object({
   ALLOWED_ORIGINS: z.string().default(''),
   SMTP_URL: z.string().optional(),
   MAIL_FROM: z.string().default('MobPilot <no-reply@mobpilot.local>'),
+  // Testing: send every email to this one inbox instead of its recipient. Empty = email real users.
+  MAIL_REDIRECT_TO: z.union([z.string().trim().email(), z.literal('')]).default(''),
   COOKIE_SECURE: z.enum(['true', 'false']).default('false'),
   // log2 of the scrypt cost. 17 (128 MiB) in production; tests lower it to stay fast.
   PASSWORD_HASH_COST_LOG2: z.coerce.number().int().min(14).max(20).default(17),
@@ -28,6 +30,8 @@ export interface Config {
   allowedOrigins: string[];
   smtpUrl?: string;
   mailFrom: string;
+  /** Testing only: every email goes to this inbox (RedirectMailer). Never set in production. */
+  mailRedirectTo?: string;
   cookieSecure: boolean;
   passwordHashCostLog2: number;
   trustProxyHops: number;
@@ -88,6 +92,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     allowedOrigins: e.ALLOWED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean),
     smtpUrl: e.SMTP_URL,
     mailFrom: e.MAIL_FROM,
+    ...(e.MAIL_REDIRECT_TO ? { mailRedirectTo: e.MAIL_REDIRECT_TO } : {}),
     cookieSecure: e.COOKIE_SECURE === 'true',
     passwordHashCostLog2: e.PASSWORD_HASH_COST_LOG2,
     trustProxyHops: e.TRUST_PROXY_HOPS,
@@ -97,6 +102,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (cfg.env === 'production') {
     if (!cfg.cookieSecure) throw new Error('COOKIE_SECURE must be true in production');
     if (!cfg.smtpUrl) throw new Error('SMTP_URL is required in production');
+    // Verification and reset links in one shared inbox would let anyone reading it take over accounts.
+    if (cfg.mailRedirectTo) throw new Error('MAIL_REDIRECT_TO must be empty in production: it sends every user\'s email to one inbox');
     if (cfg.jwtSecret.includes('change-me')) throw new Error('JWT_SECRET is still the example value');
   }
   return cfg;

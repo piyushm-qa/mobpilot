@@ -1,67 +1,116 @@
 @import "tailwindcss";
-@import "@fontsource-variable/inter";
+/* Manrope is vendored (SIL OFL, see fonts/manrope/LICENSE): the app is offline and its CSP only allows fonts from 'self'. */
+@import "./fonts/manrope/manrope.css";
 @import "@fontsource-variable/jetbrains-mono";
 
-/* ── Design tokens ─────────────────────────────────────────────────────────
-   Surfaces step up in lightness; one accent (electric violet); semantic
-   status colours. Light theme is a pure token swap on [data-theme=light]. */
+/* ── MobPilot Design System v1.0 ──────────────────────────────────────────────
+   Values from the designer's tokens (MobPilot-Design-System/4-Tokens/mobpilot-tokens.css),
+   mapped onto the names the app already uses; docs/DESIGN_SYSTEM.md has the mapping.
+   Light is the default; dark is a token swap on [data-theme=dark].
+   Status colours come in two kinds: --success etc. are the *-text colours (readable as text,
+   4.5:1 or better), --success-solid etc. are the bright colours for dots, bars and status icons. */
+
+/* Brand: the same in both themes. */
 :root {
-  --bg: #0b0c10;
-  --surface-1: #111318;
-  --surface-2: #161920;
-  --surface-3: #1d212a;
-  --surface-4: #252a35;
-  --border: #232833;
-  --border-strong: #303746;
-  --fg: #e9ebf1;
-  --fg-2: #a6adbb;
-  --fg-3: #6f7686;
-  --accent: #7c6cff;
-  --accent-hover: #8d7fff;
-  --accent-fg: #ffffff;
-  --accent-soft: rgb(124 108 255 / 0.14);
-  --success: #34d399;
-  --success-soft: rgb(52 211 153 / 0.13);
-  --warning: #fbbf24;
-  --warning-soft: rgb(251 191 36 / 0.13);
-  --danger: #f87171;
-  --danger-soft: rgb(248 113 113 / 0.13);
-  --info: #60a5fa;
-  --info-soft: rgb(96 165 250 / 0.13);
-  --ring: rgb(124 108 255 / 0.55);
-  /* Agent message box when focused (warm orange, like the Claude prompt box). */
-  --prompt-focus: #d97757;
-  --prompt-ring: rgb(217 119 87 / 0.28);
-  --shadow: 0 8px 28px rgb(0 0 0 / 0.45), 0 1px 0 rgb(255 255 255 / 0.03) inset;
-  color-scheme: dark;
+  --mobp-violet-25: #faf7ff;
+  --mobp-violet-50: #f5f0ff;
+  --mobp-violet-100: #ede6ff;
+  --mobp-violet-200: #dcccff;
+  --mobp-violet-300: #c4a6ff;
+  --mobp-violet-400: #a876ff;
+  --mobp-violet-500: #8b3dff;
+  --mobp-violet-600: #6a00f4;
+  --mobp-violet-700: #5600cc;
+  --mobp-violet-800: #4400a1;
+  --mobp-violet-900: #2d0670;
+  --mobp-violet-950: #1b0347;
+  --mobp-ink: #17132e;
+  /* The logo gradient is for the logo only. */
+  --mobp-gradient-brand: linear-gradient(180deg, #a156ff 0%, #5000b1 48.5%, #22004b 100%);
+  /* Progress fills and highlights. */
+  --mobp-gradient-signal: linear-gradient(90deg, #8b3dff 0%, #6a00f4 100%);
+  --mobp-gradient-mist: linear-gradient(180deg, #ffffff 0%, #ede6ff 100%);
 }
-:root[data-theme="light"] {
-  --bg: #f6f7fb;
+
+/* Light (default) */
+:root {
+  --bg: #f7f6fb;
   --surface-1: #ffffff;
-  --surface-2: #f3f4f8;
-  --surface-3: #eceef4;
-  --surface-4: #e2e5ee;
-  --border: #e3e6ee;
-  --border-strong: #d0d5e1;
-  --fg: #12141a;
-  --fg-2: #4b5263;
-  --fg-3: #858c9c;
-  --accent: #5b4bf0;
-  --accent-hover: #4c3ce0;
-  --accent-soft: rgb(91 75 240 / 0.1);
-  --success: #059669;
-  --success-soft: rgb(5 150 105 / 0.1);
-  --warning: #b45309;
-  --warning-soft: rgb(180 83 9 / 0.1);
-  --danger: #dc2626;
-  --danger-soft: rgb(220 38 38 / 0.08);
-  --info: #2563eb;
-  --info-soft: rgb(37 99 235 / 0.08);
-  --ring: rgb(91 75 240 / 0.45);
-  --prompt-focus: #c2603f;
-  --prompt-ring: rgb(194 96 63 / 0.22);
-  --shadow: 0 8px 28px rgb(17 20 40 / 0.12);
+  --surface-2: #f2f0f8;
+  --surface-3: #efeef5;
+  --surface-4: #e3e1ec;
+  --surface-inverse: #17132e;
+  --border: #e3e1ec;
+  --border-strong: #cbc8d8;
+  --fg: #17132e;
+  --fg-2: #5d5972;
+  --fg-3: #6e6a83;
+  --fg-disabled: #a29eb5;
+  --fg-inverse: #ffffff;
+  --accent: #6a00f4;
+  --accent-hover: #5600cc;
+  --accent-fg: #ffffff;
+  --accent-soft: #ede6ff;
+  --accent-soft-hover: #dcccff;
+  --accent-text: #6a00f4;
+  --accent-inverse-text: #c4a6ff;
+  --success: #067647;  --success-solid: #12b76a;  --success-soft: #ecfdf3;
+  --warning: #b54708;  --warning-solid: #f79009;  --warning-soft: #fffaeb;
+  --danger: #b42318;   --danger-solid: #f04438;   --danger-soft: #fef3f2;  --danger-strong: #d92d20;  --danger-strong-hover: #b42318;
+  --info: #175cd3;     --info-solid: #2e90fa;     --info-soft: #eff8ff;
+  --neutral-soft: #efeef5;
+  --ring: #c4a6ff;
+  /* The agent message box uses the design system's violet focus. */
+  --prompt-focus: var(--accent);
+  --prompt-ring: var(--ring);
+  /* Elevation, tinted with Midnight Ink. Borders separate, shadows lift. */
+  --elev-1: 0 1px 3px rgb(23 19 46 / 0.08);
+  --elev-2: 0 6px 16px rgb(23 19 46 / 0.1);
+  --elev-3: 0 12px 28px rgb(23 19 46 / 0.14);
+  --elev-4: 0 24px 48px rgb(23 19 46 / 0.2);
+  /* Behind dialogs and the command palette: Midnight Ink at 40%. */
+  --scrim: rgb(23 19 46 / 0.4);
+  /* Lockup wordmark: Midnight Ink and Electric Violet on light; the white lockup on dark. */
+  --logo-mob: #17132e;
+  --logo-pilot: #6a00f4;
   color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --bg: #0e0b1e;
+  --surface-1: #17132b;
+  --surface-2: #201b38;
+  --surface-3: #26203f;
+  --surface-4: #2e2850;
+  --surface-inverse: #f4f2fa;
+  --border: #2e2850;
+  --border-strong: #453d6e;
+  --fg: #f4f2fa;
+  --fg-2: #b3aecb;
+  --fg-3: #8f89ab;
+  --fg-disabled: #5d5972;
+  --fg-inverse: #17132e;
+  --accent: #8b3dff;
+  /* The design system's #a876ff gives white text only 3.1:1 on hover; going deeper keeps it at 7:1. */
+  --accent-hover: #6a00f4;
+  --accent-fg: #ffffff;
+  --accent-soft: #2a1a55;
+  --accent-soft-hover: #35206b;
+  --accent-text: #c4a6ff;
+  --accent-inverse-text: #6a00f4;
+  --success: #6ce9a6;  --success-solid: #32d583;  --success-soft: #0b2a1d;
+  --warning: #fec84b;  --warning-solid: #fdb022;  --warning-soft: #2e2008;
+  --danger: #fda29b;   --danger-solid: #f97066;   --danger-soft: #33110f;  --danger-strong: #d92d20;  --danger-strong-hover: #f04438;
+  --info: #84caff;     --info-solid: #53b1fd;     --info-soft: #0c2340;
+  --neutral-soft: #26203f;
+  --ring: #6a00f4;
+  --elev-1: 0 1px 3px rgb(0 0 0 / 0.4);
+  --elev-2: 0 6px 16px rgb(0 0 0 / 0.45);
+  --elev-3: 0 12px 28px rgb(0 0 0 / 0.5);
+  --elev-4: 0 24px 48px rgb(0 0 0 / 0.6);
+  --scrim: rgb(5 3 14 / 0.6);
+  --logo-mob: #ffffff;
+  --logo-pilot: #ffffff;
+  color-scheme: dark;
 }
 
 @theme inline {
@@ -70,28 +119,72 @@
   --color-surface-2: var(--surface-2);
   --color-surface-3: var(--surface-3);
   --color-surface-4: var(--surface-4);
+  --color-surface-inverse: var(--surface-inverse);
   --color-line: var(--border);
   --color-line-strong: var(--border-strong);
   --color-fg: var(--fg);
   --color-fg-2: var(--fg-2);
   --color-fg-3: var(--fg-3);
+  --color-fg-disabled: var(--fg-disabled);
+  --color-fg-inverse: var(--fg-inverse);
   --color-accent: var(--accent);
   --color-accent-hover: var(--accent-hover);
   --color-accent-fg: var(--accent-fg);
   --color-accent-soft: var(--accent-soft);
+  --color-accent-soft-hover: var(--accent-soft-hover);
+  --color-accent-text: var(--accent-text);
+  --color-accent-inverse-text: var(--accent-inverse-text);
   --color-success: var(--success);
+  --color-success-solid: var(--success-solid);
   --color-success-soft: var(--success-soft);
   --color-warning: var(--warning);
-  --color-prompt-focus: var(--prompt-focus);
-  --color-prompt-ring: var(--prompt-ring);
+  --color-warning-solid: var(--warning-solid);
   --color-warning-soft: var(--warning-soft);
   --color-danger: var(--danger);
+  --color-danger-solid: var(--danger-solid);
   --color-danger-soft: var(--danger-soft);
+  --color-danger-strong: var(--danger-strong);
+  --color-danger-strong-hover: var(--danger-strong-hover);
   --color-info: var(--info);
+  --color-info-solid: var(--info-solid);
   --color-info-soft: var(--info-soft);
-  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-neutral-soft: var(--neutral-soft);
+  --color-prompt-focus: var(--prompt-focus);
+  --color-prompt-ring: var(--prompt-ring);
+  --color-scrim: var(--scrim);
+  --color-brand: var(--mobp-violet-600);
+  --color-brand-2: var(--mobp-violet-500);
+  --color-brand-light: var(--mobp-violet-100);
+  --color-brand-ink: var(--mobp-ink);
+  --font-sans: "Manrope Variable", "Manrope", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, monospace;
-  --shadow-pop: var(--shadow);
+  --shadow-card: var(--elev-1);
+  --shadow-raise: var(--elev-2);
+  --shadow-pop: var(--elev-3);
+  --shadow-modal: var(--elev-4);
+}
+
+/* Type scale (size / line height). Weights are set where used: body 500, label 600, title and
+   headings 700, display 800. Nothing below 12px except the overline's tracking. */
+@theme {
+  --text-caption: 12px;   --text-caption--line-height: 16px;
+  --text-label: 13px;     --text-label--line-height: 16px;
+  --text-body-s: 14px;    --text-body-s--line-height: 20px;
+  --text-body: 16px;      --text-body--line-height: 24px;
+  --text-title: 16px;     --text-title--line-height: 24px;
+  --text-h4: 20px;        --text-h4--line-height: 28px;
+  --text-h3: 24px;        --text-h3--line-height: 32px;
+  --text-h2: 32px;        --text-h2--line-height: 40px;
+  --text-h1: 40px;        --text-h1--line-height: 48px;
+  --text-code: 13px;      --text-code--line-height: 20px;
+
+  /* Corner radius by role (the design system's xs / sm / md / lg / xl / 2xl). */
+  --radius-kbd: 4px;
+  --radius-tag: 6px;
+  --radius-control: 10px;
+  --radius-tile: 14px;
+  --radius-card: 20px;
+  --radius-modal: 28px;
 }
 
 html, body, #root { height: 100%; }
@@ -100,15 +193,27 @@ body {
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font-sans);
-  font-size: 13px;
-  line-height: 1.5;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
   -webkit-font-smoothing: antialiased;
-  font-feature-settings: "cv11", "ss01";
   overflow: hidden;
 }
-::selection { background: var(--accent-soft); }
-:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-button { cursor: default; }
+/* In the base layer so a component's own focus style (outline-none plus a ring or border) wins. */
+@layer base {
+  ::selection { background: var(--accent-soft); }
+  :focus-visible { outline: 3px solid var(--ring); outline-offset: 1px; }
+  button { cursor: default; }
+  input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
+}
+@layer components {
+  /* Section labels and table headers: small bold text in sentence case (no capitals, no letter spacing). */
+  .mp-overline { font-size: 12px; line-height: 16px; font-weight: 700; color: var(--fg-3); }
+  /* Logo: the colour version on light, the designer's white version on dark. */
+  :root[data-theme="dark"] .mp-logo-color, :root:not([data-theme="dark"]) .mp-logo-white { display: none; }
+  /* Brand waves: one image per theme. */
+  :root[data-theme="dark"] .mp-waves-light, :root:not([data-theme="dark"]) .mp-waves-dark { display: none; }
+}
 
 /* Scrollbars */
 * { scrollbar-width: thin; scrollbar-color: var(--surface-4) transparent; }
@@ -138,8 +243,10 @@ button { cursor: default; }
 .prose-mp code { font-family: var(--font-mono); font-size: 0.9em; background: var(--surface-3); padding: 0.1em 0.35em; border-radius: 5px; }
 .prose-mp pre { background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; overflow-x: auto; font-size: 12px; }
 .prose-mp pre code { background: none; padding: 0; }
-.prose-mp table { border-collapse: collapse; width: 100%; font-size: 12px; }
-.prose-mp th, .prose-mp td { border: 1px solid var(--border); padding: 4px 8px; text-align: left; }
+/* Tables keep whole words: "anywhere" (above) would let a narrow chat squeeze columns to a few letters
+   ("Resu|lt"). Cells wrap between words; a table that still does not fit scrolls sideways. */
+.prose-mp table { border-collapse: collapse; display: block; width: max-content; max-width: 100%; overflow-x: auto; font-size: 12px; }
+.prose-mp th, .prose-mp td { border: 1px solid var(--border); padding: 4px 8px; text-align: left; vertical-align: top; overflow-wrap: break-word; }
 .prose-mp th { background: var(--surface-2); font-weight: 600; }
 .prose-mp blockquote { border-left: 3px solid var(--border-strong); padding-left: 10px; color: var(--fg-2); }
 .prose-mp strong { font-weight: 600; }
@@ -158,71 +265,48 @@ button { cursor: default; }
 @keyframes rec-blink { 50% { opacity: 0.35; } }
 .rec-blink { animation: rec-blink 1s steps(1) infinite; }
 
-/* ── Product insights: minimalist neon theme (scoped to .ins) ────────────────
-   Dark: glowing cyan / magenta / lime on near-black glass. Light: same hues, deeper, no glow.
-   Motion is decorative only and switches off with prefers-reduced-motion. */
-/* The colours live on :root, not on .ins: dialogs open in a portal outside the page, and their
-   .ins-btn / .ins-ghost buttons were drawn with no background (an invisible "Start review"). */
-:root {
-  --ins-cyan: #22e6ff; --ins-pink: #ff3df2; --ins-lime: #b8ff3c; --ins-amber: #ffc53d; --ins-red: #ff4d6d;
-  --ins-card: rgb(255 255 255 / 0.025);
-  --ins-line: rgb(255 255 255 / 0.08);
-  --ins-glow: 0 0 0 1px rgb(34 230 255 / 0.35), 0 0 24px -4px rgb(34 230 255 / 0.45);
-  --ins-glow-pink: 0 0 0 1px rgb(255 61 242 / 0.4), 0 0 24px -4px rgb(255 61 242 / 0.5);
-}
-.ins {
-  --ins-bg: radial-gradient(1200px 500px at 85% -10%, rgb(255 61 242 / 0.10), transparent 60%),
-            radial-gradient(900px 420px at -5% 0%, rgb(34 230 255 / 0.10), transparent 60%), var(--bg);
-  background: var(--ins-bg);
-}
-:root[data-theme="light"] {
-  --ins-cyan: #0090b0; --ins-pink: #c0179e; --ins-lime: #4d8a00; --ins-amber: #a86400; --ins-red: #c81e45;
-  --ins-card: rgb(255 255 255 / 0.75); --ins-line: rgb(15 23 42 / 0.09);
-  --ins-glow: 0 0 0 1px rgb(0 144 176 / 0.35), 0 6px 18px -8px rgb(0 144 176 / 0.45);
-  --ins-glow-pink: 0 0 0 1px rgb(192 23 158 / 0.35), 0 6px 18px -8px rgb(192 23 158 / 0.45);
-}
-/* Faint moving grid behind the page. */
-.ins-grid { background-image: linear-gradient(var(--ins-line) 1px, transparent 1px), linear-gradient(90deg, var(--ins-line) 1px, transparent 1px);
-  background-size: 44px 44px; mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.55), transparent 70%); animation: ins-grid 24s linear infinite; }
-@keyframes ins-grid { to { background-position: 44px 44px, 44px 44px; } }
-.ins-title { background: linear-gradient(90deg, var(--ins-cyan), var(--ins-pink), var(--ins-cyan)); background-size: 200% 100%;
-  -webkit-background-clip: text; background-clip: text; color: transparent; animation: ins-flow 8s linear infinite; }
-@keyframes ins-flow { to { background-position: 200% 0; } }
-.ins-card { background: var(--ins-card); border: 1px solid var(--ins-line); border-radius: 16px; backdrop-filter: blur(6px);
-  transition: border-color 200ms, box-shadow 200ms, transform 200ms; }
-.ins-card:hover { border-color: rgb(34 230 255 / 0.45); box-shadow: var(--ins-glow); }
-.ins-card.ins-lift:hover { transform: translateY(-2px); }
-.ins-rise { animation: ins-rise 420ms cubic-bezier(.2,.8,.2,1) both; animation-delay: calc(var(--i, 0) * 55ms); }
-@keyframes ins-rise { from { opacity: 0; transform: translateY(10px) scale(0.985); filter: blur(2px); } to { opacity: 1; transform: none; filter: none; } }
-.ins-btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
-  color: #04121a; background: linear-gradient(90deg, var(--ins-cyan), var(--ins-pink)); box-shadow: 0 0 18px -4px var(--ins-pink); transition: box-shadow 200ms, transform 120ms, filter 200ms; }
-:root[data-theme="light"] .ins-btn { color: #fff; }
-.ins-btn:hover { box-shadow: 0 0 26px -2px var(--ins-pink); filter: saturate(1.15); } .ins-btn:active { transform: scale(0.97); }
-.ins-btn:disabled { opacity: 0.45; box-shadow: none; pointer-events: none; }
-.ins-ghost { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 999px; font-size: 12.5px; font-weight: 500;
-  color: var(--fg-2); border: 1px solid var(--ins-line); transition: color 150ms, border-color 150ms, box-shadow 150ms; }
-.ins-ghost:hover { color: var(--fg); border-color: rgb(34 230 255 / 0.5); box-shadow: var(--ins-glow); }
-.ins-ghost:disabled { opacity: 0.45; pointer-events: none; }
-.ins-chip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: .02em;
-  border: 1px solid currentColor; background: color-mix(in srgb, currentColor 12%, transparent); }
-.ins-p1 { color: var(--ins-red); } .ins-p2 { color: var(--ins-amber); } .ins-p3 { color: var(--ins-cyan); } .ins-pd { color: var(--ins-pink); } .ins-qw { color: var(--ins-lime); }
-.ins-dot { width: 8px; height: 8px; border-radius: 999px; background: currentColor; box-shadow: 0 0 10px currentColor; }
+/* ── Product insights (scoped to .ins) ──────────────────────────────────────
+   Built on the design system: cards, primary/outline buttons, status badges and underline tabs.
+   The page has no palette of its own. */
+.ins { background: var(--bg); }
+.ins-grid { display: none; }
+.ins-title { color: var(--fg); }
+.ins-card { background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius-card);
+  transition: border-color 150ms, box-shadow 150ms, transform 150ms; }
+.ins-card:hover { border-color: var(--border-strong); }
+.ins-card.ins-lift:hover { box-shadow: var(--elev-2); transform: translateY(-1px); }
+.ins-rise { animation: fade-in 240ms ease-out both; animation-delay: calc(var(--i, 0) * 40ms); }
+.ins-btn { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px; border-radius: var(--radius-control);
+  font-size: 13px; line-height: 16px; font-weight: 600; color: var(--accent-fg); background: var(--accent); transition: background-color 150ms; }
+.ins-btn:hover { background: var(--accent-hover); }
+.ins-btn:disabled { background: var(--surface-3); color: var(--fg-disabled); pointer-events: none; }
+.ins-ghost { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px; border-radius: var(--radius-control);
+  font-size: 13px; line-height: 16px; font-weight: 600; color: var(--fg); background: var(--surface-1); border: 1px solid var(--border-strong);
+  transition: background-color 150ms, border-color 150ms; }
+.ins-ghost:hover { background: var(--surface-2); }
+.ins-ghost:disabled { color: var(--fg-disabled); border-color: var(--border); pointer-events: none; }
+/* The version picker is a bare select inside .ins-ghost: show focus on the pill. */
+.ins-ghost:has(:focus-visible) { outline: 3px solid var(--ring); outline-offset: 1px; }
+/* Status badge: soft fill, the status text colour, a solid dot (.ins-dot). */
+.ins-chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 999px; font-size: 12px; line-height: 16px; font-weight: 600; }
+.ins-p1 { color: var(--danger); background: var(--danger-soft); --dot: var(--danger-solid); }
+.ins-p2 { color: var(--warning); background: var(--warning-soft); --dot: var(--warning-solid); }
+.ins-p3 { color: var(--info); background: var(--info-soft); --dot: var(--info-solid); }
+.ins-pd { color: var(--accent-text); background: var(--accent-soft); --dot: var(--accent); }
+.ins-qw { color: var(--success); background: var(--success-soft); --dot: var(--success-solid); }
+.ins-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--dot, currentColor); }
 .ins-live { animation: ins-breathe 1.8s ease-in-out infinite; }
-@keyframes ins-breathe { 50% { opacity: 0.35; box-shadow: 0 0 2px currentColor; } }
+@keyframes ins-breathe { 50% { opacity: 0.35; } }
 .ins-tabs { position: relative; display: flex; gap: 4px; }
-.ins-tab { position: relative; height: 34px; padding: 0 12px; font-size: 12.5px; font-weight: 600; color: var(--fg-3); transition: color 150ms; }
-.ins-tab:hover { color: var(--fg); } .ins-tab[aria-selected="true"] { color: var(--fg); }
-.ins-tab[aria-selected="true"]::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: 0; height: 2px; border-radius: 2px;
-  background: linear-gradient(90deg, var(--ins-cyan), var(--ins-pink)); box-shadow: 0 0 10px var(--ins-cyan); animation: ins-grow 260ms ease-out both; }
-@keyframes ins-grow { from { transform: scaleX(0.2); opacity: 0; } to { transform: none; opacity: 1; } }
-.ins-label { font-size: 10.5px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--fg-3); }
-.ins-now { border-left: 2px solid var(--ins-cyan); } .ins-after { border-left: 2px solid var(--ins-pink); }
-.ins-shot-after { box-shadow: var(--ins-glow-pink); border-radius: 10px; }
-.ins-scan { position: relative; overflow: hidden; }
-.ins-scan::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgb(34 230 255 / 0.10) 50%, transparent 70%);
-  transform: translateX(-100%); animation: ins-scan 3.2s ease-in-out infinite; pointer-events: none; }
-@keyframes ins-scan { 60%, 100% { transform: translateX(100%); } }
+.ins-tab { position: relative; height: 40px; padding: 0 12px; font-size: 14px; line-height: 20px; font-weight: 600; color: var(--fg-3); transition: color 150ms; }
+.ins-tab:hover { color: var(--fg); }
+.ins-tab[aria-selected="true"] { color: var(--accent-text); }
+.ins-tab[aria-selected="true"]::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--accent); }
+.ins-label { font-size: 12px; line-height: 16px; font-weight: 700; color: var(--fg-3); }
+.ins-now { border-left: 2px solid var(--border-strong); } .ins-after { border-left: 2px solid var(--accent); }
+.ins-shot-after { box-shadow: 0 0 0 2px var(--accent); border-radius: var(--radius-control); }
+.ins-scan { position: relative; }
 @media (prefers-reduced-motion: reduce) {
-  .ins-grid, .ins-title, .ins-rise, .ins-live, .ins-scan::after, .ins-tab[aria-selected="true"]::after { animation: none !important; }
+  .ins-rise, .ins-live { animation: none !important; }
   .ins-card.ins-lift:hover { transform: none; }
 }

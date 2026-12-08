@@ -1,19 +1,20 @@
 import Link from "next/link";
-import { Logo } from "@/components/icons";
+import { Logo, Wordmark } from "@/components/icons";
 import { cn } from "@/lib/utils";
 
-/** The MobPilot wordmark, linking home. Styled with Tailwind utilities and the shared tokens. */
+/** The MobPilot lockup (the designer's mark and wordmark), linking home. */
 export function Brand({ className, gradientId = "mp-logo-brand" }: { className?: string; gradientId?: string }) {
   return (
     <Link
       href="/"
+      aria-label="MobPilot"
       className={cn(
-        "inline-flex w-fit items-center gap-2.5 font-heading text-[19px] leading-none font-bold tracking-[-0.02em] text-ink no-underline",
+        "inline-flex w-fit items-center gap-[7px] text-ink no-underline",
         className
       )}
     >
       <Logo className="size-8 flex-none" gradientId={gradientId} />
-      MobPilot
+      <Wordmark className="h-8 w-auto flex-none" />
     </Link>
   );
 }

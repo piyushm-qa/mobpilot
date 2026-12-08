@@ -34,3 +34,30 @@ export function androidCapabilities(t: AndroidTarget): Record<string, unknown> {
   }
   return caps;
 }
+
+export interface IosTarget {
+  /** The iPhone's UDID, or "auto" for the first one connected. */
+  udid: string;
+  bundleId?: string;
+  /** Keep app data between runs (default true — generated tests should log in themselves). */
+  noReset?: boolean;
+}
+
+/**
+ * W3C capabilities for Appium's XCUITest driver. It drives an iPhone only from a Mac with Xcode (or a
+ * device cloud), so MobPilot uses these for exported projects, not for runs on this PC.
+ */
+export function iosCapabilities(t: IosTarget): Record<string, unknown> {
+  const caps: Record<string, unknown> = {
+    platformName: 'iOS',
+    'appium:automationName': 'XCUITest',
+    'appium:udid': t.udid,
+    'appium:noReset': t.noReset ?? true,
+    'appium:newCommandTimeout': 240,
+    'appium:wdaLaunchTimeout': 120_000,
+    'appium:wdaConnectionTimeout': 120_000,
+    'appium:printPageSourceOnFindFailure': false,
+  };
+  if (t.bundleId) caps['appium:bundleId'] = t.bundleId;
+  return caps;
+}

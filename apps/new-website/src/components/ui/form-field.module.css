@@ -1,19 +1,24 @@
 /* One look for every form field: label, required marker, hint and error (forms-and-copy.md). */
 @layer components {
-  .field { display: grid; gap: 6px; }
-  .label { font-weight: 600; font-size: 14px; color: var(--color-ink); }
-  .optional { font-weight: 400; color: var(--color-faint); margin-left: 4px; }
+  /* Design system: a 13px label 8px above a 44px field, 12px hint or error below. */
+  .field { display: grid; gap: 8px; align-content: start; }
+  .label { font: 600 13px/16px var(--font-sans); color: var(--color-ink); }
+  .optional { font-weight: 500; color: var(--color-faint); margin-left: 4px; }
   /* The app's one required marker: after the label text, always the label's last child. */
   .required { color: var(--color-bad); margin-left: 3px; font-weight: 600; }
-  .hint { display: flex; gap: 6px; align-items: flex-start; font-size: 13px; color: var(--color-faint); }
-  .hint svg { display: none; width: 14px; height: 14px; flex: none; margin-top: 2px; }
+  .hint { display: flex; gap: 4px; align-items: flex-start; font: 500 12px/16px var(--font-sans); color: var(--color-faint); }
+  .hint svg { display: none; width: 16px; height: 16px; flex: none; }
   .met { color: var(--color-ok); }
   .met svg { display: block; }
-  .error { font-size: 13px; color: var(--color-bad); }
+  /* An error says how to fix the problem, with an icon so colour is not the only signal. Its field's
+     hint hides meanwhile: the error covers the same thing. */
+  .error { display: flex; gap: 4px; align-items: center; font: 500 12px/16px var(--font-sans); color: var(--color-bad); }
   .error:empty { display: none; }
-  .check { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; color: var(--color-muted); }
-  .check a { color: var(--color-accent-dark); text-decoration: underline; text-underline-offset: 3px; }
-  .toggle { display: grid; place-items: center; width: 36px; height: 36px; margin-right: -8px; padding: 0; border: 0; border-radius: 10px; background: transparent; color: var(--color-muted); cursor: pointer; }
+  .error svg { width: 14px; height: 14px; flex: none; }
+  .field:has(.error:not(:empty)) .hint { display: none; }
+  .check { display: flex; gap: 12px; align-items: flex-start; font: 500 14px/20px var(--font-sans); color: var(--color-muted); }
+  .check a { color: var(--color-accent); text-decoration: underline; text-underline-offset: 2px; }
+  .toggle { display: grid; place-items: center; width: 36px; height: 36px; margin: -8px -8px -8px 0; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--color-muted); cursor: pointer; }
   .toggle:hover { color: var(--color-ink); background: var(--color-card); }
   .toggle svg { width: 20px; height: 20px; }
 }

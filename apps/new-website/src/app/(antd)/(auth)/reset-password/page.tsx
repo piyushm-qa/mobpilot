@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { AUTH_SIDE, AuthShell, BACK_SIGNIN } from "@/components/layout/auth-shell";
 import { ResetPasswordForm } from "@/features/auth/components/reset-password-form";
 
 export const metadata: Metadata = {
@@ -9,5 +10,9 @@ export const metadata: Metadata = {
 };
 
 export default function ResetPasswordPage() {
-  return <ResetPasswordForm />;
+  return (
+    <AuthShell side={AUTH_SIDE.reset} back={BACK_SIGNIN}>
+      <ResetPasswordForm />
+    </AuthShell>
+  );
 }

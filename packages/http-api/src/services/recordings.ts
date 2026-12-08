@@ -16,7 +16,7 @@ const key = (t: Target): string => `${t.kind}:${t.id}`;
 
 /**
  * Screen recordings for bug evidence: Android via screenrecord (MP4), web via
- * Playwright's screencast (WebM). One recording per device / web project;
+ * Playwright's screencast (WebM); not on iPhones yet. One recording per device / web project;
  * stops itself at the 3-minute cap and saves the artifact anyway.
  */
 export class RecordingService {
@@ -31,6 +31,10 @@ export class RecordingService {
 
   async start(t: Target, projectId: string, label?: string): Promise<RecordingState> {
     if (this.active.has(key(t))) return this.state(t);
+    if (t.kind === 'device' && this.engine.isIos(t.id)) {
+      throw new HttpError(400, 'MobPilot cannot record an iPhone screen yet. Use screenshots as evidence. When motion matters, record it '
+        + 'on the iPhone (Control Centre → Screen Recording) and send the video to the developers with the bug.');
+    }
     const entry: Active = { projectId, label, timer: setTimeout(() => { void this.stop(t).catch(() => undefined); }, (MAX_RECORD_SECONDS + 1) * 1000) };
     try {
       if (t.kind === 'device') {

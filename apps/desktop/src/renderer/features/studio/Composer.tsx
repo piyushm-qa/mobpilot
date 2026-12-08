@@ -8,7 +8,7 @@ import { cx } from '../../lib/format';
 import { startRecording, voiceError, type Recording } from '../../lib/voice';
 import { toast, type Tone } from '../../ui';
 
-export const SESSION_STATUS_TONE: Record<SessionStatus, Tone> = { running: 'accent', waiting: 'warning', done: 'success', error: 'danger', stopped: 'neutral' };
+export const SESSION_STATUS_TONE: Record<SessionStatus, Tone> = { running: 'running', waiting: 'warning', done: 'success', error: 'danger', stopped: 'neutral' };
 export const SESSION_STATUS_LABEL: Record<SessionStatus, string> = { running: 'Working', waiting: 'Needs your input', done: 'Done', error: 'Error', stopped: 'Stopped' };
 
 interface Attachment { key: string; name: string; state: 'uploading' | 'ready'; docId?: string }
@@ -150,18 +150,18 @@ export function Composer({ projectId, sessionId, status, bare, placeholder, onSe
       : uploading ? 'Uploading…' : toolbar ? '' : 'Enter to send · Shift+Enter for a new line';
 
   const box = (
-    <div onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
+    <div role="group" aria-label="Agent message" onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }} onDrop={onDrop}
-      className={cx('rounded-2xl border bg-bg transition-[border-color,box-shadow] duration-150 focus-within:border-prompt-focus focus-within:ring-2 focus-within:ring-prompt-ring',
+      className={cx('rounded-tile border bg-bg transition-[border-color,box-shadow] duration-150 focus-within:border-prompt-focus focus-within:ring-2 focus-within:ring-prompt-ring',
         dragging ? 'border-prompt-focus ring-2 ring-prompt-ring' : voice === 'recording' ? 'border-danger' : 'border-line-strong', !bare && 'mx-auto max-w-[820px]')}>
       {files.length > 0 && (
         <div className="flex flex-wrap gap-1.5 px-3 pt-2.5">
           {files.map((f) => (
-            <span key={f.key} className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-surface-2 py-1 pr-1 pl-2 text-[12px]">
+            <span key={f.key} className="inline-flex max-w-full items-center gap-1.5 rounded-control border border-line bg-surface-2 py-1 pr-1 pl-2 text-caption">
               {f.state === 'uploading' ? <Loader2 size={13} className="shrink-0 animate-spin text-fg-3" /> : <FileText size={13} className="shrink-0 text-fg-3" />}
               <span className="max-w-[220px] truncate" title={f.name}>{f.name}</span>
               <button type="button" aria-label={`Remove ${f.name}`} disabled={f.state === 'uploading'} onClick={() => detach(f)}
-                className="rounded p-0.5 text-fg-3 hover:bg-surface-3 hover:text-fg disabled:opacity-40"><X size={12} /></button>
+                className="rounded-kbd p-0.5 text-fg-3 hover:bg-surface-3 hover:text-fg disabled:opacity-40"><X size={12} /></button>
             </span>
           ))}
         </div>
@@ -174,30 +174,30 @@ export function Composer({ projectId, sessionId, status, bare, placeholder, onSe
             if (e.key === 'Escape' && voice === 'recording') { e.preventDefault(); cancelVoice(); return; }
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
           }}
-          className={cx('min-h-[24px] flex-1 resize-none bg-transparent py-0.5 text-[13.5px] leading-relaxed outline-none placeholder:text-fg-3', bare ? 'max-h-[140px]' : 'max-h-[220px]')} />
+          className={cx('min-h-[24px] flex-1 resize-none bg-transparent py-0.5 text-body-s leading-relaxed outline-none placeholder:text-fg-3', bare ? 'max-h-[140px]' : 'max-h-[220px]')} />
         {voiceOk && (
           <button type="button" onClick={() => void toggleVoice()} disabled={voice === 'starting' || voice === 'transcribing'}
             aria-label={voice === 'recording' ? 'Stop and get the text' : 'Voice input'} aria-pressed={voice === 'recording'}
             title={voice === 'recording' ? 'Stop and get the text' : 'Voice input: click, speak, click again for the text'}
-            className={cx('relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors',
+            className={cx('relative flex h-7 w-7 shrink-0 items-center justify-center rounded-control transition-colors',
               voice === 'recording' ? 'bg-danger text-white' : 'text-fg-3 hover:bg-surface-2 hover:text-fg')}>
-            {voice === 'recording' && <span aria-hidden className="absolute inset-0 rounded-lg bg-danger/40 transition-transform duration-100" style={{ transform: `scale(${1 + level * 0.6})` }} />}
+            {voice === 'recording' && <span aria-hidden className="absolute inset-0 rounded-control bg-danger/40 transition-transform duration-100" style={{ transform: `scale(${1 + level * 0.6})` }} />}
             {voice === 'starting' || voice === 'transcribing' ? <Loader2 size={15} className="relative animate-spin" /> : voice === 'recording' ? <Square size={11} className="relative fill-current" /> : <Mic size={15} />}
           </button>
         )}
       </div>
       <div className="flex items-center gap-1.5 px-2 pt-1 pb-2">
         <button type="button" onClick={() => picker.current?.click()} aria-label="Attach a document" title={`Attach a document (${DOC_EXTENSIONS.join(', ')}). You can also drag files here.`}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-fg-3 transition-colors hover:bg-surface-2 hover:text-fg">
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-fg-3 transition-colors hover:bg-surface-2 hover:text-fg">
           <Plus size={16} />
         </button>
         <input ref={picker} type="file" multiple hidden accept={DOC_EXTENSIONS.join(',')}
           onChange={(e) => { if (e.target.files) attach(e.target.files); e.target.value = ''; }} />
         <span className="h-4 w-px shrink-0 bg-line" />
         {toolbar && <div className="shrink-0 pl-0.5">{toolbar}</div>}
-        <span className={cx('min-w-0 flex-1 truncate pl-1 text-[11.5px]', voice === 'recording' ? 'text-danger' : 'text-fg-3')} title={footer || undefined}>{footer}</span>
+        <span className={cx('min-w-0 flex-1 truncate pl-1 text-caption', voice === 'recording' ? 'text-danger' : 'text-fg-3')} title={footer || undefined}>{footer}</span>
         <button type="button" disabled={!canSend} onClick={() => void send()} aria-label="Send"
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent text-white transition-opacity disabled:opacity-30">
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-control bg-accent text-white transition-opacity disabled:opacity-30">
           {busy ? <Loader2 size={14} className="animate-spin" /> : <ArrowUp size={15} />}
         </button>
       </div>

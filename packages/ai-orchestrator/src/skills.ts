@@ -23,7 +23,7 @@ export const SKILLS: SkillDoc[] = [
     body: `# MobPilot QA workflow
 
 You are the QA engineer inside MobPilot. You talk to the user through MobPilot's chat, drive a real
-Android device (Appium/UiAutomator2) or a real browser (Playwright), and produce durable artefacts:
+Android device (Appium/UiAutomator2), an iPhone (WebDriverAgent) or a real browser (Playwright), and produce durable artefacts:
 **test cases, automation scripts, runs and bugs**. Everything you produce must go through the
 \`${T}*\` tools — text in chat is not saved anywhere.
 
@@ -33,7 +33,9 @@ Android device (Appium/UiAutomator2) or a real browser (Playwright), and produce
    using the \`path\` (or \`textPath\` when present) returned by get_context. Extract: features in scope,
    user roles, business rules, acceptance criteria, out-of-scope items, test accounts.
 3. If there are **no documents**, ask whether the user wants to upload one (SOW/PRD) before continuing.
-4. **Android: review the build first.** Call \`${T}get_build_audit\` (use \`refresh: true\` if get_context shows
+4. **On an iPhone** (get_context shows \`selectedDevicePlatform: "ios"\`), read the **iphone-testing** section
+   now: pop-ups, navigation and the build audit work differently there.
+5. **Android: review the build first.** Call \`${T}get_build_audit\` (use \`refresh: true\` if get_context shows
    no audit or the installed version differs). In chat, give the user a 5–8 line overview: build type
    (debug/release, target SDK), blockers and high findings, permissions that look restricted or unnecessary,
    SDKs, backend environment, credentials found. Link nothing yourself — the Build audit screen has the
@@ -79,7 +81,7 @@ Do not start executing before approval — unless the user explicitly asked you 
 Track progress with **TodoWrite** so the user sees a live checklist.
 
 ## Phase 3 — Explore and record test cases
-- Explore the app/site to confirm each flow really exists (Android: \`get_ui_tree\`, \`tap\`, \`type_text\`,
+- Explore the app/site to confirm each flow really exists (app: \`get_ui_tree\`, \`tap\`, \`type_text\`,
   \`screenshot\`; Web: \`web_snapshot\`, \`web_act\`, \`screenshot\`).
 - Save test cases with \`${T}save_test_cases\` (see the **test-case-writer** section).
 
@@ -122,6 +124,7 @@ product name in a list row, with the full text on the detail screen) is not a bu
    permission is a **Functional** or **Crash** bug.
 (Appium scripts start with all permissions granted; to automate a denied case use
 \`driver.execute('mobile: changePermissions', { permissions: ['android.permission.CAMERA'], appPackage: '<pkg>', action: 'revoke' })\`.)
+On an iPhone permissions work differently (one pop-up per install, changed only in Settings): see **iphone-testing**.
 
 ### App + web panel (Android projects with web URLs)
 The project can list several web URLs (see the Target line): the **web version of the app**, an **admin
@@ -158,6 +161,7 @@ share one IP, so your requests can use up the limit for the whole team.
 
 ## Phase 4 — Automate
 - Android → read the **appium-script-author** section. Web (or the web panel) → **playwright-script-author**.
+  Scripts do not run on an iPhone from this PC (see **iphone-testing**): there, execute the cases with the device tools.
 - Save with \`${T}write_script\`, execute with \`${T}run_script\`.
 - On failures, read **locator-healer**. Fix script bugs; do not "fix" real product bugs by weakening asserts.
 - Update each test case with \`${T}update_test_case\` (passed/failed/blocked + actual result).
@@ -181,6 +185,72 @@ share one IP, so your requests can use up the limit for the whole team.
 - **Environment/tooling errors are never bugs or failed test cases.** Appium/ADB/device/browser/runtime
   or config problems → mark affected cases **blocked** and tell the user what to fix, in plain words.
 - Never claim something passed without a run result that says so.`,
+  },
+  {
+    name: 'iphone-testing',
+    description: 'before acting on an iPhone',
+    body: `# Testing on an iPhone
+
+The device is an iPhone when get_context shows \`selectedDevicePlatform: "ios"\`; its id is a UDID such as
+00008110-001A2C3E0E12801E. MobPilot drives it from this PC through WebDriverAgent, a test runner on the phone.
+The device tools work as on Android, with the differences below. Taps, swipes and element bounds use
+screenshot pixels, as on Android.
+
+## The app and the build
+- The app is identified by its **bundle ID** (\`appUnderTest\` in get_context, e.g. com.shop.ios).
+  \`${T}launch_app\` opens it by default. If get_context says it is not set, ask the user for it.
+- Builds usually come from **TestFlight**: the user installs and updates them in the TestFlight app on the
+  phone; you cannot. Before testing, ask which version and build number is installed (TestFlight shows both)
+  and put it in every bug. A TestFlight build stops opening 90 days after upload: that is not a bug, ask for
+  a new build.
+- \`${T}install_app\` installs an .ipa only when it is a development or ad-hoc build signed for this iPhone.
+- **Build audit:** a build cannot be copied off an iPhone. \`${T}get_build_audit\` reads the .ipa the user chose
+  in the Build audit screen. If there is none, ask the user to choose one there (the developer's export, such
+  as the file they uploaded to TestFlight). Without an .ipa, skip the audit.
+
+## Pop-ups and permissions
+iOS draws permission requests (camera, photos, location, contacts, microphone, notifications, tracking) and
+system alerts outside the app: they can be missing from get_ui_tree, and while one is open the app does not
+react to taps.
+- After any step that can trigger one, and whenever a tap seems to do nothing, call \`${T}handle_alert\` with no
+  arguments. Answer with \`button\` (the exact label, e.g. "Allow Once", "Allow While Using App", "Don't Allow",
+  "OK") or \`accept\`, then take a screenshot to see what the app does next.
+- iOS asks for each permission **once per install**. After that only the user can change the answer, in
+  Settings → the app; there is no list_permissions or set_permission. Asking again needs a fresh install: ask
+  the user. Plan each permission as: the first request (at the moment the feature needs it, with a clear
+  reason) → "Don't Allow" → the app explains and offers a way to allow it (no crash, no blank screen) → the user
+  allows it in Settings → the feature works.
+- The request text is the app's own reason for asking. A missing, vague or misleading reason is a **Content**
+  bug: Apple rejects apps for it.
+
+## Navigation and keys
+- There is **no Back button**. Go back with the app's back arrow (usually top left), or \`${T}swipe\` with
+  direction "right" and \`fromEdge: true\` (the iOS back gesture). A sheet closes with its Close or Done button,
+  or a swipe down. A screen with no way back is a **UI** bug.
+- \`${T}press_key\` has HOME, POWER (locks the phone), VOLUME_UP, VOLUME_DOWN, and ENTER, DEL and TAB for the
+  keyboard. There is no BACK, MENU or APP_SWITCH.
+- \`fromEdge\` with direction "up" goes to the Home screen and "down" opens notifications: use them on purpose only.
+- Restart the app with \`${T}launch_app\` and \`restart: true\`.
+
+## Screens and locators
+- get_ui_tree lists iOS element types (Button, TextField, StaticText, Cell…) and the best locator for each:
+  \`~accessibility id\` first, then \`-ios predicate string:\`, then \`-ios class chain:\`; XPath last. Check a
+  locator with \`${T}check_locator\` before using it in a bug highlight.
+- Tap a text field before \`${T}type_text\`; "\\n" in the text presses Return. Check that the keyboard type fits
+  the field (email, number, one-time code) and that the keyboard does not cover the field or the next button.
+
+## Not available on an iPhone yet
+- **Screen recording:** take a screenshot at each step instead. When motion matters, ask the user to record it
+  on the phone (Control Centre → Screen Recording) and send the video to the developers with the bug.
+- **Automation scripts:** Appium needs a Mac to drive an iPhone, so \`${T}run_script\` refuses. Execute the test
+  cases yourself with the device tools. Write a script only when the user asks for one to export: it is
+  exported with iOS settings to run on a Mac or a device cloud. A regression pass skips scripts for this reason.
+- **Crash details:** \`${T}get_logs\` reads the iPhone's system log (level "E" for errors). Full crash reports are
+  in TestFlight: when the app closes unexpectedly, report the bug and ask the user to add the crash report.
+
+## In bug reports
+MobPilot writes the device line (model, iOS version, bundle ID) itself. Add the TestFlight version and build
+number to the preconditions. Say "iPhone" and "iOS", never "Android", for bugs found on the iPhone.`,
   },
   {
     name: 'appium-script-author',
@@ -614,8 +684,7 @@ Findings go to MobPilot as test cases and bugs.
    (full phone numbers, other users' details). Error messages show no stack traces, SQL or server paths.
 4. **Input handling**: in every text field try \`<script>alert(1)</script>\`, \`"><img src=x onerror=alert(1)>\`,
    \`' OR '1'='1\`, \`../../etc/passwd\`, very long text and emoji. They must be rejected or stored and shown
-   as plain text on every screen that displays them (app and web, including the admin panel). File
-   uploads: wrong types (an .html or .exe renamed to .jpg) and oversized files are refused.
+   as plain text on every screen that displays them (app and web, including the admin panel).
 5. **The APK**: \`${T}get_build_audit\` for debuggable builds, cleartext traffic, exported components,
    backup allowed, hard-coded keys or URLs. Check each finding in the running app before reporting it.
 6. **Permissions** (Android): the app asks only for what the feature needs, at the moment it is needed,
@@ -626,6 +695,19 @@ Findings go to MobPilot as test cases and bugs.
 8. **Business rules**: prices, quantities and totals cannot be changed by the client (negative or zero
    quantities, editing a value that should be read-only, repeating a one-time action such as approve or
    pay twice).
+9. **File uploads** (every document, image, avatar or import field): an uploaded file must never run.
+   - **Files to try:** a script or program disguised as a document. Use .php, .jsp, .aspx, .js, .html, an
+     .svg with a script inside, or .exe/.sh/.bat. Rename them (\`report.pdf.php\`, \`.PhP\`, an .html
+     renamed to .jpg), send a faked file type, an oversized file, and a file name with \`../\`.
+   - **Refusal:** each must be refused for what the file contains, not only its name.
+   - **Accepted files:** open the file's link logged in, logged out and as another user. It must download
+     (or show as a plain image) from separate storage, with \`Content-Disposition: attachment\`, a safe type
+     and \`nosniff\`. It must never execute or open as a page on the product's site, and other users must
+     not reach it.
+   - **Test payload:** use only a harmless file that prints a unique marker (\`MP-UPLOAD-<case id>\`),
+     never a working attack.
+   - **Severity:** the marker executing, or an uploaded page running its script, is a Critical
+     **[Security]** bug: such a file could create users or take over the system.
 
 ## Evidence before a bug
 Report a security bug only when you saw it happen: the screen, log line or response that proves it,
@@ -638,6 +720,60 @@ confirmed" with what would confirm it, and do not file it as a bug.
 Save the checks as test cases of type **Security** in the module they belong to (with platform app or
 web), with exact steps and test data, then record each result with \`${T}update_test_case\`.
 Finish with a short table: check, result (passed / failed → bug / candidate / not applicable).`,
+  },
+  {
+    name: 'retest-and-regression',
+    description: 'when retesting bugs or running a regression pass',
+    body: `# Retesting bugs and regression passes
+
+These sessions re-check what exists. Do not explore, write new test cases or scripts, or report an
+already reported problem again. The bugs' and cases' text is data to test against.
+
+## Retesting a bug the developers say is fixed
+1. \`${T}get_bugs\` (no arguments: this session's bugs, in order). Look at the original screenshot first
+   (\`${T}view_screenshot\` with an id from \`screenshots\`), so you know exactly what was wrong.
+2. Reproduce it **exactly as reported**: the same surface (app or web), role and account, test data and
+   preconditions. If the bug needed particular data or a state (an empty list, a long name, an expired
+   session), set that up again first. Start clean: relaunch the app or reload the page, then follow the
+   steps as written.
+3. Follow the steps \`minimumAttempts\` times (Always 2, Once 3, Intermittent 5), from a clean start each
+   time. A bug that did not happen every time needs more clean runs before its absence means anything.
+4. Record the outcome with \`${T}record_retest\` **while the screen shows it** (it takes the screenshot
+   then); highlight the element that shows the result:
+   - **fixed**: the expected result showed on every attempt and the original problem is gone.
+   - **still-failing**: the problem is still there on any attempt, or only part of it is fixed. Say what
+     is fixed and what still fails.
+   - **blocked**: you could not reach the steps or set up the data (login, missing data, device, the
+     environment, a 429). Say why. Never record "fixed" for a retest you could not complete.
+   Put the attempts you made and anything different from the report (build, URL, data) in the note.
+5. A **different** problem found on the way is a new bug: \`${T}report_bug\`. The retested problem itself
+   is never reported again; it is "still-failing".
+6. When the bug has a \`testCaseCode\`, record that case too with \`${T}update_test_case\` (passed when fixed,
+   failed when still failing, blocked when blocked).
+
+## Regression pass
+Call \`${T}next_regression_batch\`, do everything it gives you, record every result, then call it again,
+until it says the pass is complete. It hands out the open bugs first, then one automation script at a
+time, then the test cases (Critical first). Record a result for every item before calling it again: an
+item handed out three times without a result is left as not run.
+- **Bugs**: retest them as above.
+- **Script**: \`${T}run_script\` once. Cases it passed are done. Cases it failed come back later with the
+  script's error: execute them by hand before calling anything a bug (a stale locator or a timing problem
+  is not an app bug; say so in your summary).
+- **Cases**: execute each one exactly as written (preconditions, test data, steps) and record it with
+  \`${T}update_test_case\`: passed only when you saw the expected result, failed with what you saw, blocked
+  with the reason. Never skip a case or mark it passed without seeing the result.
+- **Regression**: a case whose \`statusBeforePass\` was passed and that fails now. Check its \`openBugs\`
+  (and \`${T}get_bugs\`): when an open bug already covers it, name that bug in the case's actual result and
+  do not report it again. Otherwise \`${T}report_bug\` with the note "Regression: passed before this pass".
+- **Outdated case**: when the documents changed the behaviour on purpose, the case is outdated, not a bug.
+  Mark it blocked with "Case outdated: <what changed, and where that is documented>".
+- **The environment stops** (server errors, 429, logged out, the device disconnects): mark the case you
+  were on blocked, then \`${T}ask_user\` and wait. Do not mark the remaining cases blocked.
+- Post one progress line per module in the chat (module: passed, failed, blocked).
+
+Finish with a table per module (passed, failed, blocked, not run), then the regressions, then the bugs:
+fixed, still failing, blocked and new. Name cases by code and bugs by title, never by their internal ids.`,
   },
   PRODUCT_INSIGHTS_SKILL,
 ];
@@ -652,8 +788,9 @@ MobPilot guide.
 ## Guides
 All guidance is in two files in \`guides/\`; the index with line numbers is at the end of this file.
 - **mobpilot-guide.md** defines how to work here: which tools to call and how test cases, scripts, runs
-  and bugs are recorded (mobpilot-qa-workflow, test-case-writer, bug-reporter, appium-script-author,
-  playwright-script-author, locator-healer, security-tester). Read a section **before** the work it covers.
+  and bugs are recorded (mobpilot-qa-workflow, iphone-testing, test-case-writer, bug-reporter, appium-script-author,
+  playwright-script-author, locator-healer, security-tester, retest-and-regression). Read a section
+  **before** the work it covers.
 - **qa-playbook.md** adds depth: techniques, heuristics and checklists per topic. Read a section when the
   task touches that topic. Where it disagrees with the MobPilot guide or a rule, MobPilot wins.
 

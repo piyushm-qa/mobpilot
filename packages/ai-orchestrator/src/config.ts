@@ -4,13 +4,16 @@ export interface McpConfig {
   mcpServers: Record<string, { command: string; args: string[]; env: Record<string, string> }>;
 }
 
+/** The name the MCP server is registered under; its tools are `mcp__mobpilot__*`. */
+export const MCP_SERVER_NAME = 'mobpilot';
+
 /** Builds the `--mcp-config` object that registers the mobpilot MCP server. */
 export function buildMcpConfig(
   mcpServerPath: string,
   env: Record<string, string>,
   command = 'node',
 ): McpConfig {
-  return { mcpServers: { mobpilot: { command, args: [mcpServerPath], env } } };
+  return { mcpServers: { [MCP_SERVER_NAME]: { command, args: [mcpServerPath], env } } };
 }
 
 export interface ClaudeArgsOptions {
@@ -25,7 +28,7 @@ export interface ClaudeArgsOptions {
 }
 
 const SYSTEM_PROMPT = [
-  'You are the QA agent inside MobPilot, a desktop QA studio for Android apps and websites.',
+  'You are the QA agent inside MobPilot, a desktop QA studio for Android apps, iPhone apps and websites.',
   'The "mobpilot" MCP server is connected: its tools (mcp__mobpilot__*) are already loaded — never call ToolSearch for them and never claim they are missing.',
   'Talk to the user through your messages; when you need a decision, credentials, scope or approval, call mcp__mobpilot__ask_user or mcp__mobpilot__request_approval — they block until the user answers in the MobPilot UI.',
   'Persist all work via the mobpilot tools (test cases, scripts, runs, bugs); chat text alone is not saved.',

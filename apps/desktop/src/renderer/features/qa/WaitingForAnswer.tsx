@@ -32,17 +32,17 @@ export function WaitingForAnswer({ project, session, work }: {
   const asks = q.kind === 'approval' ? 'asks you to approve' : q.kind === 'bug' ? 'wants you to review a bug' : 'asks';
 
   return (
-    <Dialog open onClose={later} width={560} title="Waiting for your response in Studio"
+    <Dialog open onClose={later} width={680} title="Waiting for your response in Studio"
       description={`${work} is paused until you answer. The agent ${asks}:`}>
       <div className="space-y-3">
-        <div className="rounded-lg border border-warning/40 bg-warning/5 p-3">
-          <div className="mb-1.5 flex items-center gap-2 text-[12px] text-fg-2">
+        <div className="rounded-control border border-warning/40 bg-warning/5 p-3">
+          <div className="mb-1.5 flex items-center gap-2 text-caption text-fg-2">
             <MessageCircleQuestion size={14} className="text-warning" />
             {q.header && <Badge tone="warning">{q.header}</Badge>}
           </div>
-          <p className="max-h-[40vh] overflow-y-auto text-[13px] whitespace-pre-wrap">{q.question}</p>
+          <p className="max-h-[40vh] overflow-y-auto text-body-s whitespace-pre-wrap">{q.question}</p>
           {q.options.length > 0 && (
-            <ul className="mt-2.5 space-y-1 text-[12.5px] text-fg-2" aria-label="Choices">
+            <ul className="mt-2.5 space-y-1 text-label text-fg-2" aria-label="Choices">
               {q.options.map((o) => (
                 <li key={o.label}>• <span className="font-medium text-fg">{o.label}</span>{o.description ? ` — ${o.description}` : ''}</li>
               ))}

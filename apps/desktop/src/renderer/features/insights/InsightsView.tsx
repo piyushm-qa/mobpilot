@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   ArrowLeft, ChevronDown, Download, FileText, Globe, Lightbulb, MonitorPlay, Plus, RefreshCw, ScanEye, Search, Smartphone, Sparkles, Trash2, Wand2,
 } from 'lucide-react';
@@ -44,13 +44,13 @@ function ReviewList() {
       <header className="relative flex flex-wrap items-end gap-4 px-8 pt-8 pb-6">
         <div className="min-w-0">
           <div className="ins-label">Product insights</div>
-          <h1 className="ins-title mt-1 text-[26px] leading-tight font-bold tracking-tight">See your product through your users' eyes</h1>
-          <p className="mt-1.5 max-w-[640px] text-[13px] text-fg-3">The agent uses a website or app like its real users, then tells you what to improve, why, and how it will look after the change.</p>
+          <h1 className="ins-title mt-1 text-h2 leading-tight font-bold tracking-tight">See your product through your users' eyes</h1>
+          <p className="mt-1.5 max-w-[640px] text-body-s text-fg-3">The agent uses a website or app like its real users, then tells you what to improve, why, and how it will look after the change.</p>
         </div>
         <button type="button" className="ins-btn ml-auto" onClick={() => setCreating(true)}><Plus size={15} />New review</button>
       </header>
       <div className="relative min-h-0 flex-1 overflow-auto px-8 pb-8">
-        {reviews.loading && !reviews.data && <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-40 rounded-2xl" />)}</div>}
+        {reviews.loading && !reviews.data && <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-40 rounded-card" />)}</div>}
         {reviews.error && <ErrorNote error={reviews.error} />}
         {reviews.data && list.length === 0 && <Welcome onStart={() => setCreating(true)} />}
         {list.length > 0 && (
@@ -66,21 +66,21 @@ function ReviewList() {
 
 function Welcome({ onStart }: { onStart: () => void }) {
   const steps: [ReactNode, string, string][] = [
-    [<Globe key="g" size={18} />, 'Give a URL or pick an app', 'A website, web app or the Android app on your device.'],
+    [<Globe key="g" size={18} />, 'Give a URL or pick an app', 'A website, a web app, or the app on your Android phone or iPhone.'],
     [<ScanEye key="s" size={18} />, 'The agent explores like your users', 'First-time, returning and role users, with screenshots of every rough edge.'],
     [<Wand2 key="w" size={18} />, 'Get clear suggestions', 'What to change, why, and a picture of how it will look after.'],
   ];
   return (
     <div className="ins-card ins-scan ins-rise mx-auto mt-6 max-w-[760px] p-8 text-center">
-      <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl text-[color:var(--ins-cyan)]" style={{ boxShadow: 'var(--ins-glow)' }}><Lightbulb size={22} /></span>
-      <h2 className="mt-4 text-[18px] font-semibold">No reviews yet</h2>
-      <p className="mx-auto mt-1 max-w-[520px] text-[13px] text-fg-3">Start one and watch the agent work in Studio. You can regenerate later and compare versions.</p>
+      <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-tile bg-accent-soft text-accent-text"><Lightbulb size={22} /></span>
+      <h2 className="mt-4 text-h4 font-semibold">No reviews yet</h2>
+      <p className="mx-auto mt-1 max-w-[520px] text-body-s text-fg-3">Start one and watch the agent work in Studio. You can regenerate later and compare versions.</p>
       <div className="mt-6 grid gap-3 text-left sm:grid-cols-3">
         {steps.map(([icon, title, body], i) => (
           <div key={title} className="ins-card ins-rise p-4" style={delay(i + 1)}>
-            <div className="flex items-center gap-2 text-[color:var(--ins-pink)]">{icon}<span className="ins-label">Step {i + 1}</span></div>
-            <div className="mt-2 text-[13px] font-semibold">{title}</div>
-            <div className="mt-1 text-[12px] text-fg-3">{body}</div>
+            <div className="flex items-center gap-2 text-accent-text">{icon}<span className="ins-label">Step {i + 1}</span></div>
+            <div className="mt-2 text-body-s font-semibold">{title}</div>
+            <div className="mt-1 text-caption text-fg-3">{body}</div>
           </div>
         ))}
       </div>
@@ -93,28 +93,27 @@ function ReviewCard({ row, index, onOpen }: { row: ReviewRow; index: number; onO
   const { project: p, counts: c, session: s } = row;
   const live = s?.status === 'running' || s?.status === 'waiting';
   const stat = (n: number | undefined, label: string, cls = '') => (
-    <div className="min-w-0"><div className={cx('text-[20px] font-bold tabular-nums', cls)}>{n ?? 0}</div><div className="truncate text-[11px] text-fg-3">{label}</div></div>
+    <div className="min-w-0"><div className={cx('text-h4 font-bold tabular-nums', cls)}>{n ?? 0}</div><div className="truncate text-caption text-fg-3">{label}</div></div>
   );
   return (
     <button type="button" onClick={onOpen} style={delay(index)} className="ins-card ins-lift ins-rise flex flex-col gap-4 p-5 text-left">
       <div className="flex items-start gap-3">
-        <span className={cx('flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border', p.platform === 'web' ? 'text-[color:var(--ins-cyan)]' : 'text-[color:var(--ins-lime)]')}
-          style={{ borderColor: 'currentColor', boxShadow: '0 0 16px -6px currentColor' }}>
+        <span className={cx('flex h-9 w-9 shrink-0 items-center justify-center rounded-tile', p.platform === 'web' ? 'bg-info-soft text-info' : 'bg-success-soft text-success')}>
           {p.platform === 'web' ? <Globe size={16} /> : <Smartphone size={16} />}
         </span>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[14px] font-semibold" title={p.name}>{p.name}</div>
-          <div className="truncate text-[12px] text-fg-3" title={reviewTarget(p)}>{reviewTarget(p)}</div>
+          <div className="truncate text-body-s font-semibold" title={p.name}>{p.name}</div>
+          <div className="truncate text-caption text-fg-3" title={reviewTarget(p)}>{reviewTarget(p)}</div>
         </div>
         <span className="ins-chip text-fg-3">v{row.version ?? p.insightsVersion ?? 1}</span>
       </div>
       <div className="grid grid-cols-4 gap-2">
         {stat(c.recommendations, 'Suggestions')}
-        {stat(c.byPriority.P1, 'P1', 'text-[color:var(--ins-red)]')}
-        {stat(c.quickWins, 'Quick wins', 'text-[color:var(--ins-lime)]')}
-        {stat(c.defects, 'Defects', 'text-[color:var(--ins-amber)]')}
+        {stat(c.byPriority.P1, 'P1', 'text-danger')}
+        {stat(c.quickWins, 'Quick wins', 'text-success')}
+        {stat(c.defects, 'Defects', 'text-warning')}
       </div>
-      <div className="flex items-center gap-2 text-[12px] text-fg-3">
+      <div className="flex items-center gap-2 text-caption text-fg-3">
         {s ? <span className={cx('flex items-center gap-2', STATUS_CHIP[s.status])}><span className={cx('ins-dot', live && 'ins-live')} /><span className="text-fg-2">{SESSION_STATUS_LABEL[s.status]}</span></span> : 'No session'}
         <span className="ml-auto">{timeAgo(s?.updatedAt ?? p.updatedAt)}</span>
       </div>
@@ -145,10 +144,13 @@ function NewReviewDialog({ open, onClose, onStarted }: { open: boolean; onClose:
   const deviceId = useApp((s) => s.deviceId);
   const online = (devices.data ?? []).filter((d) => d.state === 'device');
   const device = online.find((d) => d.id === deviceId) ?? online[0];
+  // On an iPhone the app is a bundle ID; a package picked for another phone doesn't apply.
+  const iphone = device?.platform === 'ios';
+  useEffect(() => { setPkg(''); }, [iphone]);
 
   const urlOk = /^https?:\/\/[^\s/]+\.[^\s]+/i.test(url.trim());
   const problem = platform === 'web' ? (!url.trim() ? 'Enter the website address' : !urlOk ? 'Enter a full address starting with https://' : null)
-    : (!device ? 'Connect an Android device or start an emulator' : !pkg ? 'Choose the app to review' : null);
+    : (!device ? 'Connect an Android phone or an iPhone, or start an emulator' : !pkg ? 'Choose the app to review' : null);
   const autoName = suggestReviewName(platform, url.trim(), pkg);
 
   const start = async (): Promise<void> => {
@@ -157,7 +159,7 @@ function NewReviewDialog({ open, onClose, onStarted }: { open: boolean; onClose:
     try {
       const r = await post<{ project: Project }>('/insights/reviews', {
         name: name.trim() || autoName || 'Product review', platform, env, focus: focus.trim(),
-        ...(platform === 'web' ? { url: url.trim() } : { appPackage: pkg, deviceId: device?.id }),
+        ...(platform === 'web' ? { url: url.trim() } : { ...(iphone ? { iosBundleId: pkg } : { appPackage: pkg }), deviceId: device?.id }),
       });
       setUrl(''); setPkg(''); setName(''); setFocus('');
       onStarted(r.project.id);
@@ -165,15 +167,15 @@ function NewReviewDialog({ open, onClose, onStarted }: { open: boolean; onClose:
   };
 
   return (
-    <Dialog open={open} onClose={onClose} width={600} title="New product review"
+    <Dialog open={open} onClose={onClose} width={720} title="New product review"
       description="The agent uses the product like its real users and saves every suggestion with a screenshot. Each review is kept as its own project."
       footer={<><button type="button" className="ins-ghost" onClick={onClose}>Cancel</button><button type="button" className="ins-btn" disabled={busy} onClick={() => void start()}><Lightbulb size={14} />{busy ? 'Starting…' : 'Start review'}</button></>}>
       <div className="ins space-y-4" style={{ background: 'none' }}>
         <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="What to review">
-          {([['web', 'Website or web app', <Globe key="g" size={16} />], ['android', 'Android app', <Smartphone key="s" size={16} />]] as const).map(([v, label, icon]) => (
+          {([['web', 'Website or web app', <Globe key="g" size={16} />], ['android', 'Mobile app', <Smartphone key="s" size={16} />]] as const).map(([v, label, icon]) => (
             <button key={v} type="button" role="radio" aria-checked={platform === v} onClick={() => { setPlatform(v); setError(null); }}
-              className={cx('ins-card flex items-center gap-2 px-3 py-2.5 text-[13px] font-medium', platform === v ? 'text-fg' : 'text-fg-2')}
-              style={platform === v ? { boxShadow: 'var(--ins-glow)', borderColor: 'transparent' } : undefined}>
+              className={cx('ins-card flex items-center gap-2 px-3 py-2.5 text-body-s font-medium', platform === v ? 'text-fg' : 'text-fg-2')}
+              style={platform === v ? { boxShadow: '0 0 0 2px var(--accent)', borderColor: 'transparent' } : undefined}>
               {icon}{label}
             </button>
           ))}
@@ -184,7 +186,7 @@ function NewReviewDialog({ open, onClose, onStarted }: { open: boolean; onClose:
           </Field>
         ) : (
           <Field label="App" required hint={device ? `On ${device.name || device.id}` : 'No device connected'}>
-            <AppPicker value={pkg} onChange={setPkg} />
+            <AppPicker platform={iphone ? 'ios' : 'android'} value={pkg} onChange={setPkg} />
           </Field>
         )}
         <Field label="Review name" hint={autoName ? `Leave empty to use "${autoName}"` : undefined}>
@@ -192,12 +194,12 @@ function NewReviewDialog({ open, onClose, onStarted }: { open: boolean; onClose:
         </Field>
         <Field label="What should the review focus on?" hint="Optional: audience, roles and journeys to cover, test accounts, what is out of scope.">
           <Textarea rows={4} value={focus} onChange={(e) => setFocus(e.target.value)}
-            placeholder={'e.g. First-time buyers and sellers. Buyer test account: buyer@test.com / Test@123. Focus on search, checkout and order tracking; payments are out of scope.'} />
+ placeholder={'e.g. First-time buyers and sellers. Buyer test account: buyer@test.com / Test@123. Focus on search, checkout and order tracking; payments are out of scope.'} />
         </Field>
         <Field label="Environment">
           <div className="w-40"><Select value={env} onChange={(e) => setEnv(e.target.value as typeof env)}><option>Dev</option><option>UAT</option><option>Prod</option></Select></div>
         </Field>
-        {env === 'Prod' && <p className="text-[12px] text-warning">On production the agent avoids purchases, posts, messages to real people and anything it cannot undo.</p>}
+        {env === 'Prod' && <p className="text-caption text-warning">On production the agent avoids purchases, posts, messages to real people and anything it cannot undo.</p>}
         {error && <ErrorNote error={error} />}
       </div>
     </Dialog>
@@ -263,8 +265,8 @@ function ReviewDetail({ reviewId }: { reviewId: string }) {
       <header className="flex flex-wrap items-center gap-3 border-b border-line px-6 py-4">
         <button type="button" onClick={back} aria-label="All reviews" title="All reviews" className="ins-ghost h-8 w-8 justify-center p-0"><ArrowLeft size={15} /></button>
         <div className="min-w-0">
-          <div className="flex items-center gap-2"><h1 className="truncate text-[17px] font-semibold" title={p.name}>{p.name}</h1>{live && <span className="ins-dot ins-live text-[color:var(--ins-cyan)]" title="The agent is working" />}</div>
-          <div className="truncate text-[12px] text-fg-3" title={reviewTarget(p)}>{reviewTarget(p)} · {p.env}</div>
+          <div className="flex items-center gap-2"><h1 className="truncate text-title font-semibold" title={p.name}>{p.name}</h1>{live && <span className="ins-dot ins-live text-accent-text" title="The agent is working" />}</div>
+          <div className="truncate text-caption text-fg-3" title={reviewTarget(p)}>{reviewTarget(p)} · {p.env}</div>
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <label className="ins-ghost relative cursor-pointer pr-7">
@@ -287,22 +289,22 @@ function ReviewDetail({ reviewId }: { reviewId: string }) {
         <div className="ins-tabs" role="tablist">
           {tabs.map((t) => (
             <button key={t.value} type="button" role="tab" aria-selected={tab === t.value} onClick={() => setTab(t.value)} className="ins-tab">
-              <span className="flex items-center gap-1.5">{t.icon}{t.label}{t.count ? <span className="rounded-full bg-surface-3 px-1.5 text-[11px] text-fg-2">{t.count}</span> : null}</span>
+              <span className="flex items-center gap-1.5">{t.icon}{t.label}{t.count ? <span className="rounded-full bg-surface-3 px-1.5 text-caption text-fg-2">{t.count}</span> : null}</span>
             </button>
           ))}
         </div>
         {latest && (
-          <span className="ml-auto flex items-center gap-2 text-[12px] text-fg-3">
+          <span className="ml-auto flex items-center gap-2 text-caption text-fg-3">
             <span className={cx('ins-dot', STATUS_CHIP[latest.status], live && 'ins-live')} />
-            {latest.status === 'waiting' ? <button type="button" onClick={() => setTab('studio')} className="font-semibold text-[color:var(--ins-amber)] hover:underline">The agent needs your answer</button> : SESSION_STATUS_LABEL[latest.status]}
+            {latest.status === 'waiting' ? <button type="button" onClick={() => setTab('studio')} className="font-semibold text-warning hover:underline">The agent needs your answer</button> : SESSION_STATUS_LABEL[latest.status]}
           </span>
         )}
       </div>
       {/* Studio: the live browser or device next to the agent conversation (questions are answered there). */}
       {tab === 'studio' && <div className="min-h-0 flex-1"><StudioView project={p} session={{ id: shownSession, set: setStudioSession }} /></div>}
       <div className={cx('min-h-0 flex-1 overflow-auto', tab === 'studio' && 'hidden')}>
-        {pickedVersion !== null && <div className="mx-6 mt-4 rounded-xl border border-line px-4 py-2 text-[12px] text-fg-3">Showing version {version}. <button type="button" className="font-semibold text-[color:var(--ins-cyan)] hover:underline" onClick={() => setPickedVersion(null)}>Back to the latest (v{newest})</button></div>}
-        {insights.loading && !insights.data && <div className="space-y-3 p-6">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-28 rounded-2xl" />)}</div>}
+        {pickedVersion !== null && <div className="mx-6 mt-4 rounded-card border border-line px-4 py-2 text-caption text-fg-3">Showing version {version}. <button type="button" className="font-semibold text-accent-text hover:underline" onClick={() => setPickedVersion(null)}>Back to the latest (v{newest})</button></div>}
+        {insights.loading && !insights.data && <div className="space-y-3 p-6">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-28 rounded-card" />)}</div>}
         {insights.data && tab === 'backlog' && <Suggestions project={p} list={recs} live={live} />}
         {insights.data && tab === 'defects' && <FindingList project={p} list={defects} empty="No defect candidates. Broken behaviour the agent sees during the review appears here, to verify in QA." />}
         {insights.data && tab === 'questions' && <FindingList project={p} list={questions} empty="No open questions. When the agent can't judge something without a decision from the team, it asks here." />}
@@ -329,14 +331,14 @@ function RegenerateDialog({ project, next, open, onClose, onStarted }: { project
     catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
   return (
-    <Dialog open={open} onClose={onClose} width={540} title={`Regenerate as version ${next}`}
+    <Dialog open={open} onClose={onClose} width={660} title={`Regenerate as version ${next}`}
       description={`The agent reviews the whole product again from the start and saves its suggestions as version ${next}. Earlier versions stay as they are: switch between them with the Version menu.`}
       footer={<><button type="button" className="ins-ghost" onClick={onClose}>Cancel</button><button type="button" className="ins-btn" disabled={busy} onClick={() => void start()}><RefreshCw size={14} />{busy ? 'Starting…' : `Start version ${next}`}</button></>}>
       <div className="space-y-3">
         <Field label="Anything to focus on this time?" hint="Optional, e.g. the new checkout released this week, or a buyer account to use.">
           <Textarea rows={3} value={focus} onChange={(e) => setFocus(e.target.value)} placeholder="e.g. Check the redesigned search and filters" />
         </Field>
-        {project.platform === 'android' && !device && <p className="text-[12px] text-warning">Connect the Android device first.</p>}
+        {project.platform === 'android' && !device && <p className="text-caption text-warning">Connect the phone first.</p>}
         {error && <ErrorNote error={error} />}
       </div>
     </Dialog>
@@ -365,7 +367,7 @@ function Suggestions({ project, list, live }: { project: Project; list: Insight[
         <div className="relative w-64">
           <Search size={14} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-fg-3" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search suggestions" aria-label="Search suggestions"
-            className="h-8 w-full rounded-full border border-line bg-transparent pr-3 pl-8 text-[12.5px] outline-none placeholder:text-fg-3 focus:border-[color:var(--ins-cyan)]" />
+            className="h-8 w-full rounded-full border border-line bg-transparent pr-3 pl-8 text-label outline-none placeholder:text-fg-3 focus:border-accent" />
         </div>
         {(['', ...PRIORITIES] as const).map((p) => (
           <button key={p || 'all'} type="button" onClick={() => setPriority(p)} aria-pressed={priority === p}
@@ -373,18 +375,18 @@ function Suggestions({ project, list, live }: { project: Project; list: Insight[
             {p || 'All'} <span className="font-medium opacity-80">{p ? list.filter((i) => i.priority === p).length : list.length}</span>
           </button>
         ))}
-        <span className="ml-auto text-[12px] text-fg-3">
+        <span className="ml-auto text-caption text-fg-3">
           {groups.length} component{groups.length === 1 ? '' : 's'} · {shown.length} of {list.length}
-          {noAfter > 0 && <span className="text-[color:var(--ins-amber)]"> · {noAfter} without an after picture</span>}
+          {noAfter > 0 && <span className="text-warning"> · {noAfter} without an after picture</span>}
         </span>
       </div>
       <div className="space-y-8">
         {groups.map((g, gi) => (
           <section key={g.component} aria-label={g.component}>
             <div className="mb-3 flex items-center gap-2">
-              <span className="ins-dot text-[color:var(--ins-cyan)]" aria-hidden />
-              <h2 className="text-[14px] font-semibold">{g.component}</h2>
-              <span className="text-[12px] text-fg-3">{g.items.length} suggestion{g.items.length === 1 ? '' : 's'}</span>
+              <span className="ins-dot text-accent-text" aria-hidden />
+              <h2 className="text-body-s font-semibold">{g.component}</h2>
+              <span className="text-caption text-fg-3">{g.items.length} suggestion{g.items.length === 1 ? '' : 's'}</span>
             </div>
             <div className="space-y-4">
               {g.items.map((i, n) => <SuggestionCard key={i.id} project={project} insight={i} index={gi + n} />)}
@@ -405,7 +407,7 @@ const DECISION_LABEL: Record<Insight['decision'], string> = { open: 'Open', acce
 
 function Part({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
   if (!children) return null;
-  return <div className={cx('min-w-0', className)}><div className="ins-label mb-1">{label}</div><div className="text-[13px] leading-relaxed whitespace-pre-wrap">{children}</div></div>;
+  return <div className={cx('min-w-0', className)}><div className="ins-label mb-1">{label}</div><div className="text-body-s leading-relaxed whitespace-pre-wrap">{children}</div></div>;
 }
 
 function Decision({ project, insight: i }: { project: Project; insight: Insight }) {
@@ -433,33 +435,33 @@ function SuggestionCard({ project, insight: i, index }: { project: Project; insi
       <div className="flex flex-wrap items-center gap-2">
         {i.priority && <span className={cx('ins-chip', PRIORITY_CHIP[i.priority])} title={PRIORITY_HINT[i.priority]}>{i.priority}</span>}
         {i.quickWin && <span className="ins-chip ins-qw">Quick win</span>}
-        <span className="font-mono text-[11.5px] text-fg-3">{i.code}</span>
-        <span className="ml-auto text-[11.5px] text-fg-3">{DECISION_LABEL[i.decision]}</span>
+        <span className="font-mono text-caption text-fg-3">{i.code}</span>
+        <span className="ml-auto text-caption text-fg-3">{DECISION_LABEL[i.decision]}</span>
       </div>
-      <h3 className="mt-2 text-[15.5px] leading-snug font-semibold">{i.title}</h3>
-      {where && <div className="mt-0.5 text-[12px] text-fg-3">{where}</div>}
+      <h3 className="mt-2 text-title leading-snug font-semibold">{i.title}</h3>
+      {where && <div className="mt-0.5 text-caption text-fg-3">{where}</div>}
       <div className="mt-4 grid gap-5 md:grid-cols-2">
         <Part label="Why change it">{s.why || s.now}</Part>
         <Part label="Suggested improvement">{s.change}</Part>
       </div>
       <div className="mt-5 grid gap-4 md:grid-cols-2">
         <div className="ins-now min-w-0 pl-3">
-          <div className="ins-label mb-1.5 text-[color:var(--ins-cyan)]">Now</div>
-          {s.why && s.now && <p className="mb-2 text-[12.5px] text-fg-2">{s.now}</p>}
-          {i.evidence?.length ? <EvidenceStrip projectId={project.id} ids={i.evidence} /> : <p className="text-[12px] text-fg-3">No screenshot attached.</p>}
+          <div className="ins-label mb-1.5 text-accent-text">Now</div>
+          {s.why && s.now && <p className="mb-2 text-label text-fg-2">{s.now}</p>}
+          {i.evidence?.length ? <EvidenceStrip projectId={project.id} ids={i.evidence} /> : <p className="text-caption text-fg-3">No screenshot attached.</p>}
         </div>
         <div className="ins-after min-w-0 pl-3">
-          <div className="ins-label mb-1.5 text-[color:var(--ins-pink)]">After the change</div>
-          {s.after ? <p className="mb-2 text-[12.5px] whitespace-pre-wrap text-fg-2">{s.after}</p> : <p className="mb-2 text-[12px] text-fg-3">Not described yet.</p>}
+          <div className="ins-label mb-1.5 text-accent-text">After the change</div>
+          {s.after ? <p className="mb-2 text-label whitespace-pre-wrap text-fg-2">{s.after}</p> : <p className="mb-2 text-caption text-fg-3">Not described yet.</p>}
           {i.conceptEvidence?.length ? (
-            <div className="ins-shot-after p-1.5"><EvidenceStrip projectId={project.id} ids={i.conceptEvidence} /><div className="px-1 pt-1 text-[11px] text-[color:var(--ins-pink)]">Proposed concept, not implemented</div></div>
-          ) : <p className="text-[12px] text-[color:var(--ins-amber)]">No after picture yet.</p>}
+            <div className="ins-shot-after p-1.5"><EvidenceStrip projectId={project.id} ids={i.conceptEvidence} /><div className="px-1 pt-1 text-caption text-accent-text">Proposed concept, not implemented</div></div>
+          ) : <p className="text-caption text-warning">No after picture yet.</p>}
         </div>
       </div>
       {i.proposedFlow && <Part label="Proposed layout" className="mt-4">{i.proposedFlow}</Part>}
       <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-line pt-3">
         <Decision project={project} insight={i} />
-        <button type="button" onClick={() => setMore((m) => !m)} aria-expanded={more} className="ml-auto flex items-center gap-1 text-[12px] text-fg-3 hover:text-fg">
+        <button type="button" onClick={() => setMore((m) => !m)} aria-expanded={more} className="ml-auto flex items-center gap-1 text-caption text-fg-3 hover:text-fg">
           More details <ChevronDown size={13} className={cx('transition-transform', more && 'rotate-180')} />
         </button>
       </div>
@@ -480,10 +482,10 @@ function MoreDetails({ insight: i }: { insight: Insight }) {
     ['How to validate', i.validation ?? ''],
   ];
   const shown = rows.filter(([, v]) => v);
-  if (!shown.length) return <p className="mt-3 text-[12px] text-fg-3">No further details.</p>;
+  if (!shown.length) return <p className="mt-3 text-caption text-fg-3">No further details.</p>;
   return (
     <div className="animate-fade-in mt-3 divide-y divide-line">
-      {shown.map(([k, v]) => <div key={k} className="grid grid-cols-[180px_1fr] gap-3 py-1.5 text-[12.5px]"><div className="text-fg-3">{k}</div><div className="whitespace-pre-wrap">{v}</div></div>)}
+      {shown.map(([k, v]) => <div key={k} className="grid grid-cols-[180px_1fr] gap-3 py-1.5 text-label"><div className="text-fg-3">{k}</div><div className="whitespace-pre-wrap">{v}</div></div>)}
     </div>
   );
 }
@@ -494,8 +496,8 @@ function FindingList({ project, list, empty }: { project: Project; list: Insight
     <div className="space-y-4 px-6 py-4">
       {list.map((i, n) => (
         <article key={i.id} className={cx('ins-card ins-rise p-5', i.decision === 'rejected' && 'opacity-55')} style={delay(n)}>
-          <div className="flex items-center gap-2"><span className="font-mono text-[11.5px] text-fg-3">{i.code}</span><span className="ml-auto text-[11.5px] text-fg-3">{DECISION_LABEL[i.decision]}</span></div>
-          <h3 className="mt-1.5 text-[15px] font-semibold">{i.title}</h3>
+          <div className="flex items-center gap-2"><span className="font-mono text-caption text-fg-3">{i.code}</span><span className="ml-auto text-caption text-fg-3">{DECISION_LABEL[i.decision]}</span></div>
+          <h3 className="mt-1.5 text-title font-semibold">{i.title}</h3>
           <div className="mt-3 grid gap-4 md:grid-cols-2">
             {i.kind === 'defect' ? <>
               <Part label="Steps">{i.steps?.length ? <ol className="list-decimal pl-4">{i.steps.map((s, k) => <li key={k}>{s}</li>)}</ol> : null}</Part>
@@ -515,19 +517,21 @@ function FindingList({ project, list, empty }: { project: Project; list: Insight
 
 function ReportSummary({ report: r }: { report: InsightReport | null }) {
   if (!r) return <EmptyState icon={<FileText size={20} />} title="The report is not written yet" body="The agent writes the summary, coverage and limitations as the review goes on. Exports always include whatever is saved so far." />;
-  const card = (title: string, body: ReactNode, i: number) => <section className="ins-card ins-rise space-y-2 p-5" style={delay(i)}><div className="ins-label">{title}</div>{body}</section>;
-  const list = (items: string[]) => (items.length ? <ul className="list-disc space-y-1 pl-5 text-[12.5px]">{items.map((x, n) => <li key={n}>{x}</li>)}</ul> : <p className="text-[12.5px] text-fg-3">Nothing yet.</p>);
+  const card = (title: string, body: ReactNode, i: number, wide = false) => <section className={cx('ins-card ins-rise space-y-2 p-5', wide && '@5xl:col-span-2')} style={delay(i)}><div className="ins-label">{title}</div>{body}</section>;
+  const list = (items: string[]) => (items.length ? <ul className="list-disc space-y-1 pl-5 text-label">{items.map((x, n) => <li key={n}>{x}</li>)}</ul> : <p className="text-label text-fg-3">Nothing yet.</p>);
   const COVERAGE_CHIP: Record<string, string> = { Explored: 'ins-qw', 'Partially Explored': 'ins-p3', 'Not Explored': 'text-fg-3', Blocked: 'ins-p1', 'Not Applicable': 'text-fg-3' };
   return (
-    <div className="mx-auto max-w-[920px] space-y-4 p-6">
-      {card('Summary', <p className="text-[13.5px] leading-relaxed whitespace-pre-wrap">{r.summary || 'Not written yet.'}</p>, 0)}
-      {card('What was covered', r.coverage.length ? (
-        <div className="space-y-1.5">{r.coverage.map((c, n) => <div key={n} className="flex flex-wrap items-center gap-2 text-[12.5px]"><span className={cx('ins-chip', COVERAGE_CHIP[c.status])}>{c.status}</span><span>{c.area}</span>{c.note && <span className="text-fg-3">{c.note}</span>}</div>)}</div>
-      ) : <p className="text-[12.5px] text-fg-3">No coverage inventory yet.</p>, 1)}
-      {card('Worth keeping', list(r.strengths), 2)}
-      {card('Limits of this review', list(r.limitations), 3)}
-      {r.method && card('How it was reviewed', <p className="text-[12.5px] leading-relaxed whitespace-pre-wrap text-fg-2">{r.method}</p>, 4)}
-      <p className="text-[11.5px] text-fg-3">Updated {timeAgo(r.updatedAt)} · Expert review with simulated personas, not validated customer research.</p>
+    <div className="@container px-6 py-4">
+      <div className="grid items-start gap-4 @5xl:grid-cols-2">
+        {card('Summary', <p className="text-body-s leading-relaxed whitespace-pre-wrap">{r.summary || 'Not written yet.'}</p>, 0, true)}
+        {card('What was covered', r.coverage.length ? (
+          <div className="space-y-1.5">{r.coverage.map((c, n) => <div key={n} className="flex flex-wrap items-center gap-2 text-label"><span className={cx('ins-chip', COVERAGE_CHIP[c.status])}>{c.status}</span><span>{c.area}</span>{c.note && <span className="text-fg-3">{c.note}</span>}</div>)}</div>
+        ) : <p className="text-label text-fg-3">No coverage inventory yet.</p>, 1, true)}
+        {card('Worth keeping', list(r.strengths), 2)}
+        {card('Limits of this review', list(r.limitations), 3)}
+        {r.method && card('How it was reviewed', <p className="text-label leading-relaxed whitespace-pre-wrap text-fg-2">{r.method}</p>, 4, true)}
+        <p className="text-caption text-fg-3 @5xl:col-span-2">Updated {timeAgo(r.updatedAt)} · Expert review with simulated personas, not validated customer research.</p>
+      </div>
     </div>
   );
 }

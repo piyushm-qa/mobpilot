@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AdbClient, DeviceEngine } from '@mobpilot/core-engine';
+import { NoMatchError } from '@mobpilot/web-runner';
 import { createServer, tokenMatches, type MobPilotServer } from './server';
 import { pruneOldLogs } from './logging';
 
@@ -19,6 +20,8 @@ beforeEach(async () => {
   });
   // A route that fails unexpectedly, with the token inside the error message.
   srv.app.get('/api/v1/__boom', async () => { throw new Error(`database exploded near ${TOKEN} password=hunter22`); });
+  // What the live browser throws when a locator matches nothing: the agent's input, not a crash.
+  srv.app.get('/api/v1/__nomatch', async () => { throw new NoMatchError('no element matches the target on http://shop.test/ (waited 5 s). Call web_snapshot to see the page\'s roles and names.'); });
 });
 afterEach(async () => {
   await srv.app.close();
@@ -48,6 +51,13 @@ describe('API logging and errors', () => {
     const r = await srv.app.inject({ method: 'POST', url: '/api/v1/projects', headers: { 'x-mobpilot-token': TOKEN }, payload: { name: 'x', platform: 'android' } });
     expect(r.statusCode).toBe(400);
     expect(r.json().error).toContain('appPackage');
+  });
+
+  it('tells the agent when a web locator matches nothing, instead of hiding it as an internal error', async () => {
+    const r = await srv.app.inject({ url: '/api/v1/__nomatch', headers: { 'x-mobpilot-token': TOKEN } });
+    expect(r.statusCode).toBe(404);
+    expect(r.json().error).toContain('no element matches the target');
+    expect(r.json().error).toContain('Call web_snapshot');
   });
 });
 

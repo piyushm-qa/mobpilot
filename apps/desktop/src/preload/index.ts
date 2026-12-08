@@ -18,6 +18,8 @@ const api = {
   openPath: (path: string): Promise<string> => ipcRenderer.invoke('mobpilot:open-path', path),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('mobpilot:open-external', url),
   openTrace: (path: string): Promise<void> => ipcRenderer.invoke('mobpilot:open-trace', path),
+  /** Keeps the window's title bar and native menus on the app's theme. */
+  setNativeTheme: (source: 'light' | 'dark' | 'system'): void => ipcRenderer.send('mobpilot:theme', source),
 };
 
 export type MobpilotBridge = typeof api;

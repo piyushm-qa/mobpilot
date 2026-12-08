@@ -19,7 +19,7 @@ export function HighlightedShot({ projectId, artifactId, region, className, imgC
   const pad = size ? Math.max(6, Math.min(size.w, size.h) / 60) : 0;
   const Tag = onOpen ? 'button' : 'div';
   return (
-    <Tag {...(onOpen ? { type: 'button' as const, onClick: onOpen } : {})} className={cx('relative inline-block max-w-full overflow-hidden rounded-lg border border-line bg-black align-top', onOpen && 'cursor-zoom-in', className)}>
+    <Tag {...(onOpen ? { type: 'button' as const, onClick: onOpen } : {})} className={cx('relative inline-block max-w-full overflow-hidden rounded-control border border-line bg-black align-top', onOpen && 'cursor-zoom-in', className)}>
       <img src={fileUrl(projectId, artifactId)} alt="Bug screenshot" className={cx('block', imgClassName)}
         onLoad={(e) => setSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} />
       {size && region && (() => {
@@ -27,7 +27,7 @@ export function HighlightedShot({ projectId, artifactId, region, className, imgC
         const w = region.width * (1 + grow) + pad * 2; const h = region.height * (1 + grow) + pad * 2;
         const x = region.x + region.width / 2 - w / 2; const y = region.y + region.height / 2 - h / 2;
         return (
-          <span className={cx('bug-highlight pointer-events-none absolute border-[3px] border-dashed border-danger bg-danger/10', region.shape === 'circle' ? 'rounded-[50%]' : 'rounded-md')}
+          <span className={cx('bug-highlight pointer-events-none absolute border-[3px] border-dashed border-danger bg-danger/10', region.shape === 'circle' ? 'rounded-[50%]' : 'rounded-tag')}
             style={{ left: `${(x / size.w) * 100}%`, top: `${(y / size.h) * 100}%`, width: `${(w / size.w) * 100}%`, height: `${(h / size.h) * 100}%` }} />
         );
       })()}
@@ -69,14 +69,14 @@ export function EvidenceStrip({ projectId, ids, region, skipAnnotated }: { proje
     <>
       <div className="flex flex-wrap gap-3">
         {list.map((id) => isVideo(id) ? (
-          <div key={id} className="overflow-hidden rounded-lg border border-line bg-black">
+          <div key={id} className="overflow-hidden rounded-control border border-line bg-black">
             <video src={fileUrl(projectId, id)} controls preload="metadata" className="h-48 w-auto" />
-            <div className="flex items-center gap-1.5 bg-surface-2 px-2 py-1 text-[11.5px] text-fg-3"><Film size={12} />{byId.get(id)?.label ?? 'Screen recording'}</div>
+            <div className="flex items-center gap-1.5 bg-surface-2 px-2 py-1 text-caption text-fg-3"><Film size={12} />{byId.get(id)?.label ?? 'Screen recording'}</div>
           </div>
         ) : (
           <div key={id}>
             <HighlightedShot projectId={projectId} artifactId={id} onOpen={() => setZoom(id)} region={id === highlighted ? region : undefined} />
-            <div className="mt-1 flex items-center gap-1 text-[11px] text-fg-3"><ImageIcon size={11} />{byId.get(id)?.label?.replace(/^Bug( \(highlighted\))?: /, '') ?? 'Screenshot'}</div>
+            <div className="mt-1 flex items-center gap-1 text-caption text-fg-3"><ImageIcon size={11} />{byId.get(id)?.label?.replace(/^Bug( \(highlighted\))?: /, '') ?? 'Screenshot'}</div>
           </div>
         ))}
       </div>

@@ -3,6 +3,7 @@
 import { Button, Input } from "antd";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
+import { BrandLoader } from "@/components/ui/brand-loader";
 import { FormField, fieldAria } from "@/components/ui/form-field";
 import { FormMessage } from "@/components/ui/form-message";
 import { SubmitButton } from "@/components/ui/submit-button";
@@ -174,7 +175,7 @@ function SetupWatcher({ organization, onReady }: { organization: OrganizationSum
 
   return (
     <div className={s.setup} role="status" aria-live="polite">
-      <span className={s.spinner} aria-hidden="true" />
+      <BrandLoader size={36} decorative />
       <span>Setting up {organization.name}… This usually takes a few seconds.</span>
       {problem && <span className="basis-full text-muted">{problem}</span>}
     </div>

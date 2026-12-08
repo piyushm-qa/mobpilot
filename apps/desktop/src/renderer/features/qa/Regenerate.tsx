@@ -42,7 +42,7 @@ export function RegenerateDialog({ project, cases, open, onClose }: { project: P
   };
 
   return (
-    <Dialog open={open} onClose={onClose} width={600} title="Regenerate test cases"
+    <Dialog open={open} onClose={onClose} width={720} title="Regenerate test cases"
       description="The current test cases are deleted and the agent writes a new set from your documents, project instructions and the app.">
       <div className="space-y-4">
         <Field label="Which test cases" required>
@@ -53,9 +53,9 @@ export function RegenerateDialog({ project, cases, open, onClose }: { project: P
         </Field>
         <Field label="What changed?" hint="New document version, a redesigned screen, a feature added or removed… The agent uses this to focus.">
           <Textarea rows={3} value={instructions} maxLength={4000} onChange={(e) => setInstructions(e.target.value)}
-            placeholder="Login now uses an OTP instead of a password; the Profile screen was redesigned." />
+ placeholder="Login now uses an OTP instead of a password; the Profile screen was redesigned." />
         </Field>
-        <div className="rounded-lg border border-line bg-surface-1 p-3 text-[12.5px] text-fg-2">
+        <div className="rounded-control border border-line bg-surface-1 p-3 text-label text-fg-2">
           <div className="mb-1.5 font-medium text-fg">What happens</div>
           <ul className="list-disc space-y-1 pl-4">
             <li>The {inScope.length} current case{inScope.length === 1 ? '' : 's'}{module ? ` in ${module}` : ''} {inScope.length === 1 ? 'is' : 'are'} <b>deleted</b> as soon as you start
@@ -94,7 +94,7 @@ export function RegenerationBanner({ project, view, onReview }: { project: Proje
   const counts = `${diff.added.length} new written · ${diff.deleted.length} old deleted`;
 
   return (
-    <div role="status" className={cx('flex flex-wrap items-center gap-3 border-b border-line px-6 py-2.5 text-[12.5px]', waiting ? 'bg-warning/10' : 'bg-accent/5')}>
+    <div role="status" className={cx('flex flex-wrap items-center gap-3 border-b border-line px-6 py-2.5 text-label', waiting ? 'bg-warning/10' : 'bg-accent/5')}>
       {waiting ? <MessageCircleQuestion size={15} className="text-warning" /> : working ? <Loader2 size={15} className="animate-spin text-accent" /> : <CheckCircle2 size={15} className="text-success" />}
       <div className="min-w-0 flex-1">
         <div className="font-medium">
@@ -149,17 +149,17 @@ export function RegenerationReview({ project, view, open, onClose }: { project: 
   };
 
   return (
-    <Dialog open={open} onClose={onClose} width={820} title="Review regenerated test cases"
+    <Dialog open={open} onClose={onClose} width={960} title="Review regenerated test cases"
       description={`${plural(diff.added.length, 'new test case')} written · ${diff.deleted.length} old deleted`}>
       <div className="max-h-[62vh] space-y-5 overflow-y-auto pr-1">
         {diff.added.length === 0 && (
-          <p className="text-[12.5px] text-fg-2">The agent did not write any test case. Restore brings the old ones back.</p>
+          <p className="text-label text-fg-2">The agent did not write any test case. Restore brings the old ones back.</p>
         )}
         {diff.added.length > 0 && (
           <Section title="New test cases" count={diff.added.length}>
             {diff.added.map((c) => (
-              <div key={c.id} className="flex items-center gap-2 rounded-lg border border-line px-3 py-2">
-                <Badge tone="success">New</Badge><span className="font-mono text-[12px] text-fg-2">{c.code}</span><span className="line-clamp-1">{c.title}</span>
+              <div key={c.id} className="flex items-center gap-2 rounded-control border border-line px-3 py-2">
+                <Badge tone="success">New</Badge><span className="font-mono text-caption text-fg-2">{c.code}</span><span className="line-clamp-1">{c.title}</span>
               </div>
             ))}
           </Section>
@@ -168,7 +168,7 @@ export function RegenerationReview({ project, view, open, onClose }: { project: 
           <Section title="Old test cases (deleted)" count={diff.deleted.length} hint="Restore brings these back and removes the new set. After Keep they are gone.">
             <Button size="sm" variant="ghost" onClick={() => setShowOld(!showOld)}>{showOld ? 'Hide old cases' : 'Show old cases'}</Button>
             {showOld && diff.deleted.map((c) => (
-              <div key={c.id} className="px-1 text-[12px] text-fg-2"><span className="font-mono">{c.code}</span> {c.title}</div>
+              <div key={c.id} className="px-1 text-caption text-fg-2"><span className="font-mono">{c.code}</span> {c.title}</div>
             ))}
           </Section>
         )}
@@ -179,7 +179,7 @@ export function RegenerationReview({ project, view, open, onClose }: { project: 
         <div className="flex-1" />
         <Button variant="ghost" onClick={onClose}>Later</Button>
         <Button variant="primary" loading={busy === 'keep'} disabled={!!busy || session.live || diff.added.length === 0} onClick={() => void keep()}
-          title={diff.added.length === 0 ? 'There is no new test case to keep' : undefined}>Keep new test cases</Button>
+ title={diff.added.length === 0 ? 'There is no new test case to keep' : undefined}>Keep new test cases</Button>
       </div>
     </Dialog>
   );
@@ -188,8 +188,8 @@ export function RegenerationReview({ project, view, open, onClose }: { project: 
 function Section({ title, count, hint, children }: { title: string; count: number; hint?: string; children: React.ReactNode }) {
   return (
     <section>
-      <h3 className="mb-1 text-[12.5px] font-semibold">{title} <span className="font-normal text-fg-3">{count}</span></h3>
-      {hint && <p className="mb-2 text-[12px] text-fg-3">{hint}</p>}
+      <h3 className="mb-1 text-label font-semibold">{title} <span className="font-normal text-fg-3">{count}</span></h3>
+      {hint && <p className="mb-2 text-caption text-fg-3">{hint}</p>}
       <div className="space-y-2">{children}</div>
     </section>
   );
@@ -218,14 +218,14 @@ export function GenerateDialog({ project, docs, existing, open, onClose, platfor
     } catch (e) { setError(e); } finally { setBusy(false); }
   };
   return (
-    <Dialog open={open} onClose={onClose} width={600} title="Generate test cases"
+    <Dialog open={open} onClose={onClose} width={720} title="Generate test cases"
       description="The agent reads your scope documents and writes detailed test cases for every module. No device needed.">
       <div className="space-y-4">
         <div>
-          <div className="mb-1.5 text-[12px] font-medium text-fg-2">From</div>
+          <div className="mb-1.5 text-caption font-medium text-fg-2">From</div>
           <ul className="space-y-1">
             {docs.map((d) => (
-              <li key={d.id} className="flex items-center gap-2 text-[12.5px]"><FileText size={13} className="text-fg-3" />{d.name}
+              <li key={d.id} className="flex items-center gap-2 text-label"><FileText size={13} className="text-fg-3" />{d.name}
                 <Badge className="uppercase">{d.kind}</Badge></li>
             ))}
           </ul>
@@ -240,7 +240,7 @@ export function GenerateDialog({ project, docs, existing, open, onClose, platfor
         <Field label="Anything to focus on?" hint="A module to start with, test data to use, rules the documents don't mention…">
           <Textarea rows={3} value={notes} maxLength={4000} onChange={(e) => setNotes(e.target.value)} placeholder="Start with Login and Registration. Test OTP is 123456." />
         </Field>
-        <div className="rounded-lg border border-line bg-surface-1 p-3 text-[12.5px] text-fg-2">
+        <div className="rounded-control border border-line bg-surface-1 p-3 text-label text-fg-2">
           <div className="mb-1.5 font-medium text-fg">What happens</div>
           <ul className="list-disc space-y-1 pl-4">
             <li>The agent splits the scope into modules (features) and shows the module map in Studio.</li>
@@ -272,7 +272,7 @@ export function GenerationBanner({ project, view }: { project: Project; view: Ge
   };
   const waiting = view.session.status === 'waiting';
   return (
-    <div role="status" className={cx('flex flex-wrap items-center gap-3 border-b border-line px-6 py-2.5 text-[12.5px]', waiting ? 'bg-warning/10' : 'bg-accent/5')}>
+    <div role="status" className={cx('flex flex-wrap items-center gap-3 border-b border-line px-6 py-2.5 text-label', waiting ? 'bg-warning/10' : 'bg-accent/5')}>
       {waiting ? <MessageCircleQuestion size={15} className="text-warning" /> : <Loader2 size={15} className="animate-spin text-accent" />}
       <div className="min-w-0 flex-1">
         <div className="font-medium">{waiting ? 'Waiting for your response in Studio: writing test cases is paused until you answer' : 'Generating test cases from your documents…'}</div>

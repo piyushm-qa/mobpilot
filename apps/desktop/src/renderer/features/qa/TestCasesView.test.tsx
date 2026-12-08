@@ -299,7 +299,8 @@ describe('Test cases → App and Web tabs, module column, columns', () => {
 
   it('puts the filters side by side at a fixed width instead of full-width rows', () => {
     render(<TestCasesView project={project} />);
-    for (const [name, w] of [['Module', 'w-48'], ['Priority', 'w-32'], ['Type', 'w-36']] as const) {
+    // Widths fit each filter's longest default label at the design system's 14px text.
+    for (const [name, w] of [['Module', 'w-52'], ['Priority', 'w-40'], ['Type', 'w-40']] as const) {
       expect(screen.getByRole('combobox', { name }).parentElement!.className).toContain(w);
     }
   });
@@ -384,23 +385,23 @@ describe('Test cases → App and Web tabs, module column, columns', () => {
     expect(screen.queryByText('Verify card payment')).toBeNull();
   });
 
-  it('edits the traceability fields, and asks for the question on a clarification', async () => {
-    cases = [tc('TC_PAY_001', 'PAY', 'Verify card payment', { platform: 'web', sowRef: '§4.3' })];
+  it('keeps the traceability fields it no longer shows, and still asks for the question on a clarification', async () => {
+    // Submodule, role, platform, requirement, phase, release and SOW reference are set by the agent and not edited in the form.
+    cases = [tc('TC_PAY_001', 'PAY', 'Verify card payment', { platform: 'web', sowRef: '§4.3', phase: 'Phase 2', role: 'Buyer', basis: 'clarification' })];
     listView();
     render(<TestCasesView project={project} />);
     fireEvent.click(screen.getByText('Verify card payment'));
     const dialog = within(screen.getByRole('dialog'));
-    expect((dialog.getByPlaceholderText('§4.2.1 Step 2') as HTMLInputElement).value).toBe('§4.3');
-    fireEvent.change(dialog.getByRole('combobox', { name: 'Requirement' }), { target: { value: 'clarification' } });
-    fireEvent.change(dialog.getByRole('combobox', { name: 'Platform' }), { target: { value: '' } });
-    fireEvent.change(dialog.getByPlaceholderText('Phase 1'), { target: { value: 'Phase 2' } });
+    expect(dialog.queryByPlaceholderText('§4.2.1 Step 2')).toBeNull();
+    expect(dialog.queryByRole('combobox', { name: 'Requirement' })).toBeNull();
+    expect(dialog.queryByRole('combobox', { name: 'Platform' })).toBeNull();
     fireEvent.click(dialog.getByRole('button', { name: /^save$/i }));
     expect(dialog.getByText('Write the question to ask the PM/BA')).toBeTruthy();
     expect(put).not.toHaveBeenCalled();
     fireEvent.change(dialog.getByPlaceholderText(/approved time/), { target: { value: 'What is the approved sync time?' } });
     fireEvent.click(dialog.getByRole('button', { name: /^save$/i }));
     await waitFor(() => expect(put).toHaveBeenCalled());
-    expect(put.mock.calls[0]![1]).toMatchObject({ basis: 'clarification', platform: null, phase: 'Phase 2', sowRef: '§4.3', notes: 'What is the approved sync time?' });
+    expect(put.mock.calls[0]![1]).toMatchObject({ basis: 'clarification', platform: 'web', phase: 'Phase 2', sowRef: '§4.3', role: 'Buyer', notes: 'What is the approved sync time?' });
   });
 
   it('generates web cases from the Web tab', async () => {

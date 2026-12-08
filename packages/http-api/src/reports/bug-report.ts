@@ -1,4 +1,4 @@
-import { bugSurface, projectUrls, redactSecrets, type Artifact, type Bug, type Project, type Surface } from '@mobpilot/shared';
+import { mobileKind, appIds, BUG_RETEST_LABEL, bugSurface, lastRetest, projectUrls, redactSecrets, type Artifact, type Bug, type BugStatus, type Project, type Surface } from '@mobpilot/shared';
 import type { Store } from '@mobpilot/store';
 
 /**
@@ -48,7 +48,7 @@ export async function collectAllBugReportData(store: Store, generatedAt = new Da
   return groups.sort((a, b) => b.bugs.length - a.bugs.length || a.project.name.localeCompare(b.project.name));
 }
 
-const esc = (s: unknown): string => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+export const esc = (s: unknown): string => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const rank = (order: readonly string[], v?: string): number => { const i = order.indexOf(v ?? ''); return i < 0 ? order.length : i; };
 
 /** "[Checkout] Total ignores…" → { module: 'Checkout', title: 'Total ignores…' } */
@@ -68,9 +68,21 @@ export function orderBugs(bugs: Bug[]): { bug: Bug; ref: string }[] {
     .map((bug) => ({ bug, ref: refs.get(bug.id)! }));
 }
 
-const fmtDate = (d: Date): string => d.toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+export const fmtDate = (d: Date): string => d.toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 
 const pill = (v?: string): string => v ? `<span class="pill p-${esc(v.toLowerCase())}">${esc(v)}</span>` : '<span class="muted">Not set</span>';
+
+const STATUS_LABEL: Record<BugStatus, string> = { open: 'Open', filed: 'Filed', closed: 'Closed' };
+const statusPill = (s: BugStatus): string => `<span class="pill s-${esc(s)}">${esc(STATUS_LABEL[s] ?? s)}</span>`;
+
+/** The bug's status and, when it was retested, the latest retest: a closed bug says why it is closed. */
+function statusCell(bug: Bug): string {
+  const r = lastRetest(bug);
+  if (!r) return statusPill(bug.status);
+  const when = fmtDate(new Date(r.at));
+  return `${statusPill(bug.status)} <span class="retest">Retest ${esc(when)}: ${esc(BUG_RETEST_LABEL[r.result])}, checked ${r.attempts} time${r.attempts === 1 ? '' : 's'}</span>`
+    + (r.note ? `<div class="retest-note">${esc(redactSecrets(r.note))}</div>` : '');
+}
 
 /** Report copies never carry passwords, OTPs or keys; the stored bug keeps the original text. */
 function redactBug(b: Bug): Bug {
@@ -81,7 +93,7 @@ function redactBug(b: Bug): Bug {
   };
 }
 
-const isHighlighted = (a: Artifact): boolean => /highlight/i.test(a.label ?? '');
+export const isHighlighted = (a: Artifact): boolean => /highlight/i.test(a.label ?? '');
 
 // ─── Automatic layout ────────────────────────────────────────────────────────
 // A4 with 15/17 mm margins leaves ~265 mm per page. The text rows of a bug are
@@ -105,9 +117,11 @@ export function estimateTextMm(bug: Bug, evidenceNotes: number): number {
   const ROW = 5.5; // cell padding + borders per row
   const pre = (bug.preconditions ? lines(`Precondition: ${bug.preconditions}`) : 0) + (bug.testData ? lines(`Test data: ${bug.testData}`) : 0);
   const steps = bug.steps.reduce((n, s) => n + lines(s, CHARS_PER_LINE - 6), 0) || 1;
+  const retest = lastRetest(bug);
   return ROW + LINE_MM // Bug ID
     + ROW + lines(bug.title, 76) * 6 // Title (11pt)
     + ROW + LINE_MM // Priority
+    + ROW + LINE_MM + (retest ? lines(retest.note) * LINE_MM : 0) // Status, with the latest retest
     + ROW + (pre + steps) * LINE_MM + (pre ? 2 : 0)
     + ROW + lines(bug.expected) * LINE_MM
     + ROW + lines(bug.actual) * LINE_MM
@@ -156,7 +170,7 @@ const version = (d: BugReportData): string =>
   d.app?.versionName ? `${d.app.versionName}${d.app.versionCode !== undefined ? ` (${d.app.versionCode})` : ''}` : 'Not recorded';
 const target = (d: BugReportData): string =>
   d.surface === 'web' ? projectUrls(d.project).map((u) => u.url).join(', ')
-    : d.project.platform === 'android' ? (d.project.appPackage ?? d.app?.packageName ?? '') : (d.project.startUrl ?? '');
+    : d.project.platform === 'android' ? (appIds(d.project).join(', ') || d.app?.packageName || '') : (d.project.startUrl ?? '');
 /** "Web bugs" / "App bugs" for a report limited to one side. */
 export const surfaceLabel = (s?: Surface): string => (s === 'web' ? 'Web' : s === 'app' ? 'App' : '');
 const priorities = (bugs: Bug[]): (typeof PRIORITY_ORDER)[number][] =>
@@ -201,6 +215,7 @@ export async function renderBugReportHtml(input: BugReportData | BugReportData[]
     <tr><th>Bug ID</th><td class="ref">${esc(label)}</td></tr>
     <tr><th>Title</th><td class="title">${esc(bug.title)}</td></tr>
     <tr><th>Priority</th><td>${pill(bug.priority)}</td></tr>
+    <tr><th>Status</th><td>${statusCell(bug)}</td></tr>
     ${bug.description ? `<tr><th>Description</th><td>${esc(bug.description)}</td></tr>` : ''}
     <tr><th>Steps to reproduce</th><td>${pre}${bug.steps.length ? `<ol>${bug.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>` : '<span class="muted">Not recorded</span>'}</td></tr>
     <tr><th>Expected result</th><td>${esc(bug.expected) || '<span class="muted">Not recorded</span>'}</td></tr>
@@ -213,7 +228,7 @@ export async function renderBugReportHtml(input: BugReportData | BugReportData[]
   }
 
   const summaryRows = (g: Group): string => g.ordered.map(({ bug, ref, anchor }) =>
-    `<tr><td class="nowrap"><a href="#${esc(anchor)}">${esc(ref)}</a></td><td>${esc(bug.title)}</td><td>${pill(bug.priority)}</td></tr>`).join('');
+    `<tr><td class="nowrap"><a href="#${esc(anchor)}">${esc(ref)}</a></td><td>${esc(bug.title)}</td><td>${pill(bug.priority)}</td><td>${statusPill(bug.status)}</td></tr>`).join('');
 
   let cover: string;
   if (!many) {
@@ -231,11 +246,11 @@ export async function renderBugReportHtml(input: BugReportData | BugReportData[]
   </dl>
   ${totalsBlock(d.bugs)}
   <h2>Bug summary</h2>
-  ${d.bugs.length ? `<table class="summary"><thead><tr><th>Bug ID</th><th>Title</th><th>Priority</th></tr></thead><tbody>${summaryRows(groups[0]!)}</tbody></table>` : '<p class="muted">No bugs have been reported for this project.</p>'}`;
+  ${d.bugs.length ? `<table class="summary"><thead><tr><th>Bug ID</th><th>Title</th><th>Priority</th><th>Status</th></tr></thead><tbody>${summaryRows(groups[0]!)}</tbody></table>` : '<p class="muted">No bugs have been reported for this project.</p>'}`;
   } else {
     const cols = priorities(allBugs);
     const projectRows = groups.map((g) => `<tr><td><b>${esc(g.data.project.name)}</b><div class="sub">${esc(target(g.data) || '—')}</div></td>`
-      + `<td>${esc(g.data.project.platform === 'android' ? 'Android' : 'Web')}</td><td>${esc(version(g.data))}</td>`
+      + `<td>${esc(g.data.project.platform === 'android' ? mobileKind(g.data.project) : 'Web')}</td><td>${esc(version(g.data))}</td>`
       + `<td class="num"><b>${g.data.bugs.length}</b></td>${cols.map((p) => `<td class="num">${g.data.bugs.filter((b) => b.priority === p).length}</td>`).join('')}</tr>`).join('');
     const withBugs = groups.filter((g) => g.data.bugs.length);
     cover = `
@@ -249,8 +264,8 @@ export async function renderBugReportHtml(input: BugReportData | BugReportData[]
   <h2>Projects</h2>
   <table class="summary projects"><thead><tr><th>Project</th><th>Platform</th><th>Version</th><th class="num">Bugs</th>${cols.map((p) => `<th class="num">${p}</th>`).join('')}</tr></thead><tbody>${projectRows}</tbody></table>
   <h2 class="gap">Bug summary</h2>
-  ${withBugs.length ? `<table class="summary"><thead><tr><th>Bug ID</th><th>Title</th><th>Priority</th></tr></thead><tbody>${withBugs.map((g) =>
-    `<tr class="group"><td colspan="3">${esc(g.data.project.name)} · ${g.data.bugs.length} bug${g.data.bugs.length === 1 ? '' : 's'}</td></tr>${summaryRows(g)}`).join('')}</tbody></table>`
+  ${withBugs.length ? `<table class="summary"><thead><tr><th>Bug ID</th><th>Title</th><th>Priority</th><th>Status</th></tr></thead><tbody>${withBugs.map((g) =>
+    `<tr class="group"><td colspan="4">${esc(g.data.project.name)} · ${g.data.bugs.length} bug${g.data.bugs.length === 1 ? '' : 's'}</td></tr>${summaryRows(g)}`).join('')}</tbody></table>`
     : '<p class="muted">No bugs have been reported in any project.</p>'}`;
   }
 
@@ -303,6 +318,11 @@ export async function renderBugReportHtml(input: BugReportData | BugReportData[]
   .p-high { background: #fde9d7; color: #a4470b; }
   .p-medium { background: #fff4c7; color: #7a5b00; }
   .p-low { background: #e4eefc; color: #1f4f9c; }
+  .s-open { background: #fde2e1; color: #a1161b; }
+  .s-filed { background: #e4eefc; color: #1f4f9c; }
+  .s-closed { background: #e6e8ec; color: #474c59; }
+  .retest { font-size: 9pt; color: #5b6170; margin-left: 1.5mm; }
+  .retest-note { font-size: 9pt; color: #343846; margin-top: 1mm; }
 </style></head>
 <body>
 <section class="cover">${cover}

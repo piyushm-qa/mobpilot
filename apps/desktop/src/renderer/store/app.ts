@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 export type View = 'projects' | 'insights' | 'studio' | 'audit' | 'testcases' | 'bugs' | 'scripts' | 'runs' | 'devices' | 'settings';
+export type SettingsSection = 'environment' | 'iphone' | 'agent' | 'integrations' | 'webhooks' | 'appearance';
 
 interface AppState {
   view: View;
@@ -11,8 +12,14 @@ interface AppState {
   scriptId: string | null;
   /** Open Product insights review (its own project), separate from the QA project above. */
   reviewId: string | null;
+  /** Settings tab to open with, e.g. Integrations from a bug's "Connect" button; any other navigation clears it. */
+  settingsSection: SettingsSection | null;
+  /** Retest or regression pass to open on the Runs page ("View report"); any other navigation clears it. */
+  passId: string | null;
+  /** Bug to select on the Bugs page (a link from a pass report); any other navigation clears it. */
+  bugId: string | null;
   setupOpen: boolean;
-  go: (view: View, extra?: Partial<Pick<AppState, 'projectId' | 'sessionId' | 'runId' | 'scriptId' | 'reviewId'>>) => void;
+  go: (view: View, extra?: Partial<Pick<AppState, 'projectId' | 'sessionId' | 'runId' | 'scriptId' | 'reviewId' | 'settingsSection' | 'passId' | 'bugId'>>) => void;
   setProject: (id: string | null) => void;
   setDevice: (id: string | null) => void;
   setSession: (id: string | null) => void;
@@ -32,11 +39,17 @@ export const useApp = create<AppState>((set) => ({
   runId: null,
   scriptId: null,
   reviewId: null,
+  settingsSection: null,
+  passId: null,
+  bugId: null,
   setupOpen: false,
   go: (view, extra = {}) => {
     if (extra.projectId !== undefined) write('mobpilot.projectId', extra.projectId);
     set((s) => ({
       view,
+      settingsSection: null,
+      passId: null,
+      bugId: null,
       ...extra,
       ...(extra.projectId && extra.projectId !== s.projectId ? { sessionId: extra.sessionId ?? null, runId: null, scriptId: null } : {}),
     }));

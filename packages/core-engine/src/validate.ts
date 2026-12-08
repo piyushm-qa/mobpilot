@@ -44,3 +44,27 @@ export function assertPermissionName(p: string): string {
 export function isValidPackageName(pkg: string): boolean {
   return pkg.length <= 255 && PACKAGE.test(pkg);
 }
+
+// iPhone UDIDs: 00008110-001A2C3E0E12801E (2018 and later) or 40 hex characters (older models).
+const UDID = /^(?:[0-9A-Fa-f]{8}-[0-9A-Fa-f]{16}|[0-9A-Fa-f]{40})$/;
+// Apple's rule: letters, digits, hyphens and periods. The first character is never a hyphen, so it can't read as an option.
+const BUNDLE_ID = /^[A-Za-z0-9][A-Za-z0-9-]*(\.[A-Za-z0-9-]+)*$/;
+
+/** True for an iPhone/iPad UDID as go-ios and Apple's tools print it. */
+export function isUdid(id: string): boolean {
+  return UDID.test(id);
+}
+
+export function assertUdid(id: string): string {
+  if (!UDID.test(id)) throw new BadRequestError(`Invalid iPhone id: ${JSON.stringify(id)}`);
+  return id;
+}
+
+export function isValidBundleId(id: string): boolean {
+  return id.length <= 155 && BUNDLE_ID.test(id);
+}
+
+export function assertBundleId(id: string): string {
+  if (!isValidBundleId(id)) throw new BadRequestError(`Invalid iOS bundle ID: ${JSON.stringify(id)}`);
+  return id;
+}

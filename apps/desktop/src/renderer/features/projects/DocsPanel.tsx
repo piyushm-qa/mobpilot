@@ -70,25 +70,25 @@ export function DocsPanel({ projectId, compact }: { projectId: string; compact?:
       onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
       onDragLeave={() => setDrag(false)}
       onDrop={(e) => { e.preventDefault(); setDrag(false); if (e.dataTransfer.files.length) void upload(e.dataTransfer.files); }}
-      className={cx('rounded-xl border border-dashed transition-colors', drag ? 'border-accent bg-accent-soft' : 'border-line-strong')}
+      className={cx('rounded-card border border-dashed transition-colors', drag ? 'border-accent bg-accent-soft' : 'border-line-strong')}
     >
       <input ref={input} type="file" multiple accept={ACCEPT} className="hidden" onChange={(e) => { if (e.target.files) void upload(e.target.files); e.target.value = ''; }} />
       {list.length === 0 && !docs.loading ? (
         <EmptyState className={compact ? 'py-8' : ''} icon={<FileText size={20} />} title="Add project documents"
           body="Drop your SOW, PRD, specs or test plan (PDF, DOCX, Markdown, text). The agent reads them before planning tests and asks you about anything unclear."
-          action={<Button variant="primary" icon={<Upload size={14} />} loading={uploading > 0} onClick={() => input.current?.click()}>Upload documents</Button>} />
+          action={<Button variant="primary" icon={<Upload size={14} />} loading={uploading> 0} onClick={() => input.current?.click()}>Upload documents</Button>} />
       ) : (
         <div className="p-2">
           {list.map((d) => (
-            <div key={d.id} className="group flex items-center gap-3 rounded-lg px-2.5 py-2 hover:bg-surface-2">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-3 text-fg-2"><FileText size={15} /></div>
+            <div key={d.id} className="group flex items-center gap-3 rounded-control px-2.5 py-2 hover:bg-surface-2">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-control bg-surface-3 text-fg-2"><FileText size={15} /></div>
               <div className="min-w-0 flex-1">
-                <div className="truncate text-[13px] font-medium" title={d.name}>{d.name}</div>
-                <div className="truncate text-[12px] text-fg-3">{bytes(d.size)} · added {timeAgo(d.addedAt)}{d.textPath ? ' · text extracted' : ''}</div>
+                <div className="truncate text-body-s font-medium" title={d.name}>{d.name}</div>
+                <div className="truncate text-caption text-fg-3">{bytes(d.size)} · added {timeAgo(d.addedAt)}{d.textPath ? ' · text extracted' : ''}</div>
               </div>
               {/* Select is always w-full; the wrapper sets its width so the name column keeps its space. */}
               <div className="w-[150px] shrink-0">
-                <Select value={d.kind} onChange={(e) => void setKind(d, e.target.value as DocKind)} className="text-[12px]" aria-label="Document type">
+                <Select value={d.kind} onChange={(e) => void setKind(d, e.target.value as DocKind)} aria-label="Document type">
                   {DOC_KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
                 </Select>
               </div>
@@ -100,7 +100,7 @@ export function DocsPanel({ projectId, compact }: { projectId: string; compact?:
           ))}
           <div className="flex items-center gap-2 px-2.5 pt-2 pb-1">
             <Button size="sm" variant="ghost" icon={uploading ? <Spinner size={13} /> : <Upload size={13} />} onClick={() => input.current?.click()}>Add more</Button>
-            <span className="text-[12px] text-fg-3">or drop files here</span>
+            <span className="text-caption text-fg-3">or drop files here</span>
           </div>
         </div>
       )}

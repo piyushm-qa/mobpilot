@@ -1,11 +1,16 @@
 import { stat } from 'node:fs/promises';
 import { extname, join } from 'node:path';
-import { isEnvironmentError, type Run, type RunTestResult, type Script } from '@mobpilot/shared';
+import { isEnvironmentError, type PassCaseStatus, type Run, type RunTestResult, type Script } from '@mobpilot/shared';
 import { runWdioScript, type AppiumServer, type RuntimeEnv } from '@mobpilot/appium-runner';
 import { runPlaywrightTest } from '@mobpilot/web-runner';
 import { newId, now, type Store } from '@mobpilot/store';
 import type { EventBus } from '@mobpilot/webhooks';
 import { Hub } from './hub';
+import { isUdid } from '@mobpilot/core-engine';
+
+/** Why an Appium script can't run on an iPhone from MobPilot yet, and what to do instead. */
+export const IPHONE_SCRIPTS = 'Appium scripts run on Android devices only for now: on an iPhone, Appium needs a Mac. '
+  + 'Export the script with iOS settings to run it on a Mac or a device cloud, or start a regression pass: the agent runs the test cases on the iPhone.';
 
 export type RunStreamEvent =
   | { kind: 'output'; text: string }
@@ -20,6 +25,8 @@ export class RunManager {
   private readonly busy = new Map<string, string>();
   private readonly aborts = new Map<string, AbortController>();
   private readonly finished = new Map<string, Promise<Run>>();
+  /** Called with the case results of a finished run, before the run counts as finished (see `wait`). */
+  onCaseResults?: (run: Run, results: { code: string; status: PassCaseStatus; actual: string }[]) => Promise<void>;
 
   constructor(
     private readonly store: Store,
@@ -31,11 +38,14 @@ export class RunManager {
   ) {}
 
   /** Starts a run and returns immediately with the `running` record. */
-  async start(projectId: string, scriptId: string, opts: { deviceId?: string } = {}): Promise<Run> {
+  async start(projectId: string, scriptId: string, opts: { deviceId?: string; sessionId?: string } = {}): Promise<Run> {
     const project = await this.store.getProject(projectId);
     const script = await this.store.scripts.get(projectId, scriptId);
     if (script.framework === 'appium-wdio' && !opts.deviceId) {
       throw Object.assign(new Error('Select an Android device before running an Appium script.'), { name: 'BadRequestError' });
+    }
+    if (script.framework === 'appium-wdio' && isUdid(opts.deviceId!)) {
+      throw Object.assign(new Error(IPHONE_SCRIPTS), { name: 'BadRequestError' });
     }
     const lane = script.framework === 'appium-wdio' ? `device:${opts.deviceId}` : `web:${projectId}`;
     const holder = this.busy.get(lane);
@@ -45,7 +55,7 @@ export class RunManager {
     const run: Run = {
       id: newId('run'), projectId, scriptId, scriptName: script.name, scriptVersion: script.version,
       framework: script.framework, status: 'running', deviceId: opts.deviceId, startedAt: now(),
-      tests: [], artifacts: [], output: '',
+      tests: [], artifacts: [], output: '', ...(opts.sessionId ? { sessionId: opts.sessionId } : {}),
     };
     await this.store.runs.put(run);
     this.busy.set(lane, run.id);
@@ -128,17 +138,19 @@ export class RunManager {
   /** Marks test cases passed/failed from test titles that start with their code. */
   private async syncTestCases(run: Run): Promise<void> {
     const cases = await this.store.testCases.list(run.projectId);
+    const results: { code: string; status: PassCaseStatus; actual: string }[] = [];
     for (const t of run.tests) {
       const code = TC_CODE.exec(t.title)?.[0];
       const tc = code && cases.find((c) => c.code === code);
       if (!tc || t.status === 'skipped') continue;
       // A failure caused by the environment says nothing about the app: blocked, not failed.
       const blocked = t.status === 'failed' && isEnvironmentError(t.error);
-      await this.store.testCases.update(run.projectId, tc.id, (c) => ({
-        ...c, status: t.status === 'passed' ? 'passed' : blocked ? 'blocked' : 'failed',
-        actual: t.status === 'passed' ? `Passed in run ${run.id}` : `${blocked ? 'Blocked by environment: ' : ''}${t.error ?? 'Failed'}`.slice(0, 1000),
-      }));
+      const status = t.status === 'passed' ? 'passed' : blocked ? 'blocked' : 'failed';
+      const actual = t.status === 'passed' ? `Passed in run ${run.id}` : `${blocked ? 'Blocked by environment: ' : ''}${t.error ?? 'Failed'}`.slice(0, 1000);
+      await this.store.testCases.update(run.projectId, tc.id, (c) => ({ ...c, status, actual }));
+      results.push({ code: tc.code, status, actual });
     }
+    if (results.length && this.onCaseResults) await this.onCaseResults(run, results).catch((e) => console.warn(`[mobpilot] could not record run ${run.id} in its pass: ${(e as Error).message}`));
     this.bus.publish({ type: 'testcases.changed', timestamp: now(), projectId: run.projectId });
   }
 }

@@ -4,6 +4,7 @@ import { Input, type InputRef } from "antd";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef } from "react";
+import { IconFieldMail, IconLock } from "@/components/icons";
 import { announceSignOut } from "@/lib/client/session-channel";
 import s from "@/components/layout/auth.module.css";
 import { FormField, fieldAria } from "@/components/ui/form-field";
@@ -53,7 +54,8 @@ export function SignInForm() {
             type="email"
             autoComplete="email"
             inputMode="email"
-            placeholder="Enter your email address"
+            prefix={<IconFieldMail />}
+            placeholder="Enter your email"
             defaultValue={form.state.values?.email}
             onChange={() => form.clear("email")}
             {...emailLimit.inputProps}
@@ -65,13 +67,14 @@ export function SignInForm() {
             ref={password}
             name="password"
             autoComplete="current-password"
+            prefix={<IconLock />}
             placeholder="Enter your password"
             onChange={() => form.clear("password")}
             {...passwordLimit.inputProps}
             {...fieldAria(form.fieldId("password"), { error: err("password", passwordLimit), required: true })}
           />
         </FormField>
-        <p className="-mt-2 text-sm">
+        <p className={s["forgot-link"]}>
           <Link href="/forgot-password">Forgot your password?</Link>
         </p>
         <SubmitButton pendingLabel="Signing in…" pending={form.pending}>
@@ -114,7 +117,7 @@ function SignInNotice() {
     if (signedOut) announceSignOut();
   }, [signedOut]);
   return (
-    <FormMessage tone={notice?.tone ?? "info"} className="mt-6">
+    <FormMessage tone={notice?.tone ?? "info"} className={notice ? "mt-6" : undefined}>
       {notice?.text}
     </FormMessage>
   );

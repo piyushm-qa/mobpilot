@@ -1,6 +1,4 @@
-import {
-  groupByComponent, insightReportId, insightVersion, projectUrls, sortInsights, type Artifact, type Insight, type InsightReport, type Project,
-} from '@mobpilot/shared';
+import { mobileKind, appIds, groupByComponent, insightReportId, insightVersion, projectUrls, sortInsights, type Artifact, type Insight, type InsightReport, type Project } from '@mobpilot/shared';
 import type { Store } from '@mobpilot/store';
 import type { ImageSource } from './bug-report';
 
@@ -28,7 +26,7 @@ export async function collectInsightsData(store: Store, projectId: string, gener
 
 /** What was reviewed, in words: the site URL(s) or the app package. */
 export function reviewTarget(p: Project): string {
-  return p.platform === 'web' ? projectUrls(p).map((u) => u.url).join(', ') || '(no URL)' : `Android app ${p.appPackage ?? ''}`.trim();
+  return p.platform === 'web' ? projectUrls(p).map((u) => u.url).join(', ') || '(no URL)' : `${mobileKind(p)} app ${appIds(p).join(', ')}`.trim();
 }
 
 /** EV-001… in order of first use (current screens, then "after" pictures), one stable reference per screenshot. */

@@ -1,61 +1,76 @@
+import Image from "next/image";
+import Link from "next/link";
 import type { ReactNode } from "react";
-import { BrandClickUp, BrandJira, IconCalendar, IconDevices } from "@/components/icons";
+import { IconBack } from "@/components/icons";
 import { cn } from "@/lib/utils";
-import s from "./auth.module.css";
 import { Brand } from "./brand";
-import { LiveRun } from "./live-run";
-import { SideHeading } from "./side-heading";
+import s from "./auth.module.css";
+
+/** The details panel's copy: a two-tone headline (two short sentences) and one lead line. */
+export type AuthSide = { line1: string; line2: string; lead: string };
+/** Where the form panel's back link goes: the landing page, or sign-in from the password pages. */
+export type AuthBack = { href: string; label: string };
 
 /**
- * The sign-up / sign-in shell: the form panel (each page's content) and the "Why MobPilot" side
- * panel. A Server Component; the only client parts are the side heading and the showcase animation.
+ * The account pages' two-panel shell (MobPilot Design System), a Server Component with no client code.
+ *
+ * - Left (visually; the form comes first in the HTML so keyboard and screen-reader users reach it
+ *   first): the details panel on the Night gradient, with the white lockup, the two-tone headline,
+ *   the lead and the waves on dark. Text only, by the product owner's decision: no cards or
+ *   illustrations.
+ * - Right: the plain white form panel (no waves), with a top bar (back link; on phones a back arrow
+ *   with the colour logo centred), the page's form, and a bottom bar (copyright, terms, privacy).
+ *
+ * Each page renders it with its own copy, so it is not in the (auth) layout.
  */
-export function AuthShell({ children }: { children: ReactNode }) {
+export function AuthShell({ side, back, children }: { side: AuthSide; back: AuthBack; children: ReactNode }) {
   return (
     <div className={s.page}>
       <main className={s.shell}>
         <section className={cn(s.panel, s["form-panel"])}>
-          <Brand gradientId="mp-logo-auth" />
+          <div className={s["panel-top"]}>
+            <Link href={back.href} className={s["back-link"]}>
+              <IconBack />
+              <span className={s["back-label"]}>{back.label}</span>
+            </Link>
+            {/* A wrapper, because Brand's own utility classes would override display: none. */}
+            <span className={s["panel-brand"]}>
+              <Brand gradientId="mp-logo-auth" />
+            </span>
+          </div>
           <div className={s["form-wrap"]}>{children}</div>
+          <footer className={s["panel-foot"]}>
+            <span>© 2026 MobPilot</span>
+            <nav aria-label="Legal">
+              <Link href="/terms">Terms of service</Link>
+              <Link href="/privacy">Privacy policy</Link>
+            </nav>
+          </footer>
         </section>
-        <aside className={cn(s.panel, s["side-panel"])} aria-label="Why MobPilot">
-          <div className={s["cols-wrap"]} aria-hidden="true">
-            <div className={s.cols}>
-              {Array.from({ length: 15 }, (_, i) => (
-                <i key={i} />
-              ))}
-            </div>
-          </div>
+        <aside className={cn(s.panel, s["side-panel"])} aria-label="About MobPilot">
+          <Link href="/" className={s["side-brand"]} aria-label="MobPilot home">
+            <Image src="/brand/mobpilot-logo-horizontal-white.svg" alt="" width={138} height={32} unoptimized />
+          </Link>
           <div className={s["side-copy"]}>
-            <SideHeading />
-            <p className={s["side-lead"]}>
-              MobPilot reads your requirements, tests your app on your own phones and browsers, and hands back every bug with screenshots and video.
-            </p>
+            <h2 className={s["side-title"]}>
+              <span>{side.line1}</span> <span className={s.tone}>{side.line2}</span>
+            </h2>
+            <p className={s["side-lead"]}>{side.lead}</p>
           </div>
-          <LiveRun />
-          <ul className={s.facts}>
-            <li>
-              <span className={s["fact-icon"]}>
-                <IconCalendar />
-              </span>
-              <span>14-day free trial, no card needed</span>
-            </li>
-            <li>
-              <span className={s["fact-icon"]}>
-                <IconDevices />
-              </span>
-              <span>Runs on your own devices</span>
-            </li>
-            <li>
-              <span className={cn(s["fact-icon"], s.brands)} aria-hidden="true">
-                <BrandJira className={s.jira} />
-                <BrandClickUp className={s.clickup} />
-              </span>
-              <span>Files bugs to Jira and ClickUp</span>
-            </li>
-          </ul>
         </aside>
       </main>
     </div>
   );
 }
+
+/** Each account page's details copy, the same as the static site's (apps/website). */
+export const AUTH_SIDE = {
+  signin: { line1: "Your whole QA team.", line2: "One workspace.", lead: "Requirements, test cases, runs and bugs for every project, shared with the people who need them." },
+  signup: { line1: "Test every requirement.", line2: "Ship with proof.", lead: "MobPilot reads your PRD, tests your app on your own phones, emulators and browsers, and files every bug with screenshots and video." },
+  forgot: { line1: "Locked out?", line2: "Back in two steps.", lead: "We email you a link. Choose a new password, then sign in." },
+  reset: { line1: "Same projects.", line2: "New password.", lead: "Your organization, projects and test history stay as they are." },
+  verify: { line1: "One click to confirm.", line2: "Then add your team.", lead: "The link in your email works once and expires in 24 hours. Then sign in and create your organization." },
+} satisfies Record<string, AuthSide>;
+
+export const BACK_HOME: AuthBack = { href: "/", label: "Back to home" };
+export const BACK_SIGNIN: AuthBack = { href: "/signin", label: "Back to sign in" };

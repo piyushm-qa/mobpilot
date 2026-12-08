@@ -1,4 +1,14 @@
+import type { ServerResponse } from 'node:http';
 import type { FastifyReply } from 'fastify';
+
+/** The open streams of each HTTP server. A stream never ends on its own and a server's close() waits for every
+ *  open response: an open window kept MobPilot from quitting until closeSseStreams ended them. */
+const openStreams = new WeakMap<object, Set<ServerResponse>>();
+
+/** Ends every stream still open on this HTTP server. Call it before closing the server. */
+export function closeSseStreams(server: object): void {
+  for (const raw of openStreams.get(server) ?? []) raw.destroy();
+}
 
 /**
  * Streams an async iterable to the client as Server-Sent Events. The caller
@@ -27,7 +37,11 @@ export async function sendSse(
     raw.flushHeaders();
   }
   const iterator = source[Symbol.asyncIterator]();
+  const server = reply.server?.server as object | undefined; // undefined only for the stand-in replies of unit tests
+  const streams = server ? (openStreams.get(server) ?? new Set<ServerResponse>()) : undefined;
+  if (server && streams) { openStreams.set(server, streams); streams.add(raw); }
   const onClose = (): void => {
+    streams?.delete(raw);
     void iterator.return?.(undefined);
   };
   raw.on('close', onClose);
@@ -42,6 +56,7 @@ export async function sendSse(
       raw.write(`event: error\ndata: ${JSON.stringify(String(err))}\n\n`);
     }
   } finally {
+    streams?.delete(raw);
     raw.off('close', onClose);
     raw.end();
   }

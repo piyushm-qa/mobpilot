@@ -14,6 +14,14 @@ export function useFrames(path: string | null, opts: { minIntervalMs?: number; p
 
   useEffect(() => { wake.current?.(); }, [opts.nudge]);
 
+  // Another device or page: drop the last one's frame and error, so neither shows while the first frame loads.
+  useEffect(() => {
+    setError(null);
+    setSrc(null);
+    setFps(0);
+    if (urlRef.current) { URL.revokeObjectURL(urlRef.current); urlRef.current = null; }
+  }, [path]);
+
   useEffect(() => {
     if (!path || opts.paused) return;
     let stop = false;
@@ -42,6 +50,7 @@ export function useFrames(path: string | null, opts: { minIntervalMs?: number; p
           while (stamps.length && now - stamps[0]! > 3000) stamps.shift();
           setFps(stamps.length / 3);
         } catch (e) {
+          if (stop) break; // an answer for the device or page we just left
           failures++;
           setError(e instanceof Error ? e.message : String(e));
         }

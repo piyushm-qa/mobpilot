@@ -38,7 +38,14 @@ paths:
   /user/update-profile-picture:
     put:
       tags: [Account]
-      summary: Upload a profile picture (images, 10 MB)
+      summary: Upload a profile picture (JPEG, PNG, WebP or GIF, up to 10 MB)
+      description: >
+        The file is decoded on the server: anything that is not really a JPEG, PNG, WebP or GIF
+        is refused, whatever its name or declared type (SVG is refused too). Accepted pictures are
+        rotated upright, resized to at most 1024 px and re-encoded, which removes EXIF data such
+        as GPS position; a GIF is stored as a still PNG. The stored key is
+        `profile-pictures/<user id>/<uuid>.<jpg|png|webp>` and the object is stored with its real
+        type and `Content-Disposition: attachment`. At most 30 uploads per user per hour.
       security:
         - Authorization: []
       requestBody:
@@ -47,12 +54,17 @@ paths:
           multipart/form-data:
             schema:
               type: object
+              required: [profile_picture]
               properties:
                 profile_picture: { type: string, format: binary }
       responses:
         "200": { description: Updated }
-        "400": { description: INVALID_UPLOAD }
+        "400": { description: "INVALID_UPLOAD: not a JPEG, PNG, WebP or GIF, or no file" }
         "401": { description: UNAUTHENTICATED }
+        "411": { description: "LENGTH_REQUIRED: the request has no Content-Length" }
+        "413": { description: "PAYLOAD_TOO_LARGE: over 10 MB" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { description: "UPLOAD_FAILED: the picture could not be stored; try again" }
 
   /user/delete:
     delete:

@@ -58,6 +58,19 @@ describe('build audit', () => {
     expect(ids(clean)).not.toContain('play.account-deletion');
   });
 
+  it('keeps the Android audit result, report and brief byte-for-byte (pinned)', () => {
+    const r = run();
+    const createdAt = '2026-10-28T00:00:00Z';
+    const audit = { ...r, id: 'aud_1', projectId: 'p', createdAt, source: { kind: 'file' as const, path: '/x.apk', files: ['x.apk'] } };
+    // The "Audited …" line is printed in the machine's time zone; everything else is pinned exactly.
+    const md = auditMarkdown(audit).replace(new Date(createdAt).toLocaleString('en'), '<audited-at>');
+    expect(md).toContain('Audited <audited-at> from /x.apk');
+    expect(md).toMatchSnapshot('markdown');
+    expect(auditBrief(audit)).toMatchSnapshot('brief');
+    expect(r).toMatchSnapshot('result');
+    expect(r.platform).toBeUndefined();
+  });
+
   it('renders the report and agent brief, parses device grants', () => {
     const r = run();
     const audit = { ...r, id: 'aud_1', projectId: 'p', createdAt: '2026-10-28T00:00:00Z', source: { kind: 'file' as const, path: '/x.apk', files: ['x.apk'] } };

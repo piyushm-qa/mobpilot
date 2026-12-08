@@ -45,14 +45,21 @@ export function parseAgentEvent(line: string): AgentEvent[] {
   if (!isObj(parsed)) return [];
 
   switch (parsed['type']) {
-    case 'system':
+    case 'system': {
       if (parsed['subtype'] !== 'init') return [];
+      const servers = parsed['mcp_servers'];
       return [{
         kind: 'init',
         claudeSessionId: String(parsed['session_id'] ?? ''),
         model: typeof parsed['model'] === 'string' ? parsed['model'] : undefined,
         tools: Array.isArray(parsed['tools']) ? parsed['tools'].map(String) : undefined,
+        ...(Array.isArray(servers) ? {
+          mcpServers: servers
+            .filter((s): s is Obj => isObj(s) && typeof s['name'] === 'string' && typeof s['status'] === 'string')
+            .map((s) => ({ name: s['name'] as string, status: s['status'] as string })),
+        } : {}),
       }];
+    }
 
     case 'stream_event': {
       const ev = parsed['event'];

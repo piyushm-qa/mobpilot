@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { AUTH_SIDE, AuthShell, BACK_HOME } from "@/components/layout/auth-shell";
 import { VerifyEmailPanel } from "@/features/auth/components/verify-email-panel";
 
 export const metadata: Metadata = {
@@ -9,5 +10,9 @@ export const metadata: Metadata = {
 };
 
 export default function VerifyEmailPage() {
-  return <VerifyEmailPanel />;
+  return (
+    <AuthShell side={AUTH_SIDE.verify} back={BACK_HOME}>
+      <VerifyEmailPanel />
+    </AuthShell>
+  );
 }

@@ -38,7 +38,7 @@ export function actionSource(req: FastifyRequest): ActionEvent['source'] {
 }
 
 const quote = (s: string, n = 40): string => `“${s.length > n ? `${s.slice(0, n)}…` : s}”`;
-const nodeLabel = (n: UiNode): string => n.text || n.contentDesc || n.resourceId?.split('/').pop() || n.className.split('.').pop() || 'element';
+const nodeLabel = (n: UiNode): string => n.text || n.contentDesc || n.resourceId?.split('/').pop() || n.className.split('.').pop()?.replace(/^XCUIElementType/, '') || 'element';
 
 /** Last UI dump per device so node clicks in the inspector don't re-dump. */
 const treeCache = new Map<string, { tree: UiNode; at: number }>();
@@ -70,7 +70,8 @@ export function registerDeviceRoutes(app: FastifyInstance, ctx: ServerContext): 
   }
 
   app.get('/api/v1/devices', () => engine.listDevices());
-  app.get<{ Params: { id: string } }>('/api/v1/devices/:id', (req) => engine.getDevice(req.params.id));
+  // ?screen=1: an iPhone starts WebDriverAgent to report its screen size (the agent's swipe needs it).
+  app.get<{ Params: { id: string }; Querystring: { screen?: string } }>('/api/v1/devices/:id', (req) => engine.getDevice(req.params.id, { screen: req.query.screen === '1' }));
 
   app.get<{ Params: { id: string } }>('/api/v1/devices/:id/screenshot', async (req, reply) => {
     const png = await engine.screenshot(req.params.id);
@@ -90,7 +91,7 @@ export function registerDeviceRoutes(app: FastifyInstance, ctx: ServerContext): 
     const tree = await freshTree(req.params.id);
     if (req.query.format === 'compact') {
       const activity = await engine.currentActivity(req.params.id).catch(() => null);
-      const head = activity ? `Foreground: ${activity.packageName}/${activity.activity}\n` : '';
+      const head = activity ? `Foreground: ${activity.packageName}${activity.activity ? `/${activity.activity}` : ''}\n` : '';
       return { text: head + compactTree(tree) };
     }
     return tree;
@@ -109,7 +110,7 @@ export function registerDeviceRoutes(app: FastifyInstance, ctx: ServerContext): 
   app.post<{ Params: { id: string } }>('/api/v1/devices/:id/check-locator', async (req) => {
     const { selector } = parse(z.object({ selector: z.string().min(1).max(2000) }), req.body);
     const parsed = fromWdioSelector(selector);
-    if (!parsed) throw new HttpError(400, 'Use a WebdriverIO selector: ~accessibilityId, id=…, android=new UiSelector()…, or //xpath');
+    if (!parsed) throw new HttpError(400, 'Use a WebdriverIO selector: ~accessibilityId, id=…, android=new UiSelector()… (Android), -ios predicate string:… or -ios class chain:… (iPhone), or //xpath');
     const tree = await freshTree(req.params.id);
     const found = findMatches(tree, parsed.strategy, parsed.value);
     const matches = found?.length ?? null;
@@ -207,9 +208,12 @@ export function registerDeviceRoutes(app: FastifyInstance, ctx: ServerContext): 
 
   // ─── Apps ─────────────────────────────────────────────────────────────────
   app.get<{ Params: { id: string } }>('/api/v1/devices/:id/apps', (req) => engine.listApps(req.params.id));
+  /** Installs an app file: an .apk on Android, an .ipa (signed for that iPhone) on an iPhone. */
   app.post<{ Params: { id: string } }>('/api/v1/devices/:id/apps', async (req) => {
-    const { apkPath } = parse(z.object({ apkPath: z.string().min(1) }), req.body);
-    await engine.installApp(req.params.id, ctx.checkHostPath(apkPath, 'apk'));
+    const b = parse(z.object({ apkPath: z.string().min(1).optional(), path: z.string().min(1).optional() }), req.body);
+    const file = b.path ?? b.apkPath;
+    if (!file) throw new HttpError(400, 'Give the path of the app file to install.');
+    await engine.installApp(req.params.id, ctx.checkHostPath(file, engine.isIos(req.params.id) ? 'ipa' : 'apk'));
     return { ok: true };
   });
   app.post<{ Params: { id: string; pkg: string } }>('/api/v1/devices/:id/apps/:pkg/launch', async (req) => {
@@ -221,6 +225,21 @@ export function registerDeviceRoutes(app: FastifyInstance, ctx: ServerContext): 
     return { ok: true };
   });
   app.get<{ Params: { id: string } }>('/api/v1/devices/:id/activity', async (req) => engine.currentActivity(req.params.id));
+
+  // ─── iPhone system pop-ups (permission requests, alerts) ──────────────────
+  // iOS draws these outside the app; WebDriverAgent reads and answers them directly.
+  app.get<{ Params: { id: string } }>('/api/v1/devices/:id/alert', async (req) => ({ alert: await engine.alert(req.params.id) }));
+  app.post<{ Params: { id: string } }>('/api/v1/devices/:id/alert', async (req) => {
+    const { accept, button } = parse(z.object({ accept: z.boolean(), button: z.string().min(1).max(200).optional() }), req.body);
+    const alert = await engine.alert(req.params.id);
+    if (!alert) throw new HttpError(404, 'There is no pop-up on the iPhone screen.');
+    if (button && alert.buttons.length && !alert.buttons.includes(button)) {
+      throw new HttpError(400, `The pop-up has no ${quote(button)} button. Its buttons: ${alert.buttons.map((x) => quote(x)).join(', ')}.`);
+    }
+    await engine.answerAlert(req.params.id, accept, button);
+    announce({ target: req.params.id, action: 'tap', label: `Pop-up: ${button ? quote(button) : accept ? 'accept' : 'dismiss'}`, source: actionSource(req) });
+    return { answered: button ?? (accept ? 'accept' : 'dismiss'), alert };
+  });
 
   // ─── Logs & metrics ───────────────────────────────────────────────────────
   app.get<{ Params: { id: string }; Querystring: Record<string, string | undefined> }>('/api/v1/devices/:id/logs/recent', async (req) =>

@@ -21,7 +21,7 @@ export function FormMessage({
 }) {
   return (
     <div id={id} role={tone === "error" ? "alert" : "status"} className={className}>
-      {children ? <Alert type={tone} title={children} role="none" /> : null}
+      {children ? <Alert type={tone} title={children} role="none" showIcon /> : null}
     </div>
   );
 }

@@ -46,7 +46,7 @@ describe('Composer', () => {
 
   it('removes the uploaded document when the attachment is removed before sending', async () => {
     render(<Composer projectId="prj_1" sessionId="s1" />);
-    fireEvent.drop(box().closest('div.rounded-2xl')!, { dataTransfer: { files: [pdf], types: ['Files'] } });
+    fireEvent.drop(screen.getByRole('group', { name: 'Agent message' }), { dataTransfer: { files: [pdf], types: ['Files'] } });
     fireEvent.click(await screen.findByRole('button', { name: 'Remove SOW.pdf' }));
     await waitFor(() => expect(del).toHaveBeenCalledWith('/projects/prj_1/docs/doc_1'));
   });

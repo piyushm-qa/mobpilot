@@ -12,10 +12,11 @@ const LEVEL_TONE: Record<string, string> = { V: 'text-fg-3', D: 'text-fg-3', I: 
 const MAX = 2000;
 
 export function LogsPanel({ project }: { project: Project }) {
-  return useShowsWeb(project) ? <WebConsole projectId={project.id} /> : <Logcat />;
+  return useShowsWeb(project) ? <WebConsole projectId={project.id} /> : <DeviceLogs />;
 }
 
-function Logcat() {
+/** Logcat on Android, the system log on an iPhone. */
+function DeviceLogs() {
   const deviceId = useApp((s) => s.deviceId);
   const [level, setLevel] = useState<LogLevel>('I');
   const [lines, setLines] = useState<LogLine[]>([]);
@@ -48,19 +49,19 @@ function Logcat() {
     return f ? lines.filter((l) => `${l.tag} ${l.message}`.toLowerCase().includes(f)) : lines;
   }, [lines, q]);
 
-  if (!deviceId) return <EmptyState title="Connect a device to see logcat" />;
+  if (!deviceId) return <EmptyState title="Connect a phone to see its logs" />;
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center gap-2 border-b border-line px-3 py-2">
-        <Select value={level} onChange={(e) => setLevel(e.target.value as LogLevel)} className="h-7 w-[130px] text-[12px]">
+        <Select compact value={level} onChange={(e) => setLevel(e.target.value as LogLevel)} className="w-[130px]">
           {(['V', 'D', 'I', 'W', 'E'] as const).map((l) => <option key={l} value={l}>{({ V: 'Verbose', D: 'Debug', I: 'Info', W: 'Warning', E: 'Error' })[l]}+</option>)}
         </Select>
-        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter tag or message…" className="h-7 flex-1 text-[12px]" />
+        <Input compact value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter tag or message…" className="flex-1" />
         <IconButton size="sm" label={follow ? 'Stop following' : 'Follow'} active={follow} onClick={() => setFollow(!follow)}><ArrowDownToLine size={13} /></IconButton>
         <IconButton size="sm" label={paused ? 'Resume' : 'Pause'} onClick={() => setPaused(!paused)}>{paused ? <Play size={13} /> : <Pause size={13} />}</IconButton>
         <IconButton size="sm" label="Clear" onClick={() => setLines([])}><Trash2 size={13} /></IconButton>
       </div>
-      <div ref={box} className="min-h-0 flex-1 overflow-auto px-2 py-1 font-mono text-[11.5px] leading-[1.6]"
+      <div ref={box} className="min-h-0 flex-1 overflow-auto px-2 py-1 font-mono text-caption leading-[1.6]"
         onScroll={(e) => { const el = e.currentTarget; const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 30; if (atBottom !== follow) setFollow(atBottom); }}>
         {shown.length === 0 && <div className="p-4 text-fg-3">Waiting for log lines…</div>}
         {shown.map((l, i) => (
@@ -80,7 +81,7 @@ function WebConsole({ projectId }: { projectId: string }) {
   const logs = useQuery(`web/${projectId}/console`, () => get<{ ts: string; type: string; text: string }[]>(`/web/${projectId}/console`), { pollMs: 2000 });
   const list = logs.data ?? [];
   return (
-    <div className="h-full overflow-auto px-2 py-1 font-mono text-[11.5px] leading-[1.6]">
+    <div className="h-full overflow-auto px-2 py-1 font-mono text-caption leading-[1.6]">
       {list.length === 0 && <div className="p-4 text-fg-3">No console messages yet.</div>}
       {list.map((l, i) => (
         <div key={i} className="flex gap-2 whitespace-pre-wrap hover:bg-surface-2">

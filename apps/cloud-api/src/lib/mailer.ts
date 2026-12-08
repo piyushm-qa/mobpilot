@@ -5,6 +5,8 @@ export interface MailMessage {
   subject: string;
   text: string;
   html: string;
+  /** Extra mail headers, e.g. X-Original-To on a redirected test email. */
+  headers?: Record<string, string>;
 }
 
 export interface Mailer {
@@ -17,7 +19,31 @@ export class SmtpMailer implements Mailer {
     this.transport = nodemailer.createTransport(url);
   }
   async send(m: MailMessage): Promise<void> {
-    await this.transport.sendMail({ from: this.from, to: m.to, subject: m.subject, text: m.text, html: m.html });
+    await this.transport.sendMail({ from: this.from, to: m.to, subject: m.subject, text: m.text, html: m.html, ...(m.headers ? { headers: m.headers } : {}) });
+  }
+}
+
+/** Removes CR and LF, so a value can never start a new mail header. */
+const oneLine = (value: string): string => String(value ?? '').replace(/[\r\n]+/g, ' ').trim();
+
+/**
+ * Testing only (MAIL_REDIRECT_TO): every email goes to one team inbox instead of its recipient, so the
+ * team sees exactly what users would get without mailing them. The real recipient stays visible in the
+ * subject ("[To: …]") and the X-Original-To header. Refused in production (see loadConfig).
+ */
+export class RedirectMailer implements Mailer {
+  private readonly target: string;
+  constructor(private readonly inner: Mailer, redirectTo: string) {
+    this.target = oneLine(redirectTo);
+  }
+  async send(m: MailMessage): Promise<void> {
+    const original = oneLine(m.to);
+    await this.inner.send({
+      ...m,
+      to: this.target,
+      subject: `[To: ${original}] ${oneLine(m.subject)}`,
+      headers: { ...m.headers, 'X-Original-To': original },
+    });
   }
 }
 

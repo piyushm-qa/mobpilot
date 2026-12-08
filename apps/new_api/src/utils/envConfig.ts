@@ -43,6 +43,8 @@ const schema = Joi.object({
   MAIL_PASSWORD: optional,
   MAIL_FROM: Joi.string().allow("").default("no-reply@mobpilot.local"),
   MAIL_FROM_NAME: Joi.string().allow("").default("MobPilot"),
+  // Testing: send every email to this one inbox instead of its real recipient (empty = off).
+  MAIL_REDIRECT_TO: Joi.string().trim().email({ tlds: { allow: false } }).allow("").default(""),
   REDIS_URL: Joi.string().uri({ scheme: ["redis", "rediss"] }).default("redis://127.0.0.1:6379"),
   QUEUE_PREFIX: Joi.string().pattern(/^[A-Za-z0-9_-]{1,40}$/).default("mobpilot"),
   QUEUE_MAIL_CONCURRENCY: Joi.number().integer().min(1).max(50).default(10),
@@ -109,6 +111,9 @@ if (!isOpenEnv) {
     problems.push("BULL_BOARD_PASSWORD must be at least 16 characters");
   }
   if (problems.length) throw new Error(`Invalid ${value.NODE_ENV} configuration: ${problems.join("; ")}`);
+  if (value.MAIL_REDIRECT_TO) {
+    console.warn(`MAIL_REDIRECT_TO is set: every email goes to ${value.MAIL_REDIRECT_TO}, not to its recipient. Clear it to email real users.`);
+  }
 }
 
 const envs = {
@@ -131,6 +136,7 @@ const envs = {
   MAIL_PASSWORD: value.MAIL_PASSWORD as string,
   MAIL_FROM: value.MAIL_FROM as string,
   MAIL_FROM_NAME: value.MAIL_FROM_NAME as string,
+  MAIL_REDIRECT_TO: value.MAIL_REDIRECT_TO as string,
   REDIS_URL: value.REDIS_URL as string,
   QUEUE_PREFIX: value.QUEUE_PREFIX as string,
   QUEUE_MAIL_CONCURRENCY: value.QUEUE_MAIL_CONCURRENCY as number,

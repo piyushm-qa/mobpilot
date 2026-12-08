@@ -4,13 +4,14 @@ import { Button, Checkbox, Input } from "antd";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { IconCheck, IconLink, IconMail, IconSignIn } from "@/components/icons";
+import { IconCheck, IconFieldMail, IconLink, IconLock, IconMail, IconSignIn, IconUser } from "@/components/icons";
 import s from "@/components/layout/auth.module.css";
 import { FormField, RequiredMark, fieldAria, fieldStyles } from "@/components/ui/form-field";
 import { FormMessage } from "@/components/ui/form-message";
 import { PasswordInput } from "@/components/ui/password-input";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { useActionForm } from "@/hooks/use-action-form";
+import { useSearchParamAfterHydration } from "@/hooks/use-hydrated";
 import { useLengthLimit } from "@/hooks/use-length-limit";
 import { cn } from "@/lib/utils";
 import { LIMITS, SignUp } from "../schemas";
@@ -27,13 +28,17 @@ export function SignUpFlow() {
   const form = useActionForm(signUpAction, { schema: SignUp });
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
-  const [email, setEmail] = useState(form.state.values?.email ?? "");
+  // null until the person types: until then the field shows the address from /signup?email=… (the
+  // landing page's email form), read after hydration.
+  const [email, setEmail] = useState<string | null>(form.state.values?.email ?? null);
+  const linkEmail = useSearchParamAfterHydration("email").slice(0, LIMITS.emailMax);
+  const emailValue = email ?? linkEmail;
   const firstName = useLengthLimit(LIMITS.nameMax);
   const lastName = useLengthLimit(LIMITS.nameMax);
   const emailLimit = useLengthLimit(LIMITS.emailMax);
   const passwordLimit = useLengthLimit(LIMITS.passwordMaxBytes);
 
-  if (form.state.status === "success") return <SignUpSent email={form.state.values?.email ?? email} />;
+  if (form.state.status === "success") return <SignUpSent email={form.state.values?.email ?? emailValue} />;
 
   const lengthOk = [...password].length >= LIMITS.passwordMinChars;
   const matches = confirm.length > 0 && confirm === password;
@@ -43,7 +48,7 @@ export function SignUpFlow() {
     <>
       <div>
         <h1>Start your free trial</h1>
-        <p className={s.lead}>Create your account. You&apos;ll set up your organization after you verify your email.</p>
+        <p className={s.lead}>14 days free. You&apos;ll set up your organization after you verify your email.</p>
       </div>
       <ProgressSteps current={1} />
       <form className={s.form} {...form.formProps}>
@@ -53,6 +58,7 @@ export function SignUpFlow() {
             <Input
               name="first_name"
               autoComplete="given-name"
+              prefix={<IconUser />}
               placeholder="Enter your first name"
               defaultValue={form.state.values?.first_name}
               onChange={() => form.clear("first_name")}
@@ -64,6 +70,7 @@ export function SignUpFlow() {
             <Input
               name="last_name"
               autoComplete="family-name"
+              prefix={<IconUser />}
               placeholder="Enter your last name"
               defaultValue={form.state.values?.last_name}
               onChange={() => form.clear("last_name")}
@@ -78,8 +85,9 @@ export function SignUpFlow() {
             type="email"
             autoComplete="email"
             inputMode="email"
+            prefix={<IconFieldMail />}
             placeholder="Enter your work email"
-            value={email}
+            value={emailValue}
             onChange={(event) => {
               setEmail(event.target.value);
               form.clear("email");
@@ -88,17 +96,19 @@ export function SignUpFlow() {
             {...fieldAria(form.fieldId("email"), { error: err("email", emailLimit), required: true })}
           />
         </FormField>
+        <div className={s["row-2"]}>
         <FormField
           id={form.fieldId("password")}
           label="Password"
           required
-          hint="At least 8 characters. A short phrase is easy to remember."
+          hint="At least 8 characters"
           hintMet={lengthOk}
           error={err("password", passwordLimit)}
         >
           <PasswordInput
             name="password"
             autoComplete="new-password"
+            prefix={<IconLock />}
             placeholder="Create a password"
             value={password}
             onChange={(event) => {
@@ -113,7 +123,8 @@ export function SignUpFlow() {
           <PasswordInput
             name="confirm"
             autoComplete="new-password"
-            placeholder="Enter the password again"
+            prefix={<IconLock />}
+            placeholder="Re-enter password"
             maxLength={LIMITS.passwordMaxBytes}
             value={confirm}
             onChange={(event) => {
@@ -123,6 +134,7 @@ export function SignUpFlow() {
             {...fieldAria(form.fieldId("confirm"), { error: err("confirm"), hint: matches, required: true })}
           />
         </FormField>
+        </div>
         <div className={fieldStyles.field}>
           {/* antd's Checkbox renders its own <label> around the box and the text. */}
           <Checkbox
@@ -195,28 +207,31 @@ function SignUpSent({ email }: { email: string }) {
             <span className={s["step-num"]} aria-hidden="true">
               <IconMail />
             </span>
-            <span>
-              <strong>Open the email from MobPilot.</strong> It can take a minute. Check your spam folder if you don&apos;t see it.
+            <span className={s["step-text"]}>
+              <strong>Open the email from MobPilot</strong>
+              <span>It can take a minute. Check your spam folder if you don&apos;t see it.</span>
             </span>
           </li>
           <li>
             <span className={s["step-num"]} aria-hidden="true">
               <IconLink />
             </span>
-            <span>
-              <strong>Click the link in the email</strong> to verify your address. The link works once and expires in 24 hours.
+            <span className={s["step-text"]}>
+              <strong>Click the link in the email</strong>
+              <span>It verifies your address. The link works once and expires in 24 hours.</span>
             </span>
           </li>
           <li>
             <span className={s["step-num"]} aria-hidden="true">
               <IconSignIn />
             </span>
-            <span>
-              <strong>Sign in</strong> and create your organization to start your 14-day free trial.
+            <span className={s["step-text"]}>
+              <strong>Sign in and create your organization</strong>
+              <span>That starts your 14-day free trial.</span>
             </span>
           </li>
         </ol>
-        <Button type="primary" block href={target}>
+        <Button type="primary" size="large" block href={target}>
           Go to sign in
         </Button>
         <p className={s["redirect-note"]} aria-live="polite">

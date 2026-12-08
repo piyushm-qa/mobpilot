@@ -4,6 +4,7 @@ import { isScopeDoc, projectUrlName, projectUrls, type RegenerationView, type Se
 import { newId, now } from '@mobpilot/store';
 import type { ServerContext } from '../context';
 import { diffRegeneration, inRegenerationScope, regenerationGoal } from '../services/regeneration';
+import { assertNoWorkingPass } from '../services/passes';
 import { HttpError, parse } from '../util';
 import { nextCode } from './qa';
 
@@ -16,12 +17,7 @@ export function registerRegenerateRoutes(app: FastifyInstance, ctx: ServerContex
   const { store, agents } = ctx;
   const changed = (projectId: string): void => ctx.bus.publish({ type: 'testcases.changed', timestamp: now(), projectId });
 
-  /**
-   * Whether the agent is still working on a session. The agent process stays alive after a turn (so the
-   * user can keep chatting), so "alive" is not enough: it is working while running or waiting for an answer.
-   */
-  const working = (s: Pick<Session, 'id' | 'status'> | undefined): boolean =>
-    !!s && agents.isLive(s.id) && (s.status === 'running' || s.status === 'waiting');
+  const working = (s: Pick<Session, 'id' | 'status'> | undefined): boolean => agents.isWorking(s);
   const sessionWorking = async (projectId: string, sessionId: string): Promise<boolean> =>
     working(await store.sessions.find(projectId, sessionId));
 
@@ -69,6 +65,8 @@ export function registerRegenerateRoutes(app: FastifyInstance, ctx: ServerContex
     return store.lock.run(`regenerate/${pid}`, async () => {
       if (await active(pid)) throw new HttpError(409, 'A regeneration is already in progress or waiting for your review. Finish it first.');
       if (await liveGeneration(pid)) throw new HttpError(409, 'Test cases are being generated right now. Wait for it to finish or stop it first.');
+      // A running pass is executing these cases: deleting them would leave it nothing to run.
+      await assertNoWorkingPass(ctx, pid);
       const snapshot = (await store.testCases.list(pid)).filter((c) => inRegenerationScope(b, c));
       if (!snapshot.length) {
         throw new HttpError(400, b.module ? `There are no test cases in module ${b.module}` : 'There are no test cases to regenerate yet');

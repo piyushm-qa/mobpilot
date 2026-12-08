@@ -3,7 +3,7 @@ import { Bot, Globe, ScanSearch, ScrollText, Smartphone } from 'lucide-react';
 import { hasCompanionWeb, type Project, type Surface } from '@mobpilot/shared';
 import { Tabs } from '../../ui';
 import { useShowsWeb, useStudio, type StudioTab } from './state';
-import { AndroidMirror, WebMirror } from './Mirror';
+import { DeviceMirror, WebMirror } from './Mirror';
 import { Inspector } from './Inspector';
 import { LogsPanel } from './LogsPanel';
 import { AgentPanel, type SessionChoice } from './AgentPanel';
@@ -51,7 +51,7 @@ export function StudioView({ project, session }: { project: Project; session?: S
           </div>
         )}
         <div className="min-h-0 flex-1">
-          {web ? <WebMirror project={project} /> : <AndroidMirror project={project} />}
+          {web ? <WebMirror project={project} /> : <DeviceMirror project={project} />}
         </div>
       </div>
       <div className="w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-accent/40"
@@ -61,7 +61,7 @@ export function StudioView({ project, session }: { project: Project; session?: S
           <Tabs<StudioTab> value={tab} onChange={setTab} items={[
             { value: 'agent', label: 'Agent', icon: <Bot size={14} /> },
             { value: 'inspector', label: 'Inspector', icon: <ScanSearch size={14} /> },
-            { value: 'logs', label: web ? 'Console' : 'Logcat', icon: <ScrollText size={14} /> },
+            { value: 'logs', label: web ? 'Console' : 'Device logs', icon: <ScrollText size={14} /> },
           ]} />
         </div>
         <div className="min-h-0 flex-1">

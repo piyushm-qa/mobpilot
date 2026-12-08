@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bug as BugIcon, CheckCircle2, ExternalLink, FileDown, Globe, Pencil, Plus, RotateCcw, Send, Smartphone, Trash2, X } from 'lucide-react';
-import { LIMITS, bugSurface, hasAppAndWeb, type Bug, type BugStatus, type Priority, type Project, type Surface } from '@mobpilot/shared';
+import { Bug as BugIcon, BugPlay, CheckCircle2, ExternalLink, FileDown, Globe, Pencil, Plug, Plus, RotateCcw, Send, Smartphone, Trash2, X } from 'lucide-react';
+import { LIMITS, bugSurface, hasAppAndWeb, lastRetest, reopenStatus, type Bug, type BugStatus, type Priority, type Project, type Surface } from '@mobpilot/shared';
 import { apiUrl, del, download, post, put } from '../../lib/api';
-import { keys, useBugs, useSettings } from '../../lib/data';
+import { keys, useActivePass, useBugs, useSettings } from '../../lib/data';
+import { PassBanner, RETEST_ROW_LABEL, RETEST_TONE, RetestDialog, RetestHistory } from './Retest';
 import { invalidate } from '../../lib/query';
 import { cx, timeAgo } from '../../lib/format';
 import { first, rules, useValidation } from '../../lib/validate';
 import { Badge, Button, Dialog, EmptyState, ErrorNote, Field, IconButton, Input, PageHeader, SectionTitle, Select, Skeleton, Tabs, Textarea, confirmDialog, toast, type Tone } from '../../ui';
 import { PRIORITY_TONE } from './TestCasesView';
 import { EvidenceStrip } from './Evidence';
+import { useApp } from '../../store/app';
 
 const STATUS_TONE: Record<BugStatus, Tone> = { open: 'danger', filed: 'info', closed: 'neutral' };
 const PRIORITIES: Priority[] = ['Critical', 'High', 'Medium', 'Low'];
@@ -27,8 +29,18 @@ export function BugsView({ project }: { project: Project }) {
   const list = useMemo(() => all.filter((b) => filter === 'all' || b.status === filter), [all, filter]);
   const current = all.find((b) => b.id === sel) ?? list[0];
 
-  useEffect(() => { if (sel && !all.some((b) => b.id === sel)) setSel(null); }, [all, sel]);
+  // Only once the bugs are loaded: a bug picked by a link must not be dropped while the list is still empty.
+  useEffect(() => { if (bugs.data && sel && !all.some((b) => b.id === sel)) setSel(null); }, [all, sel, bugs.data]);
   const tabCount = (t: Surface): number => everything.filter((b) => bugSurface(b, project) === t).length;
+  // A link from a pass report selects that bug, whatever tab or filter was on.
+  const linked = useApp((s) => s.bugId);
+  useEffect(() => { if (linked) { setTab('all'); setFilter('all'); setSel(linked); } }, [linked]);
+
+  // Retest: one bug from its panel, or the open bugs of this tab. One pass at a time per project.
+  const [retest, setRetest] = useState<Bug[] | null>(null);
+  const passRunning = !!useActivePass(project.id).data;
+  const openBugs = all.filter((b) => b.status !== 'closed');
+  const retestBlocked = passRunning ? 'A retest or regression pass is running: wait for it to finish or stop it.' : undefined;
 
   const [exporting, setExporting] = useState<'project' | 'all' | null>(null);
   const exportPdf = async (scope: 'project' | 'all'): Promise<void> => {
@@ -50,11 +62,16 @@ export function BugsView({ project }: { project: Project }) {
       <PageHeader icon={<BugIcon size={17} />} title="Bugs" subtitle="Product defects only. Environment and tooling failures are kept out of this list."
         actions={<>
           <Button icon={<FileDown size={14} />} loading={exporting === 'project'} disabled={all.length === 0 || exporting !== null} onClick={() => void exportPdf('project')}
-            title={split && tab !== 'all' ? `Only the ${tab} bugs (${all.length})` : undefined}>{split && tab !== 'all' ? `Export ${tab === 'web' ? 'Web' : 'App'} PDF report` : 'Export PDF report'}</Button>
+ title={split && tab !== 'all' ? `Only the ${tab} bugs (${all.length})` : undefined}>{split && tab !== 'all' ? `Export ${tab === 'web' ? 'Web' : 'App'} PDF report` : 'Export PDF report'}</Button>
           <Button icon={<FileDown size={14} />} loading={exporting === 'all'} disabled={exporting !== null} onClick={() => void exportPdf('all')}
-            title="One PDF with the bugs of every project, grouped by project">Export all projects (PDF)</Button>
+ title="One PDF with the bugs of every project, grouped by project">Export all projects (PDF)</Button>
+          <Button icon={<BugPlay size={14} />} disabled={!openBugs.length || passRunning} onClick={() => setRetest(openBugs)}
+ title={retestBlocked ?? (openBugs.length ? `The agent retests the ${openBugs.length} open and filed ${split && tab !== 'all' ? `${tab} ` : ''}bug${openBugs.length === 1 ? '' : 's'} and closes each one that is fixed` : 'There are no open bugs to retest')}>
+            Retest open bugs
+          </Button>
           <Button variant="primary" icon={<Plus size={14} />} onClick={() => setEditing('new')}>Report bug</Button>
         </>} />
+      <PassBanner project={project} />
       {bugs.loading && !bugs.data ? <div className="space-y-2 p-6">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-14" />)}</div>
         : everything.length === 0 ? (
           <EmptyState icon={<BugIcon size={20} />} title="No bugs reported" body="When the agent finds a real product defect it files a reproducible report here, with screenshots and the environment."
@@ -73,39 +90,45 @@ export function BugsView({ project }: { project: Project }) {
               )}
               <div className="flex gap-1 border-b border-line px-3 py-2">
                 {(['all', 'open', 'filed', 'closed'] as const).map((f) => (
-                  <button key={f} type="button" onClick={() => setFilter(f)} className={cx('rounded-md px-2 py-1 text-[12px] capitalize', filter === f ? 'bg-surface-3 text-fg' : 'text-fg-3 hover:text-fg-2')}>
+                  <button key={f} type="button" onClick={() => setFilter(f)} className={cx('rounded-tag px-2 py-1 text-caption capitalize', filter === f ? 'bg-surface-3 text-fg' : 'text-fg-3 hover:text-fg-2')}>
                     {f} <span className="text-fg-3">{f === 'all' ? all.length : all.filter((b) => b.status === f).length}</span>
                   </button>
                 ))}
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto">
-                {list.length === 0 && <p className="px-4 py-6 text-center text-[12.5px] text-fg-3">{all.length === 0 ? `No ${tab === 'web' ? 'web' : 'app'} bugs reported.` : `No ${filter} bugs here.`}</p>}
-                {list.map((b) => (
-                  <button key={b.id} type="button" onClick={() => setSel(b.id)}
-                    className={cx('block w-full border-b border-line px-4 py-3 text-left', current?.id === b.id ? 'bg-surface-2' : 'hover:bg-surface-1')}>
-                    <div className="line-clamp-2 text-[13px] font-medium">{b.title}</div>
-                    <div className="mt-1.5 flex items-center gap-1.5">
-                      <Badge tone={PRIORITY_TONE[b.severity]}>{b.severity}</Badge>
-                      <Badge tone={STATUS_TONE[b.status]} className="capitalize">{b.status}</Badge>
-                      {split && tab === 'all' && <Badge>{bugSurface(b, project) === 'web' ? 'Web' : 'App'}</Badge>}
-                      {b.testCaseCode && <span className="font-mono text-[11.5px] text-fg-3">{b.testCaseCode}</span>}
-                      <span className="ml-auto text-[11.5px] text-fg-3">{timeAgo(b.createdAt)}</span>
-                    </div>
-                  </button>
-                ))}
+                {list.length === 0 && <p className="px-4 py-6 text-center text-label text-fg-3">{all.length === 0 ? `No ${tab === 'web' ? 'web' : 'app'} bugs reported.` : `No ${filter} bugs here.`}</p>}
+                {list.map((b) => {
+                  const r = lastRetest(b);
+                  return (
+                    <button key={b.id} type="button" onClick={() => setSel(b.id)}
+                      className={cx('block w-full border-b border-line px-4 py-3 text-left', current?.id === b.id ? 'bg-surface-1 shadow-[inset_3px_0_0_var(--accent)]' : 'hover:bg-surface-2')}>
+                      <div className="line-clamp-2 text-body-s font-medium">{b.title}</div>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        <Badge tone={PRIORITY_TONE[b.severity]}>{b.severity}</Badge>
+                        <Badge tone={STATUS_TONE[b.status]} className="capitalize">{b.status}</Badge>
+                        {split && tab === 'all' && <Badge>{bugSurface(b, project) === 'web' ? 'Web' : 'App'}</Badge>}
+                        {r && <span title={`Last retest ${timeAgo(r.at)}: ${r.note}`}><Badge tone={RETEST_TONE[r.result]}>{RETEST_ROW_LABEL[r.result]}</Badge></span>}
+                        {b.testCaseCode && <span className="font-mono text-caption text-fg-3">{b.testCaseCode}</span>}
+                        <span className="ml-auto text-caption text-fg-3">{timeAgo(b.createdAt)}</span>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
-            <div className="min-h-0 overflow-y-auto">{current && list.length > 0 && <BugDetail key={current.id} project={project} bug={current} onEdit={() => setEditing(current)} />}</div>
+            <div className="min-h-0 overflow-y-auto bg-surface-1">{current && list.length > 0 && <BugDetail key={current.id} project={project} bug={current} onEdit={() => setEditing(current)}
+              onRetest={() => setRetest([current])} retestBlocked={retestBlocked} />}</div>
           </div>
         )}
-      <Dialog open={!!editing} onClose={() => setEditing(null)} width={680} title={editing === 'new' ? 'Report a bug' : 'Edit bug'}>
+      <Dialog open={!!editing} onClose={() => setEditing(null)} width={820} title={editing === 'new' ? 'Report a bug' : 'Edit bug'}>
         {editing && <BugForm project={project} bug={editing === 'new' ? undefined : editing} surface={tab === 'all' ? undefined : tab} onDone={(id) => { setEditing(null); if (id) setSel(id); }} />}
       </Dialog>
+      <RetestDialog project={project} bugs={retest ?? []} open={!!retest} onClose={() => setRetest(null)} />
     </div>
   );
 }
 
-function BugDetail({ project, bug, onEdit }: { project: Project; bug: Bug; onEdit: () => void }) {
+function BugDetail({ project, bug, onEdit, onRetest, retestBlocked }: { project: Project; bug: Bug; onEdit: () => void; onRetest: () => void; retestBlocked?: string }) {
   const settings = useSettings().data;
   const [filing, setFiling] = useState<string | null>(null);
   const refresh = () => { invalidate(keys.bugs(project.id)); invalidate(keys.summary(project.id)); };
@@ -135,56 +158,100 @@ function BugDetail({ project, bug, onEdit }: { project: Project; bug: Bug; onEdi
   ];
 
   return (
-    <div className="mx-auto max-w-[860px] space-y-6 px-8 py-6 animate-fade-in">
-      <div className="flex items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <h2 className="text-[17px] leading-snug font-semibold">{bug.title}</h2>
-          {bug.category && <Badge className="mt-1.5" tone="danger">{bug.category}</Badge>}
-          {bug.description && <p className="mt-1.5 text-[13px] whitespace-pre-wrap text-fg-2">{bug.description}</p>}
-          {bug.note && <p className="mt-2 rounded-md border border-warning/40 bg-warning-soft px-2.5 py-1.5 text-[12px] whitespace-pre-wrap text-fg"><span className="font-semibold">Note: </span>{bug.note}</p>}
+    // Wide pane: the report in the main column and, past a full-height rule, a side column with its
+    // details, filing actions and environment. Narrow pane: one column in the same order. Rules
+    // divide the sections.
+    <div className="@container flex min-h-full flex-col animate-fade-in">
+      <div className="grid flex-1 @5xl:grid-cols-[minmax(0,1fr)_340px] @5xl:grid-rows-[auto_1fr]">
+        <div className="flex items-start gap-3 px-8 py-6 @5xl:col-start-1 @5xl:row-start-1">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-title leading-snug font-semibold">{bug.title}</h2>
+            {bug.category && <Badge className="mt-1.5" tone="danger">{bug.category}</Badge>}
+            {bug.description && <p className="mt-1.5 text-body-s whitespace-pre-wrap text-fg-2">{bug.description}</p>}
+            {bug.note && <p className="mt-2 rounded-tag border border-warning/40 bg-warning-soft px-2.5 py-1.5 text-caption whitespace-pre-wrap text-fg"><span className="font-semibold">Note: </span>{bug.note}</p>}
+          </div>
+          <IconButton label="Edit" onClick={onEdit}><Pencil size={14} /></IconButton>
+          <IconButton label="Delete" onClick={() => void remove()}><Trash2 size={14} /></IconButton>
         </div>
-        <IconButton label="Edit" onClick={onEdit}><Pencil size={14} /></IconButton>
-        <IconButton label="Delete" onClick={() => void remove()}><Trash2 size={14} /></IconButton>
-      </div>
-      <div className="grid grid-cols-3 gap-px overflow-hidden rounded-xl border border-line bg-line">
-        {meta.map(([k, v]) => <div key={k} className="bg-surface-1 px-3.5 py-2.5"><div className="text-[11.5px] text-fg-3">{k}</div><div className="mt-0.5 text-[13px]">{v}</div></div>)}
-      </div>
 
-      <div className="flex flex-wrap items-center gap-2">
-        {bug.external ? (
-          <Button icon={<ExternalLink size={14} />} onClick={() => void window.mobpilot.openExternal(bug.external!.url)}>Open in {bug.external.system === 'jira' ? 'Jira' : 'ClickUp'} · {bug.external.id}</Button>
-        ) : (
-          <>
-            <Button variant="primary" icon={<Send size={14} />} loading={filing === 'jira'} disabled={!settings?.jira?.hasToken} title={settings?.jira?.hasToken ? '' : 'Configure Jira in Settings → Integrations'} onClick={() => void file('jira')}>File in Jira</Button>
-            <Button icon={<Send size={14} />} loading={filing === 'clickup'} disabled={!settings?.clickup?.hasToken} title={settings?.clickup?.hasToken ? '' : 'Configure ClickUp in Settings → Integrations'} onClick={() => void file('clickup')}>File in ClickUp</Button>
-          </>
-        )}
-        <div className="flex-1" />
-        {bug.status !== 'closed'
-          ? <Button variant="ghost" icon={<CheckCircle2 size={14} />} onClick={() => void setStatus('closed')}>Close</Button>
-          : <Button variant="ghost" icon={<RotateCcw size={14} />} onClick={() => void setStatus('open')}>Reopen</Button>}
-      </div>
+        <aside className="border-t border-line px-8 py-6 @5xl:col-start-2 @5xl:row-span-2 @5xl:row-start-1 @5xl:border-t-0 @5xl:border-l @5xl:px-6">
+          <div className="space-y-6 @5xl:sticky @5xl:top-6">
+            <section>
+              <SectionTitle>Details</SectionTitle>
+              <dl className="divide-y divide-line overflow-hidden rounded-card border border-line">
+                {meta.map(([k, v]) => (
+                  <div key={k} className="flex min-h-11 items-center justify-between gap-3 px-3.5 py-2">
+                    <dt className="text-caption text-fg-3">{k}</dt>
+                    <dd className="text-right text-body-s">{v}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+            <section><SectionTitle>Environment</SectionTitle><p className="font-mono text-caption break-words whitespace-pre-wrap text-fg-2">{bug.environment}</p></section>
+            <BugActions bug={bug} filing={filing} jira={!!settings?.jira?.hasToken} clickup={!!settings?.clickup?.hasToken}
+              onFile={(system) => void file(system)} onStatus={(status) => void setStatus(status)} onRetest={onRetest} retestBlocked={retestBlocked} />
+          </div>
+        </aside>
 
-      {bug.preconditions && <section><SectionTitle>Preconditions</SectionTitle><p className="text-[13px] whitespace-pre-wrap text-fg-2">{bug.preconditions}</p></section>}
-      {bug.testData && <section><SectionTitle>Test data</SectionTitle><pre className="rounded-lg bg-surface-2 p-3 font-mono text-[12px] whitespace-pre-wrap">{bug.testData}</pre></section>}
-      <section>
-        <SectionTitle>Steps to reproduce</SectionTitle>
-        <ol className="space-y-1.5">
-          {bug.steps.map((s, i) => <li key={i} className="flex gap-3 text-[13px]"><span className="w-5 shrink-0 text-right font-mono text-fg-3">{i + 1}.</span><span>{s}</span></li>)}
-        </ol>
-      </section>
-      <div className="grid grid-cols-2 gap-3">
-        <section className="rounded-xl border border-success/25 bg-success-soft/40 p-3.5"><SectionTitle>Expected</SectionTitle><p className="text-[13px] whitespace-pre-wrap">{bug.expected || '—'}</p></section>
-        <section className="rounded-xl border border-danger/25 bg-danger-soft/40 p-3.5"><SectionTitle>Actual</SectionTitle><p className="text-[13px] whitespace-pre-wrap">{bug.actual || '—'}</p></section>
+        <div className="divide-y divide-line border-t border-line @5xl:col-start-1 @5xl:row-start-2">
+          {bug.preconditions && <section className="px-8 py-6"><SectionTitle>Preconditions</SectionTitle><p className="text-body-s whitespace-pre-wrap text-fg-2">{bug.preconditions}</p></section>}
+          {bug.testData && <section className="px-8 py-6"><SectionTitle>Test data</SectionTitle><pre className="rounded-control bg-surface-2 p-3 font-mono text-caption whitespace-pre-wrap">{bug.testData}</pre></section>}
+          <section className="px-8 py-6">
+            <SectionTitle>Steps to reproduce</SectionTitle>
+            <ol className="space-y-1.5">
+              {bug.steps.map((s, i) => <li key={i} className="flex gap-3 text-body-s"><span className="w-5 shrink-0 text-right font-mono text-fg-3">{i + 1}.</span><span>{s}</span></li>)}
+            </ol>
+          </section>
+          <section className="grid grid-cols-2 gap-3 px-8 py-6">
+            <div className="rounded-tile border border-success/25 bg-success-soft/40 p-3.5"><SectionTitle>Expected</SectionTitle><p className="text-body-s whitespace-pre-wrap">{bug.expected || '—'}</p></div>
+            <div className="rounded-tile border border-danger/25 bg-danger-soft/40 p-3.5"><SectionTitle>Actual</SectionTitle><p className="text-body-s whitespace-pre-wrap">{bug.actual || '—'}</p></div>
+          </section>
+          {bug.attachments.length > 0 && (
+            <section className="px-8 py-6">
+              <SectionTitle>Evidence</SectionTitle>
+              <EvidenceStrip projectId={project.id} ids={bug.attachments} region={bug.region} skipAnnotated={!!bug.region} />
+            </section>
+          )}
+          <RetestHistory project={project} bug={bug} />
+        </div>
       </div>
-      <section><SectionTitle>Environment</SectionTitle><p className="font-mono text-[12px] whitespace-pre-wrap text-fg-2">{bug.environment}</p></section>
-      {bug.attachments.length > 0 && (
-        <section>
-          <SectionTitle>Evidence</SectionTitle>
-          <EvidenceStrip projectId={project.id} ids={bug.attachments} region={bug.region} skipAnnotated={!!bug.region} />
-        </section>
-      )}
     </div>
+  );
+}
+
+/**
+ * A bug's actions, under its details: file it in the tracker(s) that are set up (the first one is
+ * the primary button), or connect one in Settings → Integrations; then close or reopen it.
+ */
+function BugActions({ bug, filing, jira, clickup, onFile, onStatus, onRetest, retestBlocked }: {
+  bug: Bug; filing: string | null; jira: boolean; clickup: boolean;
+  onFile: (system: 'jira' | 'clickup') => void; onStatus: (status: BugStatus) => void;
+  onRetest: () => void; retestBlocked?: string;
+}) {
+  const go = useApp((s) => s.go);
+  const trackers = ([['jira', 'Jira', jira], ['clickup', 'ClickUp', clickup]] as const).filter(([, , on]) => on);
+  return (
+    <section className="space-y-2 border-t border-line pt-6">
+      {bug.external ? (
+        <Button className="w-full" icon={<ExternalLink size={14} />} onClick={() => void window.mobpilot.openExternal(bug.external!.url)}>
+          Open in {bug.external.system === 'jira' ? 'Jira' : 'ClickUp'} · {bug.external.id}
+        </Button>
+      ) : trackers.length ? trackers.map(([system, name], i) => (
+        <Button key={system} className="w-full" variant={i === 0 ? 'primary' : 'secondary'} icon={<Send size={14} />} loading={filing === system} disabled={filing !== null} onClick={() => onFile(system)}>
+          File in {name}
+        </Button>
+      )) : (
+        <>
+          <Button className="w-full" icon={<Plug size={14} />} onClick={() => go('settings', { settingsSection: 'integrations' })}>Connect Jira or ClickUp</Button>
+          <p className="text-caption text-fg-3">Add a Jira or ClickUp token in Settings → Integrations to file bugs from here.</p>
+        </>
+      )}
+      <Button className="w-full" variant="outline" icon={<BugPlay size={14} />} disabled={!!retestBlocked} onClick={onRetest}
+ title={retestBlocked ?? 'The developers fixed it? The agent follows the steps again and closes the bug when the fix holds.'}>Retest bug</Button>
+      {bug.status !== 'closed'
+        ? <Button className="w-full" variant="outline" icon={<CheckCircle2 size={14} />} onClick={() => onStatus('closed')}>Close bug</Button>
+        : <Button className="w-full" variant="outline" icon={<RotateCcw size={14} />} onClick={() => onStatus(reopenStatus(bug))}>Reopen bug</Button>}
+    </section>
   );
 }
 
@@ -227,7 +294,7 @@ function BugForm({ project, bug, surface, onDone }: { project: Project; bug?: Bu
       {split && (
         <Field label="Where is the bug?" required>
           <Select value={d.surface} onChange={(e) => set('surface', e.target.value as Surface)} aria-label="Where is the bug?">
-            <option value="app">App (Android)</option>
+            <option value="app">App</option>
             <option value="web">Web (web version or admin panel)</option>
           </Select>
         </Field>
@@ -240,7 +307,7 @@ function BugForm({ project, bug, surface, onDone }: { project: Project; bug?: Bu
       </div>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Preconditions" error={v.err('preconditions')}><Textarea rows={2} value={d.preconditions} onChange={(e) => set('preconditions', e.target.value)} /></Field>
-        <Field label="Test data" error={v.err('testData')}><Textarea rows={2} value={d.testData} onChange={(e) => set('testData', e.target.value)} className="font-mono text-[12px]" /></Field>
+        <Field label="Test data" error={v.err('testData')}><Textarea rows={2} value={d.testData} onChange={(e) => set('testData', e.target.value)} className="font-mono" /></Field>
       </div>
       <Field label="Steps to reproduce" required error={v.err('steps')} hint="One step per line, starting from app launch / URL."><Textarea rows={5} value={d.steps} onChange={(e) => set('steps', e.target.value)} /></Field>
       <div className="grid grid-cols-2 gap-3">
@@ -248,7 +315,7 @@ function BugForm({ project, bug, surface, onDone }: { project: Project; bug?: Bu
         <Field label="Actual" required error={v.err('actual')}><Textarea rows={2} value={d.actual} onChange={(e) => set('actual', e.target.value)} /></Field>
       </div>
       <ErrorNote error={error} />
-      <div className="flex items-center justify-end gap-2">{v.count > 0 && <span className="mr-auto text-[12px] text-danger">Fix {v.count} field{v.count > 1 ? 's' : ''}</span>}<Button variant="ghost" onClick={() => onDone()}>Cancel</Button><Button variant="primary" loading={busy} onClick={() => void save()}>Save</Button></div>
+      <div className="flex items-center justify-end gap-2">{v.count > 0 && <span className="mr-auto text-caption text-danger">Fix {v.count} field{v.count > 1 ? 's' : ''}</span>}<Button variant="ghost" onClick={() => onDone()}>Cancel</Button><Button variant="primary" loading={busy} onClick={() => void save()}>Save</Button></div>
     </div>
   );
 }

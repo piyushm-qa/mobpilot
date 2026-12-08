@@ -188,7 +188,7 @@ Evidence: full suite 194 passed / 3 skipped, twice in a row; all 13 workspaces t
 ## Phase 4 — Advanced QA
 
 - [ ] 4.1 Environments UI + Prod-safe suites; test data manager with leases, generators, secret references, cleanup
-- [ ] 4.2 Suites + regression selection
+- [ ] 4.2 Suites + regression selection. Partly done (2026-12-07): the agent-driven regression pass (scope by module and priority; bugs, then scripts, then cases, Critical first; a report per pass) and bug retest exist. Saved suites and build-to-build comparison are still open.
 - [ ] 4.3 Device/browser matrix + compatibility report
 - [ ] 4.4 Accessibility for Android/iOS (structured checks) + a11y report section
 - [ ] 4.5 Performance capture per execution + thresholds

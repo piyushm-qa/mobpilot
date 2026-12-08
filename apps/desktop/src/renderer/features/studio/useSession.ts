@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { AgentQuestion, QuestionAnswer, Session, SessionStatus, StoredEvent, Surface, TodoItem } from '@mobpilot/shared';
+import type { AgentQuestion, QuestionAnswer, Session, SessionStatus, StoredEvent, Surface, TodoItem, ToolImage } from '@mobpilot/shared';
 import { get, subscribe } from '../../lib/api';
 import { invalidate } from '../../lib/query';
 import { keys } from '../../lib/data';
@@ -9,7 +9,7 @@ export type Item =
   | { t: 'user'; key: string; text: string; ts: string }
   | { t: 'text'; key: string; text: string; ts: string }
   | { t: 'thinking'; key: string; text: string }
-  | { t: 'tool'; key: string; id: string; name: string; input: unknown; ts: string; result?: { isError: boolean; text: string; images?: { data: string; mimeType: string }[] } }
+  | { t: 'tool'; key: string; id: string; name: string; input: unknown; ts: string; result?: { isError: boolean; text: string; images?: ToolImage[] } }
   | { t: 'question'; key: string; q: AgentQuestion; answer?: QuestionAnswer }
   | { t: 'result'; key: string; isError: boolean; summary: string; costUsd?: number; durationMs?: number }
   | { t: 'error'; key: string; message: string }
@@ -17,7 +17,7 @@ export type Item =
 
 const HIDDEN_TOOLS = new Set(['TodoWrite']);
 
-const APP_TOOLS = /^(tap|type_text|press_key|swipe|launch_app|install_app|get_ui_tree|check_locator)$/;
+const APP_TOOLS = /^(tap|long_press|type_text|press_key|swipe|handle_alert|launch_app|install_app|get_ui_tree|check_locator)$/;
 
 /** The screen a MobPilot tool call acts on, if it is tied to one. */
 export function toolSurface(toolName: string, input: unknown): Surface | undefined {
@@ -133,5 +133,7 @@ export function useSession(projectId: string, sessionId: string | null) {
 
   const timeline = useMemo(() => buildTimeline(events), [events]);
   const status = timeline.status ?? session?.status;
-  return { session, status, ...timeline, liveText: live, error };
+  // `status` after the spread: the timeline's own status is undefined until the first status event, and
+  // spread last it hid a running session's status for its whole first turn (no Stop button, pass shown as ended).
+  return { session, ...timeline, status, liveText: live, error };
 }

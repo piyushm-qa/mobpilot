@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import type { ServerContext } from '../context';
 import { z } from 'zod';
 import { collectAllBugReportData, collectBugReportData, renderBugReportHtml, surfaceLabel, type BugReportData, type ImageSource } from '../reports/bug-report';
+import { collectPassReportData, renderPassReportHtml, type PassReportData } from '../reports/pass-report';
 import { HttpError, parse } from '../util';
 
 /** `?surface=app|web`: only that side's bugs of an Android project with a web side. */
@@ -69,5 +70,29 @@ export function registerReportRoutes(app: FastifyInstance, ctx: ServerContext): 
   app.get('/api/v1/reports/bugs.pdf', async (_req, reply) => {
     const at = new Date();
     return sendPdf(reply, await collectAllBugReportData(store, at), 'All projects', at);
+  });
+
+  // ─── One retest or regression pass ────────────────────────────────────────
+  const passKind = (d: PassReportData): string => (d.pass.kind === 'regression' ? 'Regression report' : 'Bug retest report');
+  const passFile = (d: PassReportData, ext: string): string =>
+    `${slug(d.project.name)}-${d.pass.kind === 'regression' ? 'regression' : 'bug-retest'}-report-${d.pass.createdAt.slice(0, 10)}.${ext}`;
+  app.get<{ Params: { pid: string; id: string } }>('/api/v1/projects/:pid/passes/:id/report.html', async (req, reply) => {
+    const data = await collectPassReportData(ctx, req.params.pid, req.params.id);
+    return reply
+      .header('content-type', 'text/html; charset=utf-8')
+      .header('content-disposition', `attachment; filename="${passFile(data, 'html')}"`)
+      .header('x-content-type-options', 'nosniff')
+      .send(await renderPassReportHtml(data, embedded));
+  });
+  app.get<{ Params: { pid: string; id: string } }>('/api/v1/projects/:pid/passes/:id/report.pdf', async (req, reply) => {
+    if (!ctx.pdf) throw new HttpError(503, 'PDF export is available in the MobPilot desktop app.');
+    const pdf = ctx.pdf;
+    const data = await collectPassReportData(ctx, req.params.pid, req.params.id);
+    const html = await renderPassReportHtml(data, (a) => pdf.image(store.artifactPath(a)));
+    const out = await pdf.render(html, { footer: `${data.project.name} · ${passKind(data)}` });
+    return reply
+      .header('content-type', 'application/pdf')
+      .header('content-disposition', `attachment; filename="${passFile(data, 'pdf')}"`)
+      .send(out);
   });
 }

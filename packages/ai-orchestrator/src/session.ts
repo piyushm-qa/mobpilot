@@ -2,7 +2,7 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentEvent } from '@mobpilot/shared';
-import { buildClaudeArgs, buildMcpConfig } from './config';
+import { MCP_SERVER_NAME, buildClaudeArgs, buildMcpConfig } from './config';
 import { type ProcessRunner, spawnClaude } from './process';
 import { parseAgentEvent } from './stream-json';
 import { ensureAgentWorkspace } from './workspace';
@@ -42,6 +42,18 @@ export function encodeUserMessage(content: string): string {
   return JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n';
 }
 
+/**
+ * Why the mobpilot tools are missing from a session, from the statuses the CLI reports at init;
+ * undefined when they connected (or the CLI reported no statuses). `pending` is not a failure:
+ * the CLI settles every server before init, so it is never seen there today, and treating it as
+ * one would stop healthy sessions if a later CLI reports init earlier.
+ */
+export function missingMcpServer(servers: { name: string; status: string }[] | undefined): string | undefined {
+  if (!servers) return undefined;
+  const status = servers.find((s) => s.name === MCP_SERVER_NAME)?.status ?? 'not registered';
+  return status === 'connected' || status === 'pending' ? undefined : status;
+}
+
 /** Starts an interactive Claude session with the MobPilot MCP server and guides. */
 export async function startAgent(
   config: AgentConfig,
@@ -69,7 +81,10 @@ export async function startAgent(
       ...process.env,
       // ask_user blocks until the user answers; keep Claude from timing the tool out.
       MCP_TOOL_TIMEOUT: '86400000',
-      MCP_TIMEOUT: '30000',
+      // The server itself starts in about a second, but the CLI's connect timer also counts time the
+      // CLI spends busy. Resuming a long session loads its whole transcript first: a 2.1 GB one held
+      // the CLI for ~48 s, past a 30 s limit, and the session came back without its tools.
+      MCP_TIMEOUT: '120000',
       // Load every mobpilot tool schema up front. With tool search on (Claude Code's
       // default), MCP tools are deferred until the model calls ToolSearch, which this
       // agent isn't allowed to use, so it called tools with empty arguments.
@@ -84,6 +99,16 @@ export async function startAgent(
       for await (const line of handle.lines) {
         for (const event of parseAgentEvent(line)) {
           if (event.kind === 'result') sawResult = true;
+          const missing = event.kind === 'init' ? missingMcpServer(event.mcpServers) : undefined;
+          if (missing) {
+            // Without its tools the agent can't test or save anything, and it would still spend a
+            // paid turn saying so. Stop the CLI now, before the model answers.
+            stopped = true;
+            handle.kill();
+            yield event;
+            yield { kind: 'error', message: `MobPilot's tools did not connect to the agent (${missing}), so the session was stopped before it could work without them. Send your message again to retry. If it happens again in a long session, start a new session: saved test cases, bugs, scripts and the agent's project notes carry over.` };
+            return;
+          }
           yield event;
         }
       }
