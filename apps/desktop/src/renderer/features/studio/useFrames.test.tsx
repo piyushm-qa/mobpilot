@@ -40,3 +40,30 @@ describe('useFrames when the device changes', () => {
     expect(result.current.error).toBeNull();
   });
 });
+
+describe('useFrames on a screen that does not change', () => {
+  it('should keep the picture it has and slow down, and look at once after an action', async () => {
+    let picture = 'one';
+    const urls: string[] = [];
+    const revoked: string[] = [];
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, {
+      createObjectURL: () => { const u = `blob:${urls.length + 1}`; urls.push(u); return u; },
+      revokeObjectURL: (u: string) => { revoked.push(u); },
+    }));
+    const taken = vi.fn(async () => new Response(new TextEncoder().encode(picture), { status: 200, headers: { 'content-type': 'image/jpeg' } }));
+    vi.stubGlobal('fetch', taken);
+    const { result, rerender } = renderHook(({ nudge }) => useFrames(ANDROID, { nudge, minIntervalMs: 20 }), { initialProps: { nudge: 0 } });
+    await waitFor(() => expect(result.current.src).toBe('blob:1'));
+    await waitFor(() => expect(taken).toHaveBeenCalledTimes(2));
+
+    // The same picture: not drawn again, and no third one for a while.
+    await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+    expect(urls).toEqual(['blob:1']);
+    expect(taken).toHaveBeenCalledTimes(2);
+
+    picture = 'two';
+    rerender({ nudge: 1 });
+    await waitFor(() => expect(result.current.src).toBe('blob:2'));
+    expect(revoked).toContain('blob:1');
+  });
+});

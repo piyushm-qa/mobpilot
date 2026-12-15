@@ -1,4 +1,4 @@
-import { mobileKind, appIds, BUG_RETEST_LABEL, bugSurface, lastRetest, projectUrls, redactSecrets, type Artifact, type Bug, type BugStatus, type Project, type Surface } from '@mobpilot/shared';
+import { mobileKind, appIds, BUG_RETEST_LABEL, bugSurface, isCommonBug, lastRetest, placeLabel, projectUrls, redactSecrets, type Artifact, type Bug, type BugPlace, type BugStatus, type Project, type Surface } from '@mobpilot/shared';
 import type { Store } from '@mobpilot/store';
 
 /**
@@ -80,7 +80,9 @@ function statusCell(bug: Bug): string {
   const r = lastRetest(bug);
   if (!r) return statusPill(bug.status);
   const when = fmtDate(new Date(r.at));
-  return `${statusPill(bug.status)} <span class="retest">Retest ${esc(when)}: ${esc(BUG_RETEST_LABEL[r.result])}, checked ${r.attempts} time${r.attempts === 1 ? '' : 's'}</span>`
+  // A common bug is retested place by place: say which one this was.
+  const place = isCommonBug(bug) ? bug.places!.find((x) => x.id === r.placeId) ?? bug.places![0] : undefined;
+  return `${statusPill(bug.status)} <span class="retest">Retest ${esc(when)}${place?.module ? `, ${esc(place.module)}` : ''}: ${esc(BUG_RETEST_LABEL[r.result])}, checked ${r.attempts} time${r.attempts === 1 ? '' : 's'}</span>`
     + (r.note ? `<div class="retest-note">${esc(redactSecrets(r.note))}</div>` : '');
 }
 
@@ -90,6 +92,7 @@ function redactBug(b: Bug): Bug {
   return {
     ...b, title: r(b.title)!, description: r(b.description), preconditions: r(b.preconditions), testData: r(b.testData),
     steps: b.steps.map((s) => redactSecrets(s)), expected: r(b.expected)!, actual: r(b.actual)!, environment: r(b.environment)!, note: r(b.note),
+    ...(b.places ? { places: b.places.map((x) => ({ ...x, ...(x.note ? { note: redactSecrets(x.note) } : {}) })) } : {}),
   };
 }
 
@@ -127,6 +130,7 @@ export function estimateTextMm(bug: Bug, evidenceNotes: number): number {
     + ROW + lines(bug.actual) * LINE_MM
     + (bug.description ? ROW + lines(bug.description) * LINE_MM : 0)
     + (bug.note ? ROW + lines(bug.note) * LINE_MM : 0)
+    + (isCommonBug(bug) ? ROW + LINE_MM + bug.places!.reduce((n, x) => n + lines(`${x.module ?? ''} ${x.note ?? ''}`, CHARS_PER_LINE - 6), 0) * LINE_MM : 0)
     + ROW + 6 /* caption */ + evidenceNotes * 4.2;
 }
 
@@ -164,6 +168,38 @@ async function evidenceCell(bug: Bug, artifacts: Map<string, Artifact>, imageSrc
   }
   if (!figures.length && !notes.length) return '<span class="muted">No evidence attached</span>';
   return `${figures.length ? `<div class="shots">${figures.join('')}</div>` : ''}${notes.length ? `<div class="notes">${notes.join('<br>')}</div>` : ''}`;
+}
+
+/** A common bug's places, in words: one line each. */
+function placesList(bug: Bug, project: Project): string {
+  const items = bug.places!.map((x) => {
+    const extra = [x.testCaseCode, x.external ? `also filed as ${x.external.id}` : ''].filter(Boolean).join(', ');
+    return `<li><b>${esc(placeLabel(x, project))}</b>${x.note ? `: ${esc(x.note)}` : ''}${extra ? ` <span class="muted">(${esc(extra)})</span>` : ''}</li>`;
+  });
+  return `<div class="pre">The same problem in ${bug.places!.length} places. It is fixed only when every place is fixed.</div><ol>${items.join('')}</ol>`;
+}
+
+const PLACES_PER_ROW = 3;
+
+/** The screenshots of a common bug's other places (the first place is the bug's own evidence), three to a row. */
+async function placeRows(bug: Bug, project: Project, artifacts: Map<string, Artifact>, imageSrc: ImageSource): Promise<string> {
+  const shotOf = (x: BugPlace): Artifact | undefined => x.attachments.map((id) => artifacts.get(id)).filter((a): a is Artifact => a?.kind === 'screenshot')
+    .sort((a, b) => Number(isHighlighted(b)) - Number(isHighlighted(a)))[0];
+  const rest = bug.places!.map((x, i) => ({ x, n: i + 1, shot: shotOf(x) })).slice(1).filter((p) => p.shot);
+  const rows: string[] = [];
+  for (let i = 0; i < rest.length; i += PLACES_PER_ROW) {
+    const group = rest.slice(i, i + PLACES_PER_ROW);
+    const figures = await Promise.all(group.map(async ({ x, n, shot }) => {
+      const src = await imageSrc(shot!);
+      const caption = `${n}. ${placeLabel(x, project)}`;
+      return src
+        ? `<figure><img src="${esc(src)}" alt="${esc(caption)}"/><figcaption>${esc(caption)}</figcaption></figure>`
+        : `<figure class="noimg"><div>Image file not found</div><figcaption>${esc(caption)}</figcaption></figure>`;
+    }));
+    const [from, to] = [group[0]!.n, group[group.length - 1]!.n];
+    rows.push(`<tr class="ev"><th>${from === to ? `Place ${from}` : `Places ${from} to ${to}`}</th><td><div class="shots places">${figures.join('')}</div></td></tr>`);
+  }
+  return rows.join('');
 }
 
 const version = (d: BugReportData): string =>
@@ -217,10 +253,12 @@ export async function renderBugReportHtml(input: BugReportData | BugReportData[]
     <tr><th>Priority</th><td>${pill(bug.priority)}</td></tr>
     <tr><th>Status</th><td>${statusCell(bug)}</td></tr>
     ${bug.description ? `<tr><th>Description</th><td>${esc(bug.description)}</td></tr>` : ''}
+    ${isCommonBug(bug) ? `<tr><th>Found in</th><td>${placesList(bug, g.data.project)}</td></tr>` : ''}
     <tr><th>Steps to reproduce</th><td>${pre}${bug.steps.length ? `<ol>${bug.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>` : '<span class="muted">Not recorded</span>'}</td></tr>
     <tr><th>Expected result</th><td>${esc(bug.expected) || '<span class="muted">Not recorded</span>'}</td></tr>
     <tr><th>Actual result</th><td>${esc(bug.actual) || '<span class="muted">Not recorded</span>'}</td></tr>
     <tr class="ev"><th>Evidence</th><td>${await evidenceCell(bug, g.data.artifacts, imageSrc)}</td></tr>
+    ${isCommonBug(bug) ? await placeRows(bug, g.data.project, g.data.artifacts, imageSrc) : ''}
     ${bug.note ? `<tr><th>Note</th><td class="note">${esc(bug.note)}</td></tr>` : ''}
   </table>
 </section>`);
@@ -228,7 +266,7 @@ export async function renderBugReportHtml(input: BugReportData | BugReportData[]
   }
 
   const summaryRows = (g: Group): string => g.ordered.map(({ bug, ref, anchor }) =>
-    `<tr><td class="nowrap"><a href="#${esc(anchor)}">${esc(ref)}</a></td><td>${esc(bug.title)}</td><td>${pill(bug.priority)}</td><td>${statusPill(bug.status)}</td></tr>`).join('');
+    `<tr><td class="nowrap"><a href="#${esc(anchor)}">${esc(ref)}</a></td><td>${esc(bug.title)}${isCommonBug(bug) ? ` <span class="muted">(${bug.places!.length} places)</span>` : ''}</td><td>${pill(bug.priority)}</td><td>${statusPill(bug.status)}</td></tr>`).join('');
 
   let cover: string;
   if (!many) {
@@ -308,6 +346,7 @@ export async function renderBugReportHtml(input: BugReportData | BugReportData[]
   .sheet tr { page-break-inside: avoid; break-inside: avoid; }
   .shots { display: flex; gap: 6mm; flex-wrap: wrap; white-space: normal; }
   figure { margin: 0; }
+  .shots.places { gap: 4mm; } .shots.places figure { width: calc(33.3% - 3mm); } .shots.places img { max-height: 70mm; }
   figure img { display: block; max-width: 100%; border: 1px solid #d7dbe2; border-radius: 1.5mm; }
   figcaption { font-size: 8pt; color: #5b6170; margin-top: 1mm; }
   .noimg div { border: 1px dashed #cfd3db; padding: 18mm 6mm; color: #8a8f9c; }

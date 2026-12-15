@@ -8,6 +8,8 @@ export interface PwRunInput {
   files: Record<string, string>;
   entry: string;
   baseURL?: string;
+  /** Extra environment for the spec, e.g. every portal's URL (ADMIN_PANEL_URL) for checks across portals. */
+  env?: Record<string, string>;
   headed?: boolean;
   totalTimeoutMs?: number;
   onOutput?: (chunk: string) => void;
@@ -115,7 +117,7 @@ export async function runPlaywrightTest(rt: RuntimeEnv, input: PwRunInput): Prom
   if (input.headed) args.push('--headed');
   const { done } = runNodeScript(rt, runtimeModule(rt, '@playwright', 'test', 'cli.js'), args, {
     cwd: input.workDir,
-    env: { FORCE_COLOR: '0', PW_TEST_HTML_REPORT_OPEN: 'never' },
+    env: { ...input.env, FORCE_COLOR: '0', PW_TEST_HTML_REPORT_OPEN: 'never' },
     timeoutMs: input.totalTimeoutMs ?? 15 * 60_000,
     onOutput: input.onOutput,
     signal: input.signal,

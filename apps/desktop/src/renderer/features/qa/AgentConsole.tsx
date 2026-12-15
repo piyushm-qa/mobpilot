@@ -8,6 +8,7 @@ import { useApp } from '../../store/app';
 import { StatusDot, type Tone } from '../../ui';
 import { Composer, SESSION_STATUS_LABEL, SESSION_STATUS_TONE } from '../studio/Composer';
 import { useSession, type Item } from '../studio/useSession';
+import { SessionModelPicker } from '../studio/ModelPicker';
 
 const isLive = (s: SessionRow): boolean => s.live || s.status === 'running' || s.status === 'waiting';
 
@@ -138,7 +139,7 @@ export function AgentConsole({ project, prefer, onOpenStudio }: { project: Proje
     <section aria-label="Agent" className="border-t border-line bg-surface-1 px-6 py-2.5">
       {current ? (
         <Composer key={current.id} bare projectId={project.id} sessionId={current.id} status={status} placeholder={placeholder}
-          toolbar={agents} onSent={() => invalidate(keys.sessions(project.id))} />
+          toolbar={<div className="flex items-center gap-1">{agents}<SessionModelPicker projectId={project.id} session={current} running={s.model} up align="left" /></div>} onSent={() => invalidate(keys.sessions(project.id))} />
       ) : (
         <div className="flex items-center gap-2.5 text-label">
           {agents}

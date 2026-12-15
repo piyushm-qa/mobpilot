@@ -81,7 +81,7 @@ These findings mean today's reports can show results that were never produced by
 | E7 | Cancel loses partial results (results written only at the end; Playwright cancel returns `tests: []`); `execute()` catch drops output | S2 | [runs.ts:110-111](../packages/http-api/src/services/runs.ts) |
 | E8 | No retries in-app (Playwright `retries: 0`; harness `retries()` is a no-op) | S2 | [playwright-test.ts:35-42](../packages/web-runner/src/playwright-test.ts) |
 | E9 | No crash/ANR detection; no per-run logcat or Appium log; `ArtifactKind 'log'` never produced although the Run type and Runs UI promise logs | S2 | [shared/index.ts:410](../packages/shared/src/index.ts), [RunsView.tsx:31](../apps/desktop/src/renderer/features/runs/RunsView.tsx) |
-| E10 | No video for Android runs; recording is manual only and not tied to runs. `stopAll` leaves device-side `screenrecord` running up to 180 s | S2 | [recorder.ts:10-68](../packages/core-engine/src/recorder.ts) |
+| E10 | No video for Android runs; recording is manual only and not tied to runs | S2 | [recorder.ts:10-68](../packages/core-engine/src/recorder.ts) |
 | E11 | `work/<runId>` is never cleaned, and deleting a run leaves its artifacts: unbounded disk growth | S3 | [qa.ts:220-223](../packages/http-api/src/routes/qa.ts) |
 | E12 | Run SSE stream reads then subscribes, so a run finishing in between leaves the stream hanging | S2 | [qa.ts:227-237](../packages/http-api/src/routes/qa.ts) |
 | E13 | WDIO harness differs from the exported wdio/mocha project (`.only` ignored, hooks without `this`, `done` callbacks hang) | S3 | [wdio-run.mjs](../apps/desktop/runtime/harness/wdio-run.mjs) |

@@ -8,8 +8,8 @@ import { cx } from '../../lib/format';
 import { startRecording, voiceError, type Recording } from '../../lib/voice';
 import { toast, type Tone } from '../../ui';
 
-export const SESSION_STATUS_TONE: Record<SessionStatus, Tone> = { running: 'running', waiting: 'warning', done: 'success', error: 'danger', stopped: 'neutral' };
-export const SESSION_STATUS_LABEL: Record<SessionStatus, string> = { running: 'Working', waiting: 'Needs your input', done: 'Done', error: 'Error', stopped: 'Stopped' };
+export const SESSION_STATUS_TONE: Record<SessionStatus, Tone> = { running: 'running', waiting: 'warning', done: 'success', error: 'danger', stopped: 'neutral', queued: 'queued', interrupted: 'warning' };
+export const SESSION_STATUS_LABEL: Record<SessionStatus, string> = { running: 'Working', waiting: 'Needs your input', done: 'Done', error: 'Error', stopped: 'Stopped', queued: 'Waiting for a free slot', interrupted: 'Interrupted' };
 
 interface Attachment { key: string; name: string; state: 'uploading' | 'ready'; docId?: string }
 

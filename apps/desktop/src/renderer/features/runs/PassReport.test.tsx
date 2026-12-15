@@ -9,6 +9,8 @@ let detail: PassView | undefined;
 vi.mock('../../lib/api', () => ({ download: vi.fn(), post: vi.fn(), get: vi.fn() }));
 vi.mock('../../lib/query', () => ({ invalidate: vi.fn(), useQuery: () => ({ data: undefined }) }));
 vi.mock('../../lib/data', () => ({
+  // The agent model picker reads the settings.
+  useSettings: () => ({ data: {} }),
   keys: { passes: (id: string) => `p/${id}/passes`, sessions: (id: string) => `p/${id}/ss` },
   usePasses: () => ({ data: list, loading: false }),
   usePass: () => ({ data: detail, loading: false, refetch }),

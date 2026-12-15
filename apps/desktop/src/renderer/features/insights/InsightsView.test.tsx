@@ -20,6 +20,8 @@ let sessions: { id: string; status: string }[] = [];
 let versions = { current: 2, versions: [2, 1] };
 const reportFor = vi.fn();
 vi.mock('../../lib/data', () => ({
+  // The agent model picker reads the settings.
+  useSettings: () => ({ data: {} }),
   keys: { reviews: 'insights/reviews', insights: (id: string) => `p/${id}/insights`, sessions: (id: string) => `p/${id}/ss` },
   useReviews: () => ({ data: reviews, loading: false, error: undefined }),
   useInsights: () => ({ data: insights, loading: false, error: undefined }),

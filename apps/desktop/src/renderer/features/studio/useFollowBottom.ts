@@ -44,6 +44,8 @@ export function useFollowBottom(box: RefObject<HTMLElement | null>, content: Ref
   }, [box, follow]);
 
   const toLatest = useCallback(() => { follow(true); pin(); }, [follow, pin]);
+  /** Stops following, as scrolling up does: earlier rows are about to be shown. */
+  const hold = useCallback(() => follow(false), [follow]);
 
   // Heights also change without a new row: a tool result, the plan strip or the message box growing.
   useEffect(() => {
@@ -56,5 +58,5 @@ export function useFollowBottom(box: RefObject<HTMLElement | null>, content: Ref
     return () => ro.disconnect();
   }, [mounted, box, content, pin]);
 
-  return { pin, onScroll, onWheel, toLatest, away };
+  return { pin, onScroll, onWheel, toLatest, hold, away };
 }

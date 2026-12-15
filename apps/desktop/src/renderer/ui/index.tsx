@@ -81,20 +81,22 @@ export function IconButton({ label, className, active, size = 'md', variant = 'g
 
 // 44px fields with a visible stroke. Focus turns the stroke violet with the focus ring;
 // errors (inside Field) turn it red. Disabled fields go grey.
-const FIELD = 'w-full rounded-control border border-line-strong bg-surface-1 px-3.5 text-body-s font-medium text-fg placeholder:font-medium placeholder:text-fg-3 transition-[border-color,box-shadow] hover:border-fg-3 focus:border-accent focus:outline-none focus:ring-[3px] focus:ring-[var(--ring)] disabled:border-line disabled:bg-surface-2 disabled:text-fg-disabled';
+const FIELD = 'rounded-control border border-line-strong bg-surface-1 px-3.5 text-body-s font-medium text-fg placeholder:font-medium placeholder:text-fg-3 transition-[border-color,box-shadow] hover:border-fg-3 focus:border-accent focus:outline-none focus:ring-[3px] focus:ring-[var(--ring)] disabled:border-line disabled:bg-surface-2 disabled:text-fg-disabled';
+/** Full width, unless the caller sets one (w-32, w-60…): both classes together would leave the field full width. */
+const fieldWidth = (className?: string): string | undefined => (/(^|\s)!?w-/.test(className ?? '') ? undefined : 'w-full');
 
 /** `compact` gives a 40px field for toolbars and filters, level with 40px buttons. */
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement> & { compact?: boolean }>(function Input({ className, compact, ...rest }, ref) {
-  return <input ref={ref} className={cx(FIELD, compact ? 'h-10' : 'h-11', className)} {...rest} />;
+  return <input ref={ref} className={cx(FIELD, fieldWidth(className), compact ? 'h-10' : 'h-11', className)} {...rest} />;
 });
 
 export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea({ className, ...rest }, ref) {
-  return <textarea ref={ref} className={cx(FIELD, 'py-2.5 leading-relaxed', className)} {...rest} />;
+  return <textarea ref={ref} className={cx(FIELD, fieldWidth(className), 'py-2.5 leading-relaxed', className)} {...rest} />;
 });
 
 export function Select({ className, children, compact, ...rest }: SelectHTMLAttributes<HTMLSelectElement> & { compact?: boolean }) {
   return (
-    <select className={cx(FIELD, compact ? 'h-10' : 'h-11', 'appearance-none bg-[length:16px] bg-[right_12px_center] bg-no-repeat pr-10', className)}
+    <select className={cx(FIELD, fieldWidth(className), compact ? 'h-10' : 'h-11', 'appearance-none bg-[length:16px] bg-[right_12px_center] bg-no-repeat pr-10', className)}
       style={{ backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237b7790' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")" }}
       {...rest}
     >
@@ -262,17 +264,18 @@ export function ErrorNote({ error, className }: { error: unknown; className?: st
 
 /**
  * Tabs switch views of the same object (underline). `variant="segmented"` switches ranges or
- * modes (a grey track with a white thumb).
+ * modes (a grey track with a white thumb); `size="sm"` fits it in a row of small buttons.
  */
-export function Tabs<T extends string>({ value, onChange, items, className, variant = 'underline' }: {
-  value: T; onChange: (v: T) => void; items: { value: T; label: ReactNode; count?: number; icon?: ReactNode }[]; className?: string; variant?: 'underline' | 'segmented';
+export function Tabs<T extends string>({ value, onChange, items, className, variant = 'underline', size = 'md' }: {
+  value: T; onChange: (v: T) => void; items: { value: T; label: ReactNode; count?: number; icon?: ReactNode; title?: string }[]; className?: string; variant?: 'underline' | 'segmented';
+  size?: 'md' | 'sm';
 }) {
   if (variant === 'segmented') {
     return (
-      <div role="tablist" className={cx('inline-flex items-center gap-0.5 rounded-control bg-surface-3 p-1', className)}>
+      <div role="tablist" className={cx('inline-flex items-center gap-0.5 rounded-control bg-surface-3', size === 'sm' ? 'p-0.5' : 'p-1', className)}>
         {items.map((it) => (
-          <button key={it.value} role="tab" aria-selected={value === it.value} type="button" onClick={() => onChange(it.value)}
-            className={cx('inline-flex h-8 items-center gap-1.5 rounded-[7px] px-3 text-label font-semibold transition-colors',
+          <button key={it.value} role="tab" aria-selected={value === it.value} type="button" title={it.title} onClick={() => onChange(it.value)}
+            className={cx('inline-flex items-center gap-1.5 rounded-[7px] text-label font-semibold transition-colors', size === 'sm' ? 'h-7 px-2.5' : 'h-8 px-3',
               value === it.value ? 'bg-surface-1 text-fg shadow-card' : 'text-fg-2 hover:text-fg')}>
             {it.icon}{it.label}
             {it.count !== undefined && it.count > 0 && <span className="text-caption text-fg-3">{it.count}</span>}
@@ -284,7 +287,7 @@ export function Tabs<T extends string>({ value, onChange, items, className, vari
   return (
     <div role="tablist" className={cx('flex items-center gap-1', className)}>
       {items.map((it) => (
-        <button key={it.value} role="tab" aria-selected={value === it.value} type="button" onClick={() => onChange(it.value)}
+        <button key={it.value} role="tab" aria-selected={value === it.value} type="button" title={it.title} onClick={() => onChange(it.value)}
           className={cx('relative inline-flex h-10 items-center gap-1.5 px-3 text-body-s font-semibold transition-colors',
             value === it.value ? 'text-accent-text' : 'text-fg-3 hover:text-fg')}>
           {it.icon}{it.label}

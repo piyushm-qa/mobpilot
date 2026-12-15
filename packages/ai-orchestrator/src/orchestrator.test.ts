@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { UNTRUSTED_RULE } from '@mobpilot/shared';
 import { parseAgentEvent } from './stream-json';
 import { buildClaudeArgs } from './config';
-import { missingMcpServer, startAgent } from './session';
+import { meterTurn, missingMcpServer, startAgent } from './session';
 import { ensureAgentWorkspace } from './workspace';
 import { SKILLS } from './skills';
 import { buildRunPrompt } from './prompt';
@@ -36,6 +36,23 @@ describe('parseAgentEvent', () => {
       .toEqual([{ kind: 'result', isError: false, summary: 'fin', costUsd: 0.1, durationMs: 5 }]);
   });
 
+  it('reads the turn usage and the running totals of every model the CLI called', () => {
+    // Shaped as the Claude CLI prints a result: `usage` for this turn on the session's model, `modelUsage` per model for the process.
+    const [ev] = parseAgentEvent(j({
+      type: 'result', is_error: false, result: 'fin', total_cost_usd: 2.5, duration_ms: 8200,
+      usage: { input_tokens: 12, output_tokens: 900, cache_read_input_tokens: 150_000, cache_creation_input_tokens: 4000, service_tier: 'standard' },
+      modelUsage: {
+        'claude-opus-5-5': { inputTokens: 40, outputTokens: 3000, cacheReadInputTokens: 400_000, cacheCreationInputTokens: 20_000, costUSD: 2.4 },
+        'claude-haiku-5-5': { inputTokens: 800, outputTokens: 60, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0.1 },
+      },
+    }));
+    expect(ev).toEqual({
+      kind: 'result', isError: false, summary: 'fin', costUsd: 2.5, durationMs: 8200,
+      tokens: { input: 12, output: 900, cacheRead: 150_000, cacheWrite: 4000 },
+      processTokens: { input: 840, output: 3060, cacheRead: 400_000, cacheWrite: 20_000 },
+    });
+  });
+
   it('keeps the MCP server statuses the CLI reports at init', () => {
     // As claude 2.1.335 printed it when the mobpilot server timed out on a resume.
     expect(parseAgentEvent(j({ type: 'system', subtype: 'init', session_id: 's1', tools: ['Read'],
@@ -48,6 +65,77 @@ describe('parseAgentEvent', () => {
     expect(parseAgentEvent('not json')).toEqual([]);
     expect(parseAgentEvent(j({ type: 'rate_limit_event' }))).toEqual([]);
     expect(parseAgentEvent(j({ type: 'assistant', message: { content: [{ type: 'text', text: '  ' }] } }))).toEqual([]);
+  });
+});
+
+/** Lines as Claude Code 2.1.335 streams a helper (sub-agent) sent to the background (captured, ids shortened). */
+describe('parseAgentEvent: the context window', () => {
+  it('reports a shrunk conversation, by Claude Code itself or on request', () => {
+    expect(parseAgentEvent(j({ type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'manual', pre_tokens: 512_000, post_tokens: 31_000, duration_ms: 835 } })))
+      .toEqual([{ kind: 'compacted', before: 512_000, after: 31_000 }]);
+    expect(parseAgentEvent(j({ type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'auto', pre_tokens: 950_000 } })))
+      .toEqual([{ kind: 'compacted', before: 950_000, auto: true }]);
+  });
+
+  it("reports the context window of the model the conversation runs on, not of the CLI's side calls", () => {
+    const [r] = parseAgentEvent(j({ type: 'result', is_error: false, result: 'ok', modelUsage: {
+      'claude-haiku-5-5': { inputTokens: 900, outputTokens: 40, contextWindow: 200_000 },
+      'claude-opus-5-5': { inputTokens: 12, cacheReadInputTokens: 480_000, cacheCreationInputTokens: 3_000, outputTokens: 700, contextWindow: 1_000_000 },
+    } }));
+    expect(r).toMatchObject({ kind: 'result', contextWindow: 1_000_000 });
+    expect(parseAgentEvent(j({ type: 'result', is_error: false, result: 'ok' }))[0]).not.toHaveProperty('contextWindow');
+  });
+
+  it('marks a turn that failed because the conversation is too long, as Claude Code 2.1 says it', () => {
+    const said = 'Prompt is too long · the request is ~1050000 tokens (limit 1000000) but this conversation is only ~2923 tokens';
+    expect(parseAgentEvent(j({ type: 'result', subtype: 'success', is_error: true, result: said }))).toEqual([{ kind: 'result', isError: true, tooLong: true, summary: said, costUsd: undefined, durationMs: undefined }]);
+    // A reply that talks about it is no failure, and another failure is not this one.
+    expect(parseAgentEvent(j({ type: 'result', is_error: false, result: 'Prompt is too long for the form field: bug filed' }))[0]).not.toHaveProperty('tooLong');
+    expect(parseAgentEvent(j({ type: 'result', is_error: true, result: 'API Error: 500' }))[0]).not.toHaveProperty('tooLong');
+  });
+});
+
+describe('parseAgentEvent: helpers', () => {
+  const AGENT = 'toolu_agent1';
+  it('should tag a helper start with its type and description', () => {
+    expect(parseAgentEvent(j({ type: 'assistant', parent_tool_use_id: null, message: { id: 'm1', content: [{ type: 'tool_use', id: AGENT, name: 'Agent', input: { description: 'Read notes.txt first line', subagent_type: 'general-purpose', prompt: 'Read the file' } }] } })))
+      .toEqual([
+        { kind: 'tool_use', toolUseId: AGENT, toolName: 'Agent', input: { description: 'Read notes.txt first line', subagent_type: 'general-purpose', prompt: 'Read the file' } },
+        { kind: 'helper', id: AGENT, status: 'running', type: 'general-purpose', description: 'Read notes.txt first line' },
+      ]);
+    // Older CLIs call the tool Task.
+    expect(parseAgentEvent(j({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't9', name: 'Task', input: { description: 'Docs', run_in_background: true } }] } }))[1])
+      .toEqual({ kind: 'helper', id: 't9', status: 'running', description: 'Docs', background: true });
+  });
+
+  it('should keep a background helper running when its Agent call answers "launched"', () => {
+    expect(parseAgentEvent(j({ type: 'user', parent_tool_use_id: null, tool_use_result: { isAsync: true, status: 'async_launched' }, message: { content: [{ type: 'tool_result', tool_use_id: AGENT, content: [{ type: 'text', text: 'Async agent launched successfully.' }] }] } })))
+      .toEqual([
+        { kind: 'helper', id: AGENT, status: 'running', background: true },
+        { kind: 'tool_result', toolUseId: AGENT, isError: false, text: 'Async agent launched successfully.' },
+      ]);
+  });
+
+  it("should mark a helper's own steps with the call that started it", () => {
+    expect(parseAgentEvent(j({ type: 'assistant', parent_tool_use_id: AGENT, agent_id: 'a1', message: { content: [{ type: 'tool_use', id: 'r1', name: 'Read', input: { file_path: 'notes.txt' } }, { type: 'text', text: 'Hello capture file' }] } })))
+      .toEqual([
+        { kind: 'tool_use', toolUseId: 'r1', toolName: 'Read', input: { file_path: 'notes.txt' }, parentToolUseId: AGENT },
+        { kind: 'text', text: 'Hello capture file', parentToolUseId: AGENT },
+      ]);
+    expect(parseAgentEvent(j({ type: 'user', parent_tool_use_id: AGENT, message: { content: [{ type: 'tool_result', tool_use_id: 'r1', content: 'Hello' }] } })))
+      .toEqual([{ kind: 'tool_result', toolUseId: 'r1', isError: false, text: 'Hello', parentToolUseId: AGENT }]);
+  });
+
+  it('should follow the task lines: started, progress, completed or failed', () => {
+    const task = { type: 'system', task_id: 'a02', run_id: 'r', tool_use_id: AGENT, written_at: '2026-12-11T07:35:32.542Z' };
+    expect(parseAgentEvent(j({ ...task, subtype: 'task_started', description: 'Read notes.txt first line', subagent_type: 'general-purpose', is_backgrounded: true, prompt: 'x' })))
+      .toEqual([{ kind: 'helper', id: AGENT, status: 'running', type: 'general-purpose', description: 'Read notes.txt first line', background: true }]);
+    expect(parseAgentEvent(j({ ...task, subtype: 'task_progress', description: 'Reading notes.txt', usage: { tool_uses: 1 }, last_tool_name: 'Read' })))
+      .toEqual([{ kind: 'helper', id: AGENT, status: 'running', summary: 'Reading notes.txt' }]);
+    expect(parseAgentEvent(j({ ...task, subtype: 'task_notification', status: 'completed', summary: 'Hello capture file', output_file: 'C:\\x.output' })))
+      .toEqual([{ kind: 'helper', id: AGENT, status: 'done', summary: 'Hello capture file' }]);
+    expect(parseAgentEvent(j({ ...task, subtype: 'task_notification', status: 'failed', summary: 'Crashed' }))[0]).toMatchObject({ status: 'error' });
+    expect(parseAgentEvent(j({ ...task, subtype: 'task_updated', patch: { status: 'completed' } }))).toEqual([]);
   });
 });
 
@@ -161,6 +249,23 @@ describe('startAgent', () => {
     }
   });
 
+  it('asks Claude Code to shrink the conversation with a /compact message to the same process', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mp-ag-'));
+    const sent: string[] = [];
+    const runner: ProcessRunner = () => {
+      async function* lines(): AsyncGenerator<string> { yield j({ type: 'result', is_error: false, result: 'ok' }); }
+      return { lines: lines(), send: (m) => { sent.push(m); }, endInput: () => {}, kill: () => {}, exited: Promise.resolve({ code: 0 }) };
+    };
+    try {
+      const s = await startAgent({ claudeBin: 'claude', mcpServerPath: '/b.mjs', mcpEnv: {}, workspaceDir: dir }, { prompt: 'go', sessionEnv: {} }, runner);
+      s.compact!();
+      expect(sent.map((m) => JSON.parse(m).message.content)).toEqual(['/compact']);
+      for await (const _ of s.events) { /* drain */ }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   /** A runner whose CLI prints `init` with this mobpilot status, then the turn the model would take. */
   const initRunner = (status: string, killed: { n: number }, seen: { env?: NodeJS.ProcessEnv } = {}): ProcessRunner => (_c, _a, _s, opts) => {
     seen.env = opts.env;
@@ -193,6 +298,43 @@ describe('startAgent', () => {
     expect(evs[1]).toMatchObject({ kind: 'error' });
     expect((evs[1] as { message: string }).message).toMatch(/tools did not connect/);
     expect(killed.n).toBeGreaterThan(0);
+  });
+
+  it("reports each turn's own cost and tokens, though the CLI reports running totals for its process", async () => {
+    const usage = (input: number, output: number, cacheRead: number, cacheWrite: number) => ({ m: { inputTokens: input, outputTokens: output, cacheReadInputTokens: cacheRead, cacheCreationInputTokens: cacheWrite } });
+    const runner: ProcessRunner = () => {
+      async function* lines(): AsyncGenerator<string> {
+        // Three turns in one process; the totals only grow. (Cost figures from a real session log: 28.4036405 → 42.3590065.)
+        yield j({ type: 'result', is_error: false, result: 'one', total_cost_usd: 28.4036405, modelUsage: usage(100, 2000, 300_000, 50_000) });
+        yield j({ type: 'result', is_error: false, result: 'two', total_cost_usd: 42.3590065, modelUsage: usage(130, 2600, 520_000, 61_000) });
+        yield j({ type: 'result', is_error: false, result: 'three', total_cost_usd: 42.3590065, modelUsage: usage(130, 2600, 520_000, 61_000) });
+      }
+      return { lines: lines(), send: () => {}, endInput: () => {}, kill: () => {}, exited: Promise.resolve({ code: 0 }) };
+    };
+    const evs = (await collect(runner)) as Record<string, unknown>[];
+    expect(evs.map((e) => e['turnCostUsd'])).toEqual([28.403641, 13.955366, 0]);
+    expect(evs.map((e) => e['tokens'])).toEqual([
+      { input: 100, output: 2000, cacheRead: 300_000, cacheWrite: 50_000 },
+      { input: 30, output: 600, cacheRead: 220_000, cacheWrite: 11_000 },
+      { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    ]);
+    // The running totals stay in the stream; the session log keeps only what each turn used.
+    expect(evs.every((e) => !('processTokens' in e))).toBe(true);
+    expect(evs[1]).toMatchObject({ costUsd: 42.3590065 });
+  });
+
+  it('counts a new process from zero, and takes a lower total as a fresh count', () => {
+    const t = (n: number) => ({ input: n, output: n, cacheRead: n, cacheWrite: n });
+    const result = { kind: 'result' as const, isError: false, summary: '' };
+    // A resumed session starts a new process: its first turn is its whole total.
+    expect(meterTurn({}, { ...result, costUsd: 1.1982698, processTokens: t(10) }).event).toMatchObject({ turnCostUsd: 1.19827, tokens: t(10) });
+    // A total below the previous one means the count started again.
+    const { event, next } = meterTurn({ costUsd: 5, tokens: t(50) }, { ...result, costUsd: 0.5, processTokens: t(8) });
+    expect(event).toMatchObject({ turnCostUsd: 0.5, tokens: t(8) });
+    expect(next).toEqual({ costUsd: 0.5, tokens: t(8) });
+    // Without `modelUsage` the turn's own `usage` stands; without a cost there is no turn cost.
+    const plain = meterTurn({}, { ...result, tokens: t(3) }).event;
+    expect(plain).toEqual({ ...result, tokens: t(3) });
   });
 
   it('reads the mobpilot status: only a settled failure, or no mobpilot entry at all, counts as missing', () => {

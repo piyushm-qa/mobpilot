@@ -1,16 +1,16 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, BugPlay, CheckCircle2, FileBarChart, Loader2, MessageCircleQuestion, Square, X } from 'lucide-react';
 import {
-  BUG_RETEST_LABEL, bugSurface, canTestOnWeb, hasAppAndWeb,
+  APP_SURFACE, BUG_RETEST_LABEL, bugSurface, bugTeamSurfaces, canTestOnWeb, hasAppAndWeb, isCommonBug, orchestratorSettings, placeLabel, surfaceName, teamSurfaces,
   type Bug, type BugRetestResult, type PassBugCounts, type PassView, type Project, type Surface,
 } from '@mobpilot/shared';
 import { ApiError, post } from '../../lib/api';
-import { keys, useActivePass, usePass } from '../../lib/data';
+import { keys, useActivePass, usePass, useSettings } from '../../lib/data';
 import { cx, plural } from '../../lib/format';
 import { invalidate } from '../../lib/query';
 import { useApp } from '../../store/app';
 import { useStudio } from '../studio/state';
-import { Badge, Button, Dialog, ErrorNote, Field, IconButton, SectionTitle, Textarea, toast, type Tone } from '../../ui';
+import { Badge, Button, Dialog, ErrorNote, Field, IconButton, SectionTitle, Switch, Textarea, toast, type Tone } from '../../ui';
 import { EvidenceStrip } from './Evidence';
 import { PRIORITY_TONE } from './TestCasesView';
 import { WaitingForAnswer } from './WaitingForAnswer';
@@ -78,6 +78,12 @@ export function RetestDialog({ project, bugs, open, onClose }: { project: Projec
   const split = hasAppAndWeb(project);
   const filed = ready.some((b) => b.external);
   const one = bugs.length === 1;
+  // Bugs on two or more surfaces (portals, the phone) can be retested in parallel, one agent per surface.
+  const available = new Set(teamSurfaces(project, deviceId).map((x) => x.key));
+  const surfaces = [...new Set(ready.flatMap((b) => bugTeamSurfaces(b, project)))].filter((x) => available.has(x));
+  const parallelDefault = orchestratorSettings(useSettings().data).parallelByDefault;
+  const [parallelChoice, setParallel] = useState<boolean | null>(null);
+  const parallel = surfaces.length >= 2 && (parallelChoice ?? parallelDefault);
 
   const start = async (): Promise<void> => {
     setBusy(true); setError(null);
@@ -86,6 +92,7 @@ export function RetestDialog({ project, bugs, open, onClose }: { project: Projec
       const where = !android ? {} : needsApp ? { deviceId: deviceId ?? undefined } : { target: 'web' as const };
       const view = await post<PassView>(`/projects/${project.id}/bugs/retest`, {
         bugIds: ready.map((b) => b.id), ...where, notes: notes.trim() || undefined,
+        ...(parallel ? { team: { surfaces } } : {}),
       });
       refreshPasses(project.id);
       if (android) setSurface(needsApp ? 'app' : 'web');
@@ -108,6 +115,7 @@ export function RetestDialog({ project, bugs, open, onClose }: { project: Projec
                   <Badge tone={PRIORITY_TONE[b.severity]} className="shrink-0">{b.severity}</Badge>
                   {split && <Badge className="shrink-0">{surfaceOf(b) === 'web' ? 'Web' : 'App'}</Badge>}
                   <span className="min-w-0 flex-1 pt-0.5">{b.title}</span>
+                  {isCommonBug(b) && <span className="shrink-0 pt-0.5 text-fg-3">{plural(b.places!.length, 'place')}</span>}
                 </li>
               ))}
             </ul>
@@ -120,6 +128,15 @@ export function RetestDialog({ project, bugs, open, onClose }: { project: Projec
             </p>
           )}
         </div>
+        {surfaces.length >= 2 && (
+          <div className="flex items-start justify-between gap-4 rounded-control border border-line px-3 py-2.5">
+            <div>
+              <div className="text-label font-medium">Retest in parallel</div>
+              <div className="text-caption text-fg-3">One agent per surface ({surfaces.map((x) => (x === APP_SURFACE ? 'Phone' : surfaceName(project, x))).join(', ')}), each retesting its own bugs at the same time. Uses more tokens.</div>
+            </div>
+            <Switch label="Retest in parallel" checked={parallel} onChange={setParallel} />
+          </div>
+        )}
         <Field label="What changed?" hint="The build or release with the fixes, new test data, anything the agent should know.">
           <Textarea rows={2} value={notes} maxLength={4000} onChange={(e) => setNotes(e.target.value)} placeholder="Build 2.3.1 has the fixes. Use the account qa.tester@example.com." />
         </Field>
@@ -128,6 +145,7 @@ export function RetestDialog({ project, bugs, open, onClose }: { project: Projec
           <ul className="list-disc space-y-1 pl-4">
             <li>The agent looks at the original screenshot, sets up the same data and follows the steps from a clean start. It repeats them: twice for a bug that always happened, three times for one seen once, five times for an intermittent one.</li>
             <li><b>Fixed</b>: the bug is closed, with a screenshot of the expected result.</li>
+            {ready.some(isCommonBug) && <li><b>Common bug</b>: every place is checked, and it closes only when all of them are fixed.</li>}
             <li><b>Still failing</b>: the bug stays open, or is reopened, with a new screenshot and what still fails.</li>
             <li><b>Blocked</b>: when the steps cannot be reached (login, test data, device), the bug stays as it is, with the reason.</li>
             <li>A different problem found on the way is reported as a new bug.</li>
@@ -231,6 +249,7 @@ export function RetestHistory({ project, bug }: { project: Project; bug: Bug }) 
           <li key={r.id} className="rounded-card border border-line bg-surface-1 p-3.5">
             <div className="flex flex-wrap items-center gap-2">
               <Badge tone={RETEST_TONE[r.result]} dot>{BUG_RETEST_LABEL[r.result]}</Badge>
+              {isCommonBug(bug) && <span className="text-label font-medium">{placeLabel(bug.places!.find((x) => x.id === r.placeId) ?? bug.places![0]!, project)}</span>}
               <span className="text-caption text-fg-3">{new Date(r.at).toLocaleString()} · checked {plural(r.attempts, 'time')}</span>
               <div className="flex-1" />
               <Button size="sm" variant="ghost" onClick={() => go('studio', { sessionId: r.sessionId })}>Open session</Button>

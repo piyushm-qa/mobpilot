@@ -4,13 +4,16 @@
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
-  "bin": { "mobpilot-mcp": "./dist/index.js" },
+  "bin": {
+    "mobpilot-mcp": "./dist/index.js"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json && npm run bundle",
     "bundle": "esbuild dist/index.js --bundle --format=esm --platform=node --outfile=dist/bundle.mjs \"--external:node:*\""
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.0.0",
+    "unpdf": "^3.1.0",
     "zod": "^3.23.0"
   }
 }

@@ -20,8 +20,9 @@ async function readPlaybook(skillsDir: string | undefined): Promise<string | und
  * Provisions the agent's working directory: the MobPilot guide, the QA playbook shipped with
  * the app (`extraSkillsDir`) and a CLAUDE.md that indexes both by line number. Idempotent.
  * Skill folders from older versions are removed so their descriptions are no longer loaded.
+ * Returns the index, for an agent that reads no CLAUDE.md.
  */
-export async function ensureAgentWorkspace(dir: string, extraSkillsDir?: string): Promise<void> {
+export async function ensureAgentWorkspace(dir: string, extraSkillsDir?: string): Promise<{ guideIndex: string }> {
   const guides = join(dir, GUIDES_DIR);
   await mkdir(guides, { recursive: true });
   await rm(join(dir, '.claude', 'skills'), { recursive: true, force: true });
@@ -30,5 +31,7 @@ export async function ensureAgentWorkspace(dir: string, extraSkillsDir?: string)
   const playbook = await readPlaybook(extraSkillsDir);
   if (playbook) await writeIfChanged(join(guides, QA_PLAYBOOK), playbook);
   else await rm(join(guides, QA_PLAYBOOK), { force: true });
-  await writeIfChanged(join(dir, 'CLAUDE.md'), `${WORKSPACE_CLAUDE_MD}\n${guideIndex(mobpilot, playbook)}`);
+  const index = guideIndex(mobpilot, playbook);
+  await writeIfChanged(join(dir, 'CLAUDE.md'), `${WORKSPACE_CLAUDE_MD}\n${index}`);
+  return { guideIndex: index };
 }

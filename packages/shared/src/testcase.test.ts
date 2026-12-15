@@ -21,17 +21,14 @@ describe('test case changes', () => {
 });
 
 describe('testCaseCoverage', () => {
-  it('counts cases per module and type and lists the categories still missing', async () => {
-    const { testCaseCoverage, TEST_CASE_TYPES } = await import('./index');
+  it('counts cases per module and type', async () => {
+    const { testCaseCoverage } = await import('./index');
     const rows = testCaseCoverage([
       { module: 'LOGIN', type: 'Functional' }, { module: 'LOGIN', type: 'Functional' }, { module: 'LOGIN', type: 'Security' },
       { module: 'CART', type: 'UI' },
     ]);
     expect(rows.map((r) => r.module)).toEqual(['CART', 'LOGIN']);
     expect(rows[1]).toMatchObject({ total: 3, byType: { Functional: 2, Security: 1 } });
-    expect(rows[1]!.missing).toHaveLength(TEST_CASE_TYPES.length - 2);
-    expect(rows[1]!.missing).toContain('Boundary');
-    expect(rows[1]!.missing).not.toContain('Security');
   });
 });
 

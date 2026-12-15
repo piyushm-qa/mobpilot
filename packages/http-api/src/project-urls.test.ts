@@ -98,7 +98,10 @@ describe('project web URLs', () => {
 
     await call('POST', `/projects/${p.id}/sessions`, { mode: 'chat', goal: 'hi' });
     const prompt = JSON.parse(prompts[0]!).message.content as string;
-    expect(prompt).toContain('+ web: Web version of the app https://app.farm.example.com; Admin panel https://admin.farm.example.com');
+    // One browser tab per URL, named by the key the agent switches with.
+    expect(prompt).toContain('+ web: web tabs web-app = Web app https://app.farm.example.com; admin-panel = Admin panel https://admin.farm.example.com');
+    expect(prompt).toContain('pass tab:"<key>" to a web tool to switch, it stays signed in and on its page');
+    expect(prompt).not.toContain('web_goto opens the others');
   });
 });
 
@@ -119,7 +122,12 @@ describe('web-only sessions for Android projects', () => {
     expect(prompt).toContain('WEB ONLY this session (no device): Web version of the app https://app.farm.example.com');
     expect(prompt).toContain('do not use the device tools');
 
-    // A normal session on the same project still targets the app.
+    // While it works, another agent can't take the same portal…
+    const busy = await call<{ error: string; sessionId: string }>('POST', `/projects/${p.id}/sessions`, { mode: 'kickoff', deviceId: 'emulator-5554' });
+    expect(busy.status).toBe(409);
+    expect(busy.body.sessionId).toBe(s.body.id);
+    await call('POST', `/projects/${p.id}/sessions/${s.body.id}/stop`);
+    // …and once it stops, a normal session on the same project still targets the app.
     const app = await call<{ target?: string }>('POST', `/projects/${p.id}/sessions`, { mode: 'kickoff', deviceId: 'emulator-5554' });
     expect(app.body.target).toBeUndefined();
     expect(JSON.parse(prompts[1]!).message.content).toContain('Android app com.farm.app on device emulator-5554');

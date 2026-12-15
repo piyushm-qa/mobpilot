@@ -1,4 +1,4 @@
-import type { AppSettings } from '@mobpilot/shared';
+import type { AppSettings, SavedAccounts } from '@mobpilot/shared';
 import type { Store } from '@mobpilot/store';
 
 /** Encrypts secrets at rest (Electron safeStorage in the app; identity in tests). */
@@ -9,11 +9,17 @@ export interface SecretCodec {
 
 export const plainCodec: SecretCodec = { encrypt: (s) => s, decrypt: (s) => s };
 
-export type SecretName = 'clickupToken' | 'jiraToken' | 'groqApiKey';
+/** `account:<id>`: the key or token of an account added in Settings → Agent. */
+export type SecretName = 'clickupToken' | 'jiraToken' | 'groqApiKey' | `account:${string}`;
 
 interface Persisted {
   settings: Partial<AppSettings>;
   secrets: Partial<Record<SecretName, string>>;
+  /**
+   * The accounts agents run on, per program in fallback order (Settings → Agent). Kept apart from the settings, so
+   * their emails are not in every `GET /settings`.
+   */
+  accounts?: SavedAccounts;
 }
 
 const DEFAULTS: AppSettings = { appiumPort: 4723, onboardingDone: false, autoSaveBugs: true };
@@ -61,6 +67,17 @@ export class SettingsService {
     const v = (await this.load()).secrets[name];
     if (!v) return undefined;
     try { return this.codec.decrypt(v); } catch { return undefined; }
+  }
+
+  /** The saved accounts, a copy (the account service changes them one at a time). */
+  async agentAccounts(): Promise<SavedAccounts> {
+    return structuredClone((await this.load()).accounts ?? {});
+  }
+
+  async saveAgentAccounts(next: SavedAccounts): Promise<void> {
+    const p = await this.load();
+    p.accounts = structuredClone(next);
+    await this.store.writeSettings(p);
   }
 
   onChange(fn: (s: AppSettings) => void): () => void {

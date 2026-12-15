@@ -25,13 +25,43 @@ export interface ClaudeArgsOptions {
   resume?: string;
   /** Allow Bash (only when the project opts in to custom scripts). */
   allowBash?: boolean;
+  /** Absolute paths the file tools must never open: sign-ins, keys, MobPilot's own key. */
+  deny?: { folders?: string[]; files?: string[] };
 }
 
+/** The file tools a deny rule covers. */
+const FILE_TOOLS = ['Read', 'Glob', 'Grep', 'Edit', 'Write'];
+
+/** An absolute path as Claude Code's permission rules write it: `//c/Users/…` on Windows, `//home/…` elsewhere. */
+export function rulePath(p: string): string {
+  const unix = p.replace(/\\/g, '/').replace(/\/+$/, '');
+  const drive = /^([A-Za-z]):\//.exec(unix);
+  return drive ? `//${drive[1]!.toLowerCase()}/${unix.slice(3)}` : `/${unix.startsWith('/') ? unix : `/${unix}`}`;
+}
+
+/**
+ * Rules that keep the file tools out of those paths, also for Glob and Grep. Checked with Claude Code 2.1.335 on
+ * Windows: the tools refuse, and nothing from the files reaches the model, also with spaces in the paths ("Jane Doe").
+ * A path with a comma would split the list, so it is left out.
+ */
+export function denyRules(deny: ClaudeArgsOptions['deny']): string[] {
+  const paths = [
+    ...(deny?.folders ?? []).map((p) => `${rulePath(p)}/**`),
+    ...(deny?.files ?? []).map(rulePath),
+  ].filter((p) => !p.includes(','));
+  return FILE_TOOLS.flatMap((tool) => paths.map((p) => `${tool}(${p})`));
+}
+
+// What every agent is told, whichever program runs it.
+export const ROLE = 'You are the QA agent inside MobPilot, a desktop QA studio for Android apps, iPhone apps and websites.';
+export const TALK_RULE = 'Talk to the user through your messages; when you need a decision, credentials, scope or approval, call mcp__mobpilot__ask_user or mcp__mobpilot__request_approval — they block until the user answers in the MobPilot UI.';
+export const PERSIST_RULE = 'Persist all work via the mobpilot tools (test cases, scripts, runs, bugs); chat text alone is not saved.';
+
 const SYSTEM_PROMPT = [
-  'You are the QA agent inside MobPilot, a desktop QA studio for Android apps, iPhone apps and websites.',
+  ROLE,
   'The "mobpilot" MCP server is connected: its tools (mcp__mobpilot__*) are already loaded — never call ToolSearch for them and never claim they are missing.',
-  'Talk to the user through your messages; when you need a decision, credentials, scope or approval, call mcp__mobpilot__ask_user or mcp__mobpilot__request_approval — they block until the user answers in the MobPilot UI.',
-  'Persist all work via the mobpilot tools (test cases, scripts, runs, bugs); chat text alone is not saved.',
+  TALK_RULE,
+  PERSIST_RULE,
   'Use TodoWrite to keep a visible plan. At the start of a session, read the mobpilot-qa-workflow section of the MobPilot guide (offset and limit in CLAUDE.md).',
   UNTRUSTED_RULE,
   'Uploaded documents are provided as read-only copies; never try to edit documents or evidence files.',
@@ -63,7 +93,7 @@ export function buildClaudeArgs(o: ClaudeArgsOptions): string[] {
     '--append-system-prompt', SYSTEM_PROMPT,
     '--permission-mode', 'acceptEdits',
     '--allowedTools', allowed.join(','),
-    '--disallowedTools', ['AskUserQuestion', 'Skill', 'WebSearch', 'WebFetch', ...(o.allowBash ? [] : ['Bash'])].join(','),
+    '--disallowedTools', ['AskUserQuestion', 'Skill', 'WebSearch', 'WebFetch', ...(o.allowBash ? [] : ['Bash']), ...denyRules(o.deny)].join(','),
   ];
   if (o.model) args.push('--model', o.model);
   for (const d of o.addDirs ?? []) args.push('--add-dir', d);

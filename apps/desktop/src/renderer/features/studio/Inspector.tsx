@@ -175,7 +175,9 @@ function NodeDetails({ n, deviceId, iphone, onAfterTap }: { n: InspectedNode; de
 // ─── Web ────────────────────────────────────────────────────────────────────
 
 function WebInspector({ projectId }: { projectId: string }) {
-  const snap = useQuery(`web/${projectId}/snapshot`, () => get<{ url: string; title: string; snapshot: string }>(`/web/${projectId}/snapshot`));
+  const webTab = useStudio((s) => s.webTab);
+  const tq = webTab ? `?tab=${encodeURIComponent(webTab)}` : '';
+  const snap = useQuery(`web/${projectId}/snapshot${tq}`, () => get<{ url: string; title: string; snapshot: string }>(`/web/${projectId}/snapshot${tq}`));
   const lines = useMemo(() => (snap.data?.snapshot ?? '').split('\n'), [snap.data]);
   return (
     <div className="flex h-full min-h-0 flex-col">

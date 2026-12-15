@@ -4,7 +4,11 @@ import type { DoctorContext } from '@mobpilot/doctor';
 import type { Store } from '@mobpilot/store';
 import type { EventBus } from '@mobpilot/webhooks';
 import type { WebhookStore } from '@mobpilot/webhooks';
+import type { AccountService } from './services/accounts';
 import type { AgentManager } from './services/agents';
+import type { HarnessService } from './services/harnesses';
+import type { Orchestrator } from './services/orchestrator';
+import type { TeamService } from './services/teams';
 import type { RunManager } from './services/runs';
 import type { SettingsService } from './services/settings';
 import type { RecordingService } from './services/recordings';
@@ -26,6 +30,16 @@ export interface ServerContext {
   appium: AppiumServer;
   runs: RunManager;
   agents: AgentManager;
+  /** Whether Claude Code and Codex can run agents, and Codex's models (Settings → Agent). */
+  harnesses: HarnessService;
+  /** The accounts agents run on, in fallback order, and signing them in (Settings → Agent). */
+  accounts: AccountService;
+  /** The agents' working folder, with the MobPilot guides (read_file opens them for Codex agents). */
+  agentDir: string;
+  /** Limits, phone and portal locks, team runs and the Settings → Orchestrator tree, for every agent. */
+  orchestrator: Orchestrator;
+  /** Team runs: a lead and one agent per portal or phone, and their hand-offs. */
+  teams: TeamService;
   webhooks: WebhookStore;
   doctor: () => Promise<DoctorContext>;
   /** Accepts a host path only inside the workspace or chosen by the user in a dialog (see security/host-paths). */

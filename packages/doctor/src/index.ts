@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { DoctorCheck } from '@mobpilot/shared';
@@ -92,6 +92,68 @@ export function findClaudeBin(home = homedir(), exists: (p: string) => boolean =
     join(home, '.local', 'bin', 'claude'), join(home, '.claude', 'local', 'claude'), join(home, '.npm-global', 'bin', 'claude'),
     '/usr/local/bin/claude', '/opt/homebrew/bin/claude', '/usr/bin/claude', ...nvmBins,
   ].find(exists);
+}
+
+/** What `findCodexBin` looks at; tests pass their own. */
+export interface FileLookup {
+  exists?: (p: string) => boolean;
+  list?: (dir: string) => string[];
+  /** When a file last changed (ms); 0 when unknown. */
+  mtime?: (p: string) => number;
+}
+
+/**
+ * Locates Codex, OpenAI's coding agent, for MobPilot's Codex agents. An installed CLI comes first (npm's real
+ * codex.exe rather than its codex.cmd launcher, then PATH); else the copy inside the Codex app or OpenAI's VS Code
+ * extension, the newest one, because their folders change with every update. Undefined when there is none.
+ */
+export function findCodexBin(home = homedir(), files: FileLookup = {}, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string | undefined {
+  const exists = files.exists ?? existsSync;
+  const list = files.list ?? ((dir: string): string[] => { try { return readdirSync(dir); } catch { return []; } });
+  const mtime = files.mtime ?? ((p: string): number => { try { return statSync(p).mtimeMs; } catch { return 0; } });
+  const win = platform === 'win32';
+  const exe = win ? 'codex.exe' : 'codex';
+  const sep = win ? ';' : ':';
+  const newest = (paths: string[]): string | undefined => paths.filter(exists).sort((a, b) => mtime(b) - mtime(a))[0];
+
+  // npm: the real binary inside the package (either layout), else its launcher.
+  const npmRoot = win ? join(env['APPDATA'] ?? join(home, 'AppData', 'Roaming'), 'npm') : join(home, '.npm-global');
+  const pkg = join(npmRoot, ...(win ? [] : ['lib']), 'node_modules', '@openai', 'codex');
+  const vendored = (dir: string): string[] => list(join(dir, 'vendor')).map((triple) => join(dir, 'vendor', triple, 'codex', exe));
+  const npmNative = newest([...vendored(pkg), ...list(join(pkg, 'node_modules', '@openai')).flatMap((p) => vendored(join(pkg, 'node_modules', '@openai', p)))]);
+  if (npmNative) return npmNative;
+  const launcher = join(npmRoot, win ? 'codex.cmd' : join('bin', 'codex'));
+  if (exists(launcher)) return launcher;
+
+  const onPath = (env['PATH'] ?? env['Path'] ?? '').split(sep).filter(Boolean).map((d) => join(d, exe)).find(exists);
+  if (onPath) return onPath;
+  if (!win) {
+    const usual = ['/opt/homebrew/bin/codex', '/usr/local/bin/codex', join(home, '.local', 'bin', 'codex')].find(exists);
+    if (usual) return usual;
+  }
+
+  // The Codex app (Windows) and the VS Code-family extensions keep their own copy.
+  const appBin = join(env['LOCALAPPDATA'] ?? join(home, 'AppData', 'Local'), 'OpenAI', 'Codex', 'bin');
+  const app = win ? list(appBin).map((d) => join(appBin, d, exe)) : [];
+  const extensions = ['.vscode', '.vscode-insiders', '.cursor', '.windsurf'].flatMap((editor) => {
+    const dir = join(home, editor, 'extensions');
+    return list(dir).filter((d) => d.startsWith('openai.chatgpt-')).flatMap((d) => list(join(dir, d, 'bin')).map((b) => join(dir, d, 'bin', b, exe)));
+  });
+  return newest([...app, ...extensions]);
+}
+
+/** Whether Claude Code can run agents (Settings → Agent): found, runnable and signed in. */
+export async function claudeStatus(bin: string, opts: { exec?: Exec; home?: string; exists?: (p: string) => boolean } = {}): Promise<{ ready: boolean; detail: string; version?: string; path: string }> {
+  const r = await (opts.exec ?? realExec)(bin, ['--version']);
+  if (!r.ok) return { ready: false, detail: 'Not found. Install Claude Code, or set its path below.', path: bin };
+  const version = /\d+\.\d+\.\d+\S*/.exec(first(r.stdout))?.[0];
+  const signedIn = claudeCredentialsPresent(opts.home ?? homedir(), opts.exists ?? existsSync);
+  return {
+    ready: signedIn,
+    detail: signedIn ? 'Ready' : 'Not signed in. Open a terminal, run claude and sign in.',
+    ...(version ? { version } : {}),
+    path: bin,
+  };
 }
 
 function claudeCredentialsPresent(home: string, exists: (p: string) => boolean): boolean {

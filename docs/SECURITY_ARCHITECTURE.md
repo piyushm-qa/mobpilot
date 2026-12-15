@@ -228,6 +228,103 @@ MobPilot drives a USB-connected iPhone with go-ios and WebDriverAgent (WDA), a t
 - **IPA audit:** the IPA is untrusted. Every read from the archive is size-capped, the total inflated per IPA is
   capped at 1 GiB, and nothing from it is executed or written.
 
+### 3.x Team runs and the orchestrator (built, V1)
+
+- **The session label is not authentication.** The MCP server labels each call with `x-mobpilot-session`.
+  Every session and the UI still share the per-launch token, so the label guards against an agent's mistakes
+  (driving a teammate's portal, a lead driving anything), not against an attacker. Per-session tokens (above)
+  would make it binding.
+- **Surface locks.** A working agent holds its phone and portals; another agent's driving call on them is
+  refused (409). A member is held to its own portal; a lead gets no device or browser tools and its driving
+  calls are refused (403).
+- **Hand-offs are agent-written data.** They may carry page content, so they are size-limited, values next
+  to "password", "otp", "token", "secret" or "pin" are redacted before storing, and the other agent receives
+  them wrapped as untrusted (`teammate-handoff`).
+- **Spawning is bounded.** Only a lead can start members, once per team, at most one per surface, no nested
+  teams, within the agent limits of Settings → Orchestrator.
+- **Separate browsers per portal** keep each portal's cookies and storage apart.
+
+### 3.y Agent accounts (built)
+
+Settings → Agent holds several Claude Code and Codex accounts per program, used in the user's order: when one
+reaches its limit, its agents carry on with the next ([ARCHITECTURE.md §4.6](ARCHITECTURE.md)).
+
+| Sign-in | Where it is kept |
+|---|---|
+| Claude Code key or token | `safeStorage` (secret `account:<id>`), like the Jira and ClickUp tokens. Saving is refused when Windows encryption isn't available |
+| Codex key, ChatGPT sign-in | Codex's own store in the account's folder, set to `cli_auth_credentials_store = "keyring"`: encrypted, with its key in Windows Credential Manager. Remove signs out and deletes the Credential Manager entry |
+| Claude browser sign-in | Claude Code's own file in the account's folder (`<userData>/agent-accounts/<id>`), as in `~/.claude` today: protected by the Windows account only |
+| This PC's sign-in | where the programs keep it; MobPilot never signs in or out there |
+
+- **Agents can't read sign-ins.** Claude Code agents get deny rules for `Read`, `Glob`, `Grep`, `Edit` and `Write`
+  on the accounts folder, on this PC's sign-in files (`.credentials.json` in the Claude folder, `~/.claude.json`,
+  Codex's `auth.json`) and on the temporary folder of `mcp.json`, which holds `MOBPILOT_TOKEN`. Checked with Claude
+  Code 2.1.335 on Windows, also with spaces in the paths: the tools refuse and nothing reaches the model. Before
+  accounts, agents could read those files. Codex agents have no file tools: `read_file` reads the guides, the project's
+  document copies and, after a hand-over, the session's own conversation file only (3.z).
+  - **Residual risk:** the rules cover Claude Code's file tools. An agent allowed to use Bash (`allowBash`, which
+    `AgentManager` doesn't set today) could still read the files.
+- **One account per agent.** An added account's agent runs with its own `CLAUDE_CONFIG_DIR` or `CODEX_HOME` and
+  none of the PC's key variables (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`,
+  `OPENAI_API_KEY`, `CODEX_API_KEY`), so the account picked is the one billed. A Claude Code key account's key is in
+  its own agent's environment, where Claude Code reads it.
+- **Keys and codes in transit.** They travel only in request bodies to the local API, whose log keeps URLs. No
+  answer holds more of a key than its last 4 characters, also when a program repeats a key it refuses. A pasted
+  Claude code goes to `claude auth login` on its input only.
+- **Emails stay in Settings.** An account's email shows in Settings → Agent only: never in conversations, events,
+  logs, the Orchestrator, `GET /settings` or `GET /agents/models`. Conversations name the account.
+- **Sign-ins under way.** One at a time per program. Closing the dialog cancels it, and an ended one is forgotten
+  after 10 minutes.
+- **Sign-in on another device.** What the dialog copies holds only the sign-in page and, for ChatGPT, its one-time
+  code: no token. The Claude link carries a PKCE challenge, and only the `claude auth login` process on this PC holds
+  the verifier, so the code its page shows signs in nothing elsewhere; it is pasted back into that process's input.
+  Both end with the sign-in (ChatGPT's code after 15 minutes, MobPilot's wait after 20). Whoever signs in through the
+  link gives this PC that account, which is what the user asked for; the dialog's note on the providers' terms
+  stays.
+- **Live use and running counts.** Percentages, reset times and counts only, kept in memory: no email, no token, and
+  never stored in a conversation.
+- **Plan limits.** MobPilot never reads a sign-in file or calls Anthropic itself: it asks Claude Code's `/usage`, in
+  the account's own folder, which uses Claude Code's sign-in. The answer is checked to be Claude Code's own
+  (`local_command`), so a message never reaches the model, and older Claude Code versions are not asked.
+- **The providers' terms.** The add dialog says to add only accounts that are the user's own: OpenAI's and
+  Anthropic's terms forbid sharing a sign-in with other people, and OpenAI's forbid getting around its usage
+  limits. MobPilot keeps every sign-in on this PC and has no way to export one.
+
+### 3.z Hand-overs between programs (built)
+
+A conversation can move to the other program, or start again from a summary when it no longer fits its model
+([ARCHITECTURE.md §4.7](ARCHITECTURE.md)). The new agent gets a summary and a file with the whole record.
+
+- **Only MobPilot's text and the user's words are instructions.** In the summary, MobPilot's fixed header, the
+  messages the agent was given and the user's answers stay outside `<untrusted>`. Everything the previous agent
+  wrote is wrapped as `previous-agent` or `saved-work`: its note, replies, to-dos, questions, tool calls and the
+  titles of what it saved, with anything it quoted from the app under test. The conversation file is one
+  `<untrusted source="conversation">` block. Text can't close its block early, as for documents (3.5), and the
+  summary's header repeats the rule.
+- **Secrets are masked in the previous agent's part.** Its replies, tool calls and results, note and questions go
+  through `redactSecrets` line by line before they are written, as team hand-offs do (3.x). That covers bearer
+  tokens, JWTs, `password`/`token` values, OTP and verification codes, card numbers and known key formats. The
+  user's own messages and answers stay as written, since the new agent may need them.
+  - **Residual risk:** masking matches patterns. A secret without a label, such as a value the agent typed into a
+    password field, stays in the record. The session's log on disk already holds all of it, unmasked.
+- **The other provider sees the record.** A move to the other program sends the summary to that program's provider,
+  and the parts of the file its agent reads. Only the user starts such a move: by choosing the model, with "Carry on
+  with another model", or with "Move the whole run". A conversation that no longer fits starts again on the same
+  program, so it stays with its provider.
+- **Read-only, per session.** The files are written read-only to `sessions/<id>.handover/` in the project's folder,
+  and deleted with the session. `read_file` serves only the asking session's own `conversation.txt`, and only to an
+  agent of that session's project; the session comes from the agent's environment (`MOBPILOT_SESSION_ID`), not from
+  the tool's input. Other sessions' files, a request without a session, and the summaries (`brief-<n>.md`) are
+  refused (403). The user sees a summary through the API ("See what it got"); agents never get one by path.
+  - **Residual risk:** Claude Code agents may Read anywhere outside the denied folders (3.y). They could open
+    another session's hand-over files by path, as they could its log beside them. The session label is not
+    authentication either (3.x).
+- **The note turn.** The old model's note is asked for with a fixed prompt that forbids tools. The old agent still
+  has its tools for that turn, so a call it makes anyway runs with the usual checks (3.3). The note counts as the
+  previous agent's words.
+- **No keys or emails.** Events hold neither (3.y), so the summary and the file hold neither. Account names appear
+  where the conversation showed them.
+
 ## 4. Verification
 
 Each control ships with tests:
@@ -240,3 +337,5 @@ Each control ships with tests:
 - **adb:** package name with `;` or `$(…)` rejected.
 - **Audit chain:** tampering with one row breaks verification.
 - **Webhook SSRF:** `http://169.254.169.254` and `http://10.0.0.1` are rejected.
+- **Agent accounts:** keys are stored encrypted, deleted on Remove, and never in an answer; added accounts' agents get none
+  of the PC's key variables; the deny rules are in Claude Code's arguments ([accounts.test.ts](../packages/http-api/src/accounts.test.ts)).

@@ -188,6 +188,10 @@
 }
 
 html, body, #root { height: 100%; }
+/* The window itself never scrolls; panes scroll inside it. Positioned, so a stray absolute element (an sr-only input
+   or legend whose parent isn't positioned) stays inside the window; clip, so focusing one can't scroll the shell
+   either (hidden would still let focus scroll it, shifting the whole app up with a blank band below). */
+#root { position: relative; overflow: clip; }
 body {
   margin: 0;
   background: var(--bg);
@@ -226,8 +230,11 @@ body {
 @keyframes pulse-ring { 0% { box-shadow: 0 0 0 0 var(--ring); } 70% { box-shadow: 0 0 0 6px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
 @keyframes shimmer { from { background-position: -200% 0; } to { background-position: 200% 0; } }
 @keyframes caret { 50% { opacity: 0; } }
-.animate-fade-in { animation: fade-in 180ms ease-out both; }
-.animate-pop-in { animation: pop-in 140ms ease-out both; }
+/* "backwards", never "both": a finished animation that keeps its last frame ("forwards") stays attached, and the
+   browser then draws the element as a layer of its own for as long as it is on screen. A long agent conversation
+   had 1,300 of them, which kept the window at 100% of a processor core. */
+.animate-fade-in { animation: fade-in 180ms ease-out backwards; }
+.animate-pop-in { animation: pop-in 140ms ease-out backwards; }
 .animate-pulse-ring { animation: pulse-ring 1.6s infinite; }
 .skeleton { background: linear-gradient(90deg, var(--surface-2) 25%, var(--surface-3) 37%, var(--surface-2) 63%); background-size: 400% 100%; animation: shimmer 1.4s ease infinite; }
 .typing-caret::after { content: "▍"; animation: caret 1s steps(1) infinite; color: var(--accent); margin-left: 1px; }
@@ -256,8 +263,10 @@ body {
 .mp-invalid :is(input, textarea, select, [data-field]):focus { box-shadow: 0 0 0 2px var(--danger-soft) !important; }
 
 /* ── Bug highlight + live action overlay ───────────────────────────────── */
-@keyframes bug-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgb(239 68 68 / 0.55); } 50% { box-shadow: 0 0 0 6px rgb(239 68 68 / 0); } }
-.bug-highlight { animation: bug-pulse 1.6s ease-in-out infinite; }
+/* The ring fades by opacity alone, which the graphics card does: animating box-shadow repainted the picture
+   60 times a second for every bug on the page. */
+@keyframes bug-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+.bug-highlight::after { content: ""; position: absolute; inset: -3px; border-radius: inherit; box-shadow: 0 0 0 5px rgb(239 68 68 / 0.35); animation: bug-pulse 1.6s ease-in-out infinite; }
 @keyframes tap-ripple { from { transform: translate(-50%, -50%) scale(0.3); opacity: 0.95; } to { transform: translate(-50%, -50%) scale(1.6); opacity: 0; } }
 .tap-ripple { animation: tap-ripple 650ms ease-out forwards; }
 @keyframes action-flash { 0% { opacity: 0; } 15% { opacity: 1; } 75% { opacity: 1; } 100% { opacity: 0; } }
@@ -275,7 +284,7 @@ body {
   transition: border-color 150ms, box-shadow 150ms, transform 150ms; }
 .ins-card:hover { border-color: var(--border-strong); }
 .ins-card.ins-lift:hover { box-shadow: var(--elev-2); transform: translateY(-1px); }
-.ins-rise { animation: fade-in 240ms ease-out both; animation-delay: calc(var(--i, 0) * 40ms); }
+.ins-rise { animation: fade-in 240ms ease-out backwards; animation-delay: calc(var(--i, 0) * 40ms); }
 .ins-btn { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px; border-radius: var(--radius-control);
   font-size: 13px; line-height: 16px; font-weight: 600; color: var(--accent-fg); background: var(--accent); transition: background-color 150ms; }
 .ins-btn:hover { background: var(--accent-hover); }

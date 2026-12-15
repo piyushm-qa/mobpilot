@@ -1,8 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { ActionEvent, InputCommand, KeyCode, LogFilter, LogLevel, UiNode } from '@mobpilot/shared';
+import { analyseLayout, type ActionEvent, type InputCommand, type KeyCode, type LogFilter, type LogLevel, type UiNode } from '@mobpilot/shared';
 import type { FastifyRequest } from 'fastify';
-import { compactTree, findMatches, fromWdioSelector, inspectNode, nodeAtPath, nodeAtPoint } from '@mobpilot/core-engine';
+import { compactTree, findMatches, fromWdioSelector, inspectNode, layoutFromTree, nodeAtPath, nodeAtPoint } from '@mobpilot/core-engine';
+import { layoutText, newFindings } from '../services/layout-review';
 import type { ServerContext } from '../context';
 import { sendSse } from '../sse';
 import { HttpError, parse } from '../util';
@@ -36,6 +37,14 @@ function logFilter(q: Record<string, string | undefined>): LogFilter {
 export function actionSource(req: FastifyRequest): ActionEvent['source'] {
   return req.headers['x-mobpilot-source'] === 'agent' ? 'agent' : 'user';
 }
+
+/** The agent session that made a call (the MCP server's label; unset for the user). */
+const sessionOf = (req: FastifyRequest): string | undefined => {
+  const v = req.headers['x-mobpilot-session'];
+  return typeof v === 'string' && v ? v.slice(0, 80) : undefined;
+};
+/** A phone screen by its activity; apps that draw everything in one activity share a name. */
+const screenName = (a: { packageName: string; activity?: string } | null): string => a?.activity?.split('.').pop() ?? a?.packageName ?? 'this screen';
 
 const quote = (s: string, n = 40): string => `“${s.length > n ? `${s.slice(0, n)}…` : s}”`;
 const nodeLabel = (n: UiNode): string => n.text || n.contentDesc || n.resourceId?.split('/').pop() || n.className.split('.').pop()?.replace(/^XCUIElementType/, '') || 'element';
@@ -136,11 +145,25 @@ export function registerDeviceRoutes(app: FastifyInstance, ctx: ServerContext): 
         engine.currentActivity(req.params.id).catch(() => null),
         engine.driverFor(req.params.id).catch(() => null),
       ]);
+      // An agent is told when something about this screen's layout is worth a look, once per screen.
+      const boxes = layoutFromTree(tree);
+      const layout = boxes ? newFindings(sessionOf(req), screenName(activity), analyseLayout(boxes)) : 0;
       const head = activity ? `Foreground: ${activity.packageName}${activity.activity ? `/${activity.activity}` : ''}\n` : '';
       const via = driver?.driver === 'adb' && driver.reason ? `Driver: adb (${driver.reason})\n` : '';
-      return { text: head + via + compactTree(tree) };
+      return { text: head + via + compactTree(tree), ...(layout ? { layout } : {}) };
     }
     return tree;
+  });
+
+  /**
+   * The layout review of the screen: gaps, alignment, white space and overlap worth a look. It reads the screen
+   * again, but leaves the agent's last get_ui_tree as it is: the refs it holds keep working.
+   */
+  app.get<{ Params: { id: string } }>('/api/v1/devices/:id/layout', async (req) => {
+    const [tree, activity] = await Promise.all([engine.uiTree(req.params.id), engine.currentActivity(req.params.id).catch(() => null)]);
+    const boxes = layoutFromTree(tree);
+    const findings = boxes ? analyseLayout(boxes) : [];
+    return { findings, text: layoutText(sessionOf(req), screenName(activity), findings, { textMeasured: false, seesWhole: !!boxes }) };
   });
 
   app.post<{ Params: { id: string } }>('/api/v1/devices/:id/inspect', async (req) => {
@@ -246,9 +269,9 @@ export function registerDeviceRoutes(app: FastifyInstance, ctx: ServerContext): 
   app.get<{ Params: { id: string } }>('/api/v1/devices/:id/recording', (req) => ctx.recordings.state({ kind: 'device', id: req.params.id }));
   app.post<{ Params: { id: string } }>('/api/v1/devices/:id/recording', async (req) => {
     const { projectId, label } = parse(z.object({ projectId: z.string(), label: z.string().max(200).optional() }), req.body);
-    return ctx.recordings.start({ kind: 'device', id: req.params.id }, projectId, label);
+    return ctx.recordings.start({ kind: 'device', id: req.params.id }, projectId, label, sessionOf(req));
   });
-  app.delete<{ Params: { id: string } }>('/api/v1/devices/:id/recording', async (req) => ({ artifact: await ctx.recordings.stop({ kind: 'device', id: req.params.id }) }));
+  app.delete<{ Params: { id: string } }>('/api/v1/devices/:id/recording', (req) => ctx.recordings.stop({ kind: 'device', id: req.params.id }, sessionOf(req)));
 
   // ─── Apps ─────────────────────────────────────────────────────────────────
   app.get<{ Params: { id: string } }>('/api/v1/devices/:id/apps', (req) => engine.listApps(req.params.id));

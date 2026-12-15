@@ -2,6 +2,7 @@ import { z, type ZodRawShape } from 'zod';
 import type { ApiClient } from './api-client.js';
 import { wrapUntrusted } from './untrusted.js';
 import { phonePerfText, webPerfText, type PhonePerf, type WebPerf } from './perf-text.js';
+import { readFileTool } from './read-file.js';
 
 export interface McpContent { type: 'text' | 'image'; text?: string; data?: string; mimeType?: string }
 export interface McpResult { content: McpContent[]; isError?: boolean }
@@ -26,12 +27,22 @@ export interface ToolScope {
   mode?: string;
   /** Platform of `deviceId` (MOBPILOT_DEVICE_PLATFORM); a device chosen later is looked up. */
   devicePlatform?: 'android' | 'ios';
+  /** A team run's lead (plans and follows the members) or member (tests one surface). Unset: a single agent. */
+  role?: 'lead' | 'member';
+  teamId?: string;
+  /** A web member's own portal (tab key). */
+  webTab?: string;
+  /** A member's surface key: its portal's tab key, or "app" for the phone. */
+  surface?: string;
+  /** The program running the agent (MOBPILOT_HARNESS). Codex agents can't read files, so they get read_file. */
+  harness?: 'codex';
 }
 
 /** One element to box on a screenshot (report_bug, record_retest). */
 const HIGHLIGHT = z.object({
   selector: z.string().optional(), elementPath: z.string().optional(),
   target: z.object({
+    ref: z.string().max(20).optional().describe('A ref from the last web_snapshot, e.g. "e12"'),
     role: z.string().optional(), name: z.string().optional(), label: z.string().optional(), placeholder: z.string().optional(),
     text: z.string().optional(), testId: z.string().optional(), css: z.string().optional(), exact: z.boolean().optional(), nth: z.number().int().optional(),
   }).optional(),
@@ -48,7 +59,11 @@ interface RegressionBatch {
   bugs?: unknown[];
   script?: unknown;
   cases?: unknown[];
+  /** These are the cases the pass blocked, handed out once more. */
+  again?: boolean;
   waitingFor?: string;
+  /** A team pass: the progress and the end are this agent's share. */
+  share?: boolean;
 }
 
 /** What next_regression_batch tells the agent. The instructions are ours; the bug and case text is data. */
@@ -64,11 +79,16 @@ export function batchText(r: RegressionBatch): string {
     case 'script':
       return `${head}\nRun this automation script with run_script. Then call next_regression_batch again: cases it failed come back to be checked by hand.\n${wrapUntrusted('script', JSON.stringify(r.script, null, 1))}`;
     case 'cases':
+      if (r.again) {
+        return `${head}\nEverything has run. These test cases are blocked: try each one once more. Put right what stopped it (blockedBefore), or ask the user for what is missing, then run it and record it with update_test_case. Still blocked: record it as blocked again, with the reason. Then call next_regression_batch again.\n${wrapUntrusted('test-cases', JSON.stringify(r.cases, null, 1))}`;
+      }
       return `${head}\nExecute these test cases exactly as written and record each one with update_test_case (passed only when you saw the expected result). A case whose statusBeforePass is passed and that fails now is a regression. Then call next_regression_batch again.\n${wrapUntrusted('test-cases', JSON.stringify(r.cases, null, 1))}`;
     case 'wait':
       return `${head}\n${r.waitingFor ?? 'A script run'} is still running. Wait a minute, then call next_regression_batch again.`;
     default:
-      return `${head}\nThe regression pass is complete: nothing is left to hand out. Post the final tables: per module (passed, failed, blocked, not run), the regressions, and the bugs fixed, still failing, blocked and new.`;
+      return r.share
+        ? `${head}\nYour share of the pass is complete: nothing is left for your surface. Call get_handoffs and answer what is open, then post your tables: per module (passed, failed, blocked, not run), the regressions, and the bugs fixed, still failing, blocked and new.`
+        : `${head}\nThe regression pass is complete: nothing is left to hand out. Post the final tables: per module (passed, failed, blocked, not run), the regressions, and the bugs fixed, still failing, blocked and new.`;
   }
 }
 
@@ -83,7 +103,13 @@ const outside = (source: string, value: unknown): McpResult =>
 const enc = encodeURIComponent;
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
+/** Why MobPilot had ended a recording before the agent did (RecordingEnd in @mobpilot/shared). */
+const ENDED: Record<string, string> = {
+  agent: 'your last turn ended', limit: 'it reached the 3-minute limit', phone: 'the phone ended it', browser: 'the browser was closed',
+};
+
 const PRIORITY = z.enum(['Critical', 'High', 'Medium', 'Low']);
+const CASE_TYPES = ['Functional', 'Negative', 'Boundary', 'Edge Case', 'UI', 'Content', 'Usability', 'Security', 'Accessibility', 'Performance', 'Compatibility', 'Regression', 'Smoke'] as const;
 const KEYS = z.enum(['HOME', 'BACK', 'MENU', 'ENTER', 'APP_SWITCH', 'DEL', 'TAB', 'POWER', 'VOLUME_UP', 'VOLUME_DOWN']);
 
 interface Screen { width: number; height: number }
@@ -133,14 +159,29 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
     return id;
   };
   const w = `/web/${enc(scope.projectId)}`;
-  const isWeb = scope.platform === 'web';
-  const dual = !isWeb && !!scope.webPanel;
+  /** Ends a screen reading with what its layout review found. A Product insights review files no bugs, so it isn't told. */
+  const withLayout = (r: McpResult, n?: number): McpResult => (n && !scope.insights
+    ? { ...r, content: [...r.content, { type: 'text', text: `Layout: ${n} to check on this screen. Call check_layout.` }] } : r);
+  // A team run's member drives its own surface only: a portal's agent gets the web tools, the phone's agent the device ones.
+  const memberWeb = scope.role === 'member' && !!scope.webTab;
+  const memberApp = scope.role === 'member' && scope.surface === 'app';
+  const isWeb = scope.platform === 'web' || memberWeb;
+  const dual = !isWeb && !!scope.webPanel && !memberApp;
+  /** A mobile project's bugs say which screen they are on. */
+  const bugSurface = (web: boolean) => (dual || (memberWeb && scope.platform !== 'web') ? { surface: web ? 'web' : 'app' } : {});
   // Tools that work on either screen take `on` in dual projects; default is the app.
   const ON: ZodRawShape = dual ? { on: z.enum(['app', 'web']).optional().describe('"web" = the admin/web panel in the browser; default "app" = the mobile app on the device') } : {};
-  const onWeb = (a: Record<string, unknown>): boolean => isWeb || (dual && a.on === 'web');
+  // The browser keeps one tab per project URL; a tool that touches it can name the tab (naming one means the web side).
+  const TAB: ZodRawShape = isWeb || dual ? { tab: z.string().max(80).optional().describe(scope.webTab
+    ? `Your portal is "${scope.webTab}" (the default); other portals belong to your teammates`
+    : 'Portal (web tab) by its key from the Target line, e.g. "admin-panel"; each portal has its own browser and sign-in; default: the portal you used last') } : {};
+  const tq = (a: Record<string, unknown>): string => (typeof a.tab === 'string' && a.tab.trim() ? `?tab=${enc(a.tab.trim())}` : '');
+  const onWeb = (a: Record<string, unknown>): boolean => isWeb || (dual && (a.on === 'web' || !!tq(a)));
 
   const ask = async (body: Record<string, unknown>, endpoint = '/mcp/ask'): Promise<McpResult> => {
-    const { questionId } = await api.call<{ questionId: string }>('POST', endpoint, { projectId: scope.projectId, sessionId: scope.sessionId, ...body });
+    const { questionId, text: now } = await api.call<{ questionId?: string; text?: string }>('POST', endpoint, { projectId: scope.projectId, sessionId: scope.sessionId, ...body });
+    // Answered at once, with nothing to wait for (a bug that looks like one already reported).
+    if (!questionId) return text(now ?? '');
     // Poll in 25 s slices so no HTTP request outlives client timeouts.
     for (;;) {
       type Poll = { pending: boolean; text?: string };
@@ -201,18 +242,54 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
     },
     {
       name: 'request_approval',
-      description: 'Show a plan (markdown) to the user and WAIT for Approve / Request changes. Use before executing a test plan and before applying script fixes.',
+      description: 'Show a plan (markdown) to the user and WAIT for Approve / Request changes. Use before applying script fixes and before anything that deletes, suspends or pays. For test cases use propose_test_cases instead.',
       inputShape: {
         title: z.string().describe('e.g. "Test plan for Login & Checkout"'),
-        plan: z.string().describe('Markdown body: scope, test cases, data, risks — or a fix summary'),
+        plan: z.string().describe('Markdown body: what you will do, data, risks — or a fix summary'),
       },
       handler: async (a) => ask({ kind: 'approval', question: a.title, body: a.plan, allowFreeText: true }),
     },
 
     // ─── Test cases & bugs ──────────────────────────────────────────────────
     {
+      name: 'propose_test_cases',
+      description: [
+        'Show the user the titles of the test cases you want to write, by module, and WAIT: they tick the ones they want, or ask for changes.',
+        'Call it once with every title, before writing any steps (in kickoff, explore, generate and regenerate sessions nothing is saved before this).',
+        'A title the user leaves out is not written. Say in leftOut what you decided not to test, and why.',
+      ].join(' '),
+      inputShape: {
+        cases: z.array(z.object({
+          title: z.string().max(300).describe('The title you will save: one behaviour, as a statement that can be checked'),
+          module: z.string().max(60).describe('Module code, e.g. LOGIN'),
+          moduleName: z.string().max(80).optional().describe('Readable module name, e.g. "Farmer app – Login"'),
+          type: z.enum(CASE_TYPES).optional(),
+          priority: PRIORITY.optional(),
+          platform: z.enum(['app', 'web', 'both']).optional(),
+          covers: z.string().max(200).optional().describe('The requirement or flow it covers, e.g. "§4.2.1 Step 2"'),
+        })).min(1).max(500),
+        leftOut: z.array(z.object({ what: z.string().max(300), why: z.string().max(300) })).max(100).optional()
+          .describe('What you decided not to test and why: not possible here, out of scope, covered by another case'),
+        note: z.string().max(8000).optional().describe('Anything the user needs to know to decide (short markdown)'),
+      },
+      handler: async (a) => ask({ cases: a.cases, leftOut: a.leftOut, note: a.note }, '/mcp/cases/propose'),
+    },
+    ...(scope.mode === 'cleanup' ? [{
+      name: 'propose_cleanup',
+      description: 'Show the user the test cases you suggest to remove, each with a plain reason, and WAIT: they tick, and MobPilot removes what they approve (a copy is kept). Call it once with the whole list. Cases an open bug or a script uses stay.',
+      inputShape: {
+        remove: z.array(z.object({
+          code: z.string().max(40).describe('The case to remove, e.g. TC_LOGIN_007'),
+          into: z.string().max(40).optional().describe('The case that covers it from now on, e.g. TC_LOGIN_004'),
+          reason: z.string().max(400).describe('Why, in plain words: "Same as TC_LOGIN_004, only the email differs"'),
+        })).min(1).max(1000),
+        note: z.string().max(8000).optional().describe('Short markdown above the list'),
+      },
+      handler: async (a: Record<string, unknown>) => ask({ remove: a.remove, note: a.note }, '/mcp/cases/cleanup'),
+    }] : []),
+    {
       name: 'save_test_cases',
-      description: 'Save test cases (batch). Omit `code` to auto-number TC_<MODULE>_<NNN>; reuse an existing code to update it.',
+      description: 'Save test cases (batch). New ones must be among the titles the user approved (propose_test_cases), and one that repeats a saved case is refused. Omit `code` to auto-number TC_<MODULE>_<NNN>; reuse an existing code to update it.',
       inputShape: {
         cases: z.array(z.object({
           code: z.string().optional(),
@@ -220,6 +297,7 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
           module: z.string().optional(),
           moduleName: z.string().max(80).optional().describe('Readable module name, e.g. "Farmer app – Login"'),
           platform: z.enum(['app', 'web', 'both']).optional().describe('Where the case runs: app = mobile app, web = website/web portal/admin panel, both = parity or cross-surface. Always set it; it must match the steps (tap = app, click = web)'),
+          portal: z.string().optional().describe('Web cases on a project with several portals: the portal it runs on, by its key from the Target line (e.g. "admin-panel"); a cross-portal case takes the portal where its first step is'),
           submodule: z.string().max(80).optional().describe('Feature or action inside the module, e.g. "Email registration"'),
           role: z.string().max(60).optional().describe('User role or system actor, e.g. "Course Creator", "AI Recommendation Engine"'),
           phase: z.string().max(40).optional().describe('SOW phase of the feature, e.g. "Phase 1"'),
@@ -227,7 +305,7 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
           sowRef: z.string().max(120).optional().describe('Exact SOW section(s), e.g. "§4.2.1 Step 2"'),
           basis: z.enum(['sow', 'recommendation', 'clarification']).optional().describe('sow = stated in the approved scope; recommendation = extra QA check not in the scope; clarification = expected behaviour or value not settled'),
           notes: z.string().max(4000).optional().describe('Comments: for a clarification, the exact question for the PM/BA'),
-          type: z.enum(['Functional', 'Negative', 'Boundary', 'Edge Case', 'UI', 'Content', 'Usability', 'Security', 'Accessibility', 'Performance', 'Compatibility', 'Regression', 'Smoke'])
+          type: z.enum(CASE_TYPES)
             .optional().describe('Content = spelling, grammar, labels, messages'),
           priority: PRIORITY.optional(),
           preconditions: z.string().optional(),
@@ -237,21 +315,26 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
         })).min(1).max(50),
       },
       handler: async (a) => {
-        const saved = await api.call<{ code: string; title: string }[]>('POST', `${p}/testcases`, { cases: a.cases, sessionId: scope.sessionId });
-        return text(`Saved ${saved.length} test case(s): ${saved.map((c) => c.code).join(', ')}`);
+        const r = await api.call<{ text: string }>('POST', '/mcp/testcases', { projectId: scope.projectId, sessionId: scope.sessionId, cases: a.cases });
+        return text(r.text);
       },
     },
     {
       name: 'update_test_case',
-      description: 'Record the execution result of a test case. Use "blocked" (not "failed") when the test could not run because of the environment/tooling.',
+      description: 'Record the execution result of a test case. failed = the app behaved differently from expected, or the app itself stopped you (with a bug). blocked = something else stopped it and you could not put it right: always with blockedReason. A case you did not try stays pending.',
       inputShape: {
         code: z.string().describe('e.g. TC_LOGIN_001'),
         status: z.enum(['passed', 'failed', 'blocked', 'pending']),
         actual: z.string().optional().describe('What actually happened'),
+        blockedReason: z.enum(['bug', 'sign-in', 'data', 'environment', 'not-in-build', 'question']).optional()
+          .describe('With "blocked": bug = a bug reported earlier stands in the way; sign-in = no working account; data = test data missing; environment = device, browser, server or a 429; not-in-build = the feature is not there; question = waiting for the user\'s answer'),
       },
       handler: async (a) => {
-        await api.call('PATCH', `${p}/testcases/by-code/${enc(String(a.code))}`, { status: a.status, actual: a.actual, sessionId: scope.sessionId || undefined });
-        return text(`${a.code} → ${a.status}`);
+        const r = await api.call<{ status?: string; notice?: string }>('PATCH', `${p}/testcases/by-code/${enc(String(a.code))}`, {
+          status: a.status, actual: a.actual, ...(a.status === 'blocked' && a.blockedReason ? { blockedReason: a.blockedReason } : {}), sessionId: scope.sessionId || undefined,
+        });
+        // MobPilot may save it as something else (a setup problem recorded as failed) and say why.
+        return text(`${a.code} → ${r?.status ?? a.status}${r?.notice ? `\n${r.notice}` : ''}`);
       },
     },
     {
@@ -287,6 +370,7 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
         'script or locator mistakes) — those are rejected; tell the user instead.',
         'For bugs that need motion to understand (wrong navigation/flow, animation glitch, flicker, crash, freeze, slowness),',
         'call start_recording, reproduce the bug, call stop_recording and pass its artifact id as `video`.',
+        'The same problem on several screens is ONE bug: report it once, then each other screen with `sameAs` (the bug\'s id). MobPilot lists every place under it as a "Common bug".',
       ].join(' '),
       inputShape: {
         module: z.string().optional().describe('Screen or feature, as the app names it — e.g. "Farmer Profile Setup", "Add Produce". (A "[Module] …" prefix on the title also works.)'),
@@ -307,22 +391,30 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
           selector: z.string().optional().describe('App: WebdriverIO selector of the faulty element (~desc, id=…, android=…, -ios predicate string:…)'),
           elementPath: z.string().optional().describe('App: the [path] from get_ui_tree, e.g. "0.2.1"'),
           target: z.object({
+            ref: z.string().max(20).optional(),
             role: z.string().optional(), name: z.string().optional(), label: z.string().optional(), placeholder: z.string().optional(),
             text: z.string().optional(), testId: z.string().optional(), css: z.string().optional(), exact: z.boolean().optional(), nth: z.number().int().optional(),
-          }).optional().describe('Web: Playwright-style target of the faulty element'),
+          }).optional().describe('Web: the faulty element, by ref from the last web_snapshot or Playwright-style'),
           x: z.number().optional(), y: z.number().optional(), width: z.number().optional(), height: z.number().optional(),
           shape: z.enum(['rect', 'circle']).optional().describe('Default: rect'),
           label: z.string().max(80).optional().describe('Short text drawn on the screenshot next to this box, e.g. "\'Grade A - premium\'"'),
         }).optional().describe('One element the bug is about (use `highlights` to mark several).'),
         highlights: z.array(HIGHLIGHT.extend({ label: z.string().max(80).optional().describe('What is wrong with THIS element, in a few words') }))
-          .max(5).optional().describe('1–5 elements to box on the screenshot, each with a short label — e.g. the two duplicate list rows "\'Grade A - premium\'" and "…and a separate \'Grade A\'". Box the exact element, not the whole screen.'),
+          .max(5).optional().describe('1–5 elements to box on the screenshot, each with a short label — e.g. the two duplicate list rows "\'Grade A - premium\'" and "…and a separate \'Grade A\'". Box the exact element, not the whole screen; for a spacing or white-space bug, box the empty area (x, y, width, height).'),
+        screenshot: z.string().optional().describe('artifactId of a screenshot that already shows the bug (e.g. from long_press). Leave it out and MobPilot captures the screen now. With it, box with x, y, width, height.'),
         video: z.string().optional().describe('artifact id from stop_recording'),
         attachments: z.array(z.string()).optional().describe('extra artifact ids (more screenshots)'),
+        sameAs: z.string().max(80).optional().describe('The id of a bug that is the SAME problem (one fix would fix both), seen here on another screen: this screen is added to it as another place, with its own screenshot. Name the screen in `module`.'),
+        commonTitle: z.string().max(200).optional().describe('With sameAs, when that bug\'s title names only its first screen: what is wrong, in words that fit every place, e.g. "Long text is cut off with no way to read it"'),
+        differs: z.string().max(1000).optional().describe('Only when MobPilot answered that this looks like a reported bug and it is NOT the same problem: why the cause is different'),
         ...ON,
+        ...TAB,
       },
-      handler: async ({ on: _on, ...a }) => {
-        const web = isWeb || (dual && _on === 'web');
-        return ask({ ...a, deviceId: web ? undefined : device, ...(dual ? { surface: web ? 'web' : 'app' } : {}) }, '/mcp/bug');
+      handler: async ({ on: _on, tab: _tab, ...a }) => {
+        const web = onWeb({ on: _on, tab: _tab });
+        // The evidence comes from the portal the bug is on: the one named, else the one this agent used last.
+        const tab = web && typeof _tab === 'string' && _tab.trim() ? { tab: _tab.trim() } : {};
+        return ask({ ...a, ...tab, deviceId: web ? undefined : device, ...bugSurface(web) }, '/mcp/bug');
       },
     },
     {
@@ -357,15 +449,18 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
       ].join(' '),
       inputShape: {
         bugId: z.string().describe('e.g. bug_mx1abc_12ab34cd'),
+        placeId: z.string().optional().describe('A common bug (get_bugs lists its places): the place you retested. Record each place on its own; the bug closes when every place is fixed.'),
         result: z.enum(['fixed', 'still-failing', 'blocked']),
         attempts: z.number().int().min(0).max(100).describe('How many times you followed the steps from a clean start; "fixed" needs at least the bug\'s minimumAttempts'),
         note: z.string().describe('What you saw: the expected result now shown, what is fixed and what still fails, or why you were blocked. Mention the build, URL or data when they differ from the report.'),
         highlights: z.array(HIGHLIGHT).max(5).optional().describe('1–5 elements to box: the expected result now shown, or the problem still there'),
+        ...TAB,
       },
       handler: async (a) => {
         const r = await api.call<{ text: string }>('POST', '/mcp/retest', {
           projectId: scope.projectId, sessionId: scope.sessionId, deviceId: device,
-          bugId: a.bugId, result: a.result, attempts: a.attempts, note: a.note, highlights: a.highlights,
+          bugId: a.bugId, ...(a.placeId ? { placeId: a.placeId } : {}), result: a.result, attempts: a.attempts, note: a.note, highlights: a.highlights,
+          ...(typeof a.tab === 'string' && a.tab.trim() ? { tab: a.tab.trim() } : {}),
         });
         return text(r.text);
       },
@@ -381,10 +476,10 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
     }] : []),
     {
       name: 'start_recording',
-      description: 'Start a screen recording (Android MP4 / browser WebM, max 3 min) to capture a bug that needs motion. Taps are shown on screen while recording. Then reproduce the bug and call stop_recording. Do not record static UI bugs — a screenshot is enough. Not available on an iPhone: there, take a screenshot at each step instead.',
-      inputShape: { label: z.string().optional().describe('e.g. "Checkout spinner never ends"'), ...ON },
+      description: 'Start a screen recording (Android MP4 / browser WebM, max 3 min) to capture a bug that needs motion. Taps are shown on screen while recording. Then reproduce the bug and call stop_recording before your turn ends: when it ends, or after 3 minutes, MobPilot stops the recording and saves it by itself. Do not record static UI bugs — a screenshot is enough. Not available on an iPhone: there, take a screenshot at each step instead.',
+      inputShape: { label: z.string().optional().describe('e.g. "Checkout spinner never ends"'), ...ON, ...TAB },
       handler: async (a) => {
-        if (onWeb(a)) await api.call('POST', `${w}/recording`, { label: a.label });
+        if (onWeb(a)) await api.call('POST', `${w}/recording${tq(a)}`, { label: a.label });
         else await api.call('POST', `${await d()}/recording`, { projectId: scope.projectId, label: a.label });
         return text('Recording started. Reproduce the bug now, then call stop_recording.');
       },
@@ -392,10 +487,10 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
     {
       name: 'stop_recording',
       description: 'Stop the screen recording and save it. Returns the video artifact id to pass to report_bug as `video`.',
-      inputShape: { ...ON },
+      inputShape: { ...ON, ...TAB },
       handler: async (a) => {
-        const r = await api.call<{ artifact: { id: string } }>('DELETE', onWeb(a) ? `${w}/recording` : `${await d()}/recording`);
-        return text(`Recording saved. video artifactId: ${r.artifact.id}`);
+        const r = await api.call<{ artifact: { id: string }; end?: string }>('DELETE', onWeb(a) ? `${w}/recording${tq(a)}` : `${await d()}/recording`);
+        return text(`Recording saved. video artifactId: ${r.artifact.id}${r.end ? `\nIt had ended before you stopped it (${ENDED[r.end] ?? r.end}): check that the bug is in it, or record again.` : ''}`);
       },
     },
 
@@ -464,9 +559,9 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
     {
       name: 'screenshot',
       description: 'Capture the current screen (device or browser). Returns the image and an artifact id usable as a bug attachment.',
-      inputShape: { label: z.string().optional(), ...ON },
+      inputShape: { label: z.string().optional(), ...ON, ...TAB },
       handler: async (a) => {
-        const r = await api.call<{ artifact: { id: string }; base64: string }>('POST', onWeb(a) ? `${w}/screenshot` : `${await d()}/screenshot`, { projectId: scope.projectId, label: a.label });
+        const r = await api.call<{ artifact: { id: string }; base64: string }>('POST', onWeb(a) ? `${w}/screenshot${tq(a)}` : `${await d()}/screenshot`, { projectId: scope.projectId, label: a.label });
         return { content: [{ type: 'image', data: r.base64, mimeType: 'image/png' }, { type: 'text', text: `artifactId: ${r.artifact.id}` }] };
       },
     },
@@ -484,6 +579,16 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
       },
     },
     {
+      name: 'check_layout',
+      description: [
+        'Measure how the current screen is laid out: too much white space, uneven gaps, misaligned or unequal items, overlap',
+        `${isWeb ? ', a page wider than the window, stretched pictures, cropped text and placeholders.' : dual ? '; with on:"web" also a page wider than the window, stretched pictures, cropped text and placeholders.' : '.'}`,
+        'Call it once on every new screen, popup and form. It lists places to look at, with a box for each: confirm each on a screenshot, then report what a user would notice as a UI bug with report_bug.',
+      ].join(' ').replace(' ,', ',').replace(' ;', ';').replace(' .', '.'),
+      inputShape: { ...ON, ...TAB },
+      handler: async (a) => outside('layout-review', (await api.call<{ text: string }>('GET', onWeb(a) ? `${w}/layout${tq(a)}` : `${await d()}/layout`)).text),
+    },
+    {
       name: 'measure_performance',
       description: [
         'Measured performance numbers, never estimates.',
@@ -496,9 +601,10 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
       inputShape: {
         ...(isWeb ? {} : { package: z.string().optional().describe('Android app to measure; default: the app in the foreground') }),
         ...ON,
+        ...TAB,
       },
       handler: async (a) => {
-        if (onWeb(a)) return outside('web-page', webPerfText(await api.call<WebPerf>('GET', `${w}/performance`)));
+        if (onWeb(a)) return outside('web-page', webPerfText(await api.call<WebPerf>('GET', `${w}/performance${tq(a)}`)));
         if (await onIphone()) return text('measure_performance works on Android phones and web pages. On an iPhone, report what you see (slow screens, stutter) with a screen recording as evidence.');
         const q = a.package ? `?package=${enc(String(a.package))}` : '';
         return text(phonePerfText(await api.call<PhonePerf>('GET', `${await d()}/performance${q}`)));
@@ -513,9 +619,10 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
         lines: z.number().int().min(10).max(1000).optional(),
         contains: z.string().optional(),
         ...ON,
+        ...TAB,
       },
       handler: async (a) => {
-        if (onWeb(a)) return outside('browser-console', await api.call('GET', `${w}/console`));
+        if (onWeb(a)) return outside('browser-console', await api.call('GET', `${w}/console${tq(a)}`));
         const q = new URLSearchParams({ lines: String(a.lines ?? 300), ...(a.level ? { level: String(a.level) } : {}), ...(a.contains ? { message: String(a.contains) } : {}) });
         const logs = await api.call<{ timestamp: string; level: string; tag: string; message: string }[]>('GET', `${await d()}/logs/recent?${q}`);
         return outside('device-log', logs.map((l) => `${l.timestamp} ${l.level} ${l.tag}: ${l.message}`).join('\n') || '(no matching log lines)');
@@ -530,18 +637,21 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
         description: 'Accessibility snapshot of the current page: roles, accessible names and text, each element tagged [ref=e12]. '
           + 'Act on an element with web_act ref:"e12". A ref lasts until the page loads again (a link, a submit, web_goto, web_nav, measure_performance): take a new snapshot after any of those before using refs. '
           + 'Scripts need real locators: use the roles and names shown here for getByRole/getByLabel.',
-        inputShape: {},
-        handler: async () => {
-          const r = await api.call<{ url: string; title: string; snapshot: string; driver?: string; reason?: string }>('GET', `${w}/snapshot`);
+        inputShape: { ...TAB },
+        handler: async (a) => {
+          const r = await api.call<{ url: string; title: string; snapshot: string; layout?: number; driver?: string; reason?: string; tab?: { key: string; name: string }; otherTabs?: string[] }>('GET', `${w}/snapshot${tq(a)}`);
           const driver = r.driver === 'playwright' ? `\nDriver: Playwright, no refs${r.reason ? ` (${r.reason})` : ' (set in Settings)'}: act by role, label, text, testId or css.` : '';
-          return outside('web-page', `URL: ${r.url}\nTitle: ${r.title}${driver}\n\n${r.snapshot}`);
+          const tab = r.tab ? `\nTab: ${r.tab.name} (${r.tab.key})${r.otherTabs?.length ? ` · other tabs: ${r.otherTabs.join(', ')}` : ''}` : '';
+          return withLayout(outside('web-page', `URL: ${r.url}\nTitle: ${r.title}${tab}${driver}\n\n${r.snapshot}`), r.layout);
         },
       },
       {
         name: 'web_goto',
-        description: 'Navigate the live browser. Relative paths resolve against the project URL.',
-        inputShape: { url: z.string() },
-        handler: async (a) => text(await api.call('POST', `${w}/goto`, { url: a.url })),
+        description: 'Open a page in the browser tab in front (or in `tab`). Relative paths resolve against that tab\'s project URL. '
+          + 'Each project URL keeps its own tab: to move between them (e.g. the web app and the admin panel) pass `tab` to any web tool instead, '
+          + 'which brings that tab back signed in and on the page you left. A page of another project URL opens in that URL\'s tab.',
+        inputShape: { url: z.string(), ...TAB },
+        handler: async (a) => text(await api.call('POST', `${w}/goto${tq(a)}`, { url: a.url })),
       },
       {
         name: 'web_act',
@@ -553,17 +663,18 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
           role: z.string().optional(), name: z.string().optional(), label: z.string().optional(),
           placeholder: z.string().optional(), text: z.string().optional(), testId: z.string().optional(),
           css: z.string().optional(), exact: z.boolean().optional(), nth: z.number().int().optional(),
+          ...TAB,
         },
         handler: async (a) => {
-          const { action, value, ...target } = a;
-          return outside('web-page', await api.call('POST', `${w}/act`, { action, value, target }));
+          const { action, value, tab: _tab, ...target } = a;
+          return outside('web-page', await api.call('POST', `${w}/act${tq(a)}`, { action, value, target }));
         },
       },
       {
         name: 'web_nav',
-        description: 'Browser back / forward / reload.',
-        inputShape: { action: z.enum(['back', 'forward', 'reload']) },
-        handler: async (a) => text(await api.call('POST', `${w}/nav/${a.action}`, {})),
+        description: 'Browser back / forward / reload, in the tab in front (or in `tab`).',
+        inputShape: { action: z.enum(['back', 'forward', 'reload']), ...TAB },
+        handler: async (a) => text(await api.call('POST', `${w}/nav/${a.action}${tq(a)}`, {})),
       },
     );
   }
@@ -623,7 +734,10 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
           + 'On Android each element also has a ref (ref=e12): tap, long_press and type_text take it. A ref is good only until something acts on the screen: after any tap, typing, key press or launch, call get_ui_tree again before using a ref. '
           + 'iPhone system pop-ups (permission requests) may be missing from it: read them with handle_alert.',
         inputShape: {},
-        handler: async () => outside('app-screen', (await api.call<{ text: string }>('GET', `${await d()}/ui-tree?format=compact`)).text),
+        handler: async () => {
+          const r = await api.call<{ text: string; layout?: number }>('GET', `${await d()}/ui-tree?format=compact`);
+          return withLayout(outside('app-screen', r.text), r.layout);
+        },
       },
       {
         name: 'check_locator',
@@ -757,11 +871,155 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
       },
     );
   }
-  return scope.insights ? [...tools.filter((t) => !QA_ONLY.has(t.name)), ...insightTools(api, p, isWeb || dual ? w : undefined)] : tools;
+  // Codex agents have no access to the PC's files: MobPilot opens the guides and the project's documents for them.
+  const reader = scope.harness === 'codex' ? [readFileTool(api, scope)] : [];
+  if (scope.insights) return [...tools.filter((t) => !QA_ONLY.has(t.name)), ...insightTools(api, p, isWeb || dual ? w : undefined), ...reader];
+  // A team run's lead plans and follows: no device or browser tools, the team tools instead.
+  if (scope.role === 'lead') return [...tools.filter((t) => LEAD_TOOLS.has(t.name)), ...teamTools(api, scope), ...reader];
+  if (scope.role === 'member') return [...tools, ...handoffTools(api, scope), ...reader];
+  return [...tools, ...reader];
+}
+
+/** What a team run's lead keeps of the usual tools: reading the project, and talking to the user. */
+const LEAD_TOOLS = new Set(['get_context', 'ask_user', 'request_approval', 'propose_test_cases', 'get_test_cases', 'get_bugs', 'view_screenshot', 'get_build_audit']);
+
+interface TeamView { text: string; signature: string; done: boolean }
+
+/** The lead's tools: start one agent per surface, follow them, carry one on. */
+export function teamTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
+  const who = { projectId: scope.projectId, sessionId: scope.sessionId };
+  const q = `projectId=${enc(scope.projectId)}&sessionId=${enc(scope.sessionId)}`;
+  return [
+    {
+      name: 'start_team',
+      description: [
+        'Start the team: one agent per surface of this run (the Target line lists them), all working at the same time.',
+        'Call it once, after the user approved the plan. Each member gets its modules, a short brief, and `shared`:',
+        'the approved plan, the flows that cross surfaces (which side acts, which side checks) and the user\'s answers (sign-ins by role; never paste passwords from documents you were not given).',
+        'Members over the agent limit wait for a free slot.',
+      ].join(' '),
+      inputShape: {
+        members: z.array(z.object({
+          surface: z.string().describe('A surface key from the Target line, e.g. "admin-panel", "web-app" or "app" (the phone)'),
+          modules: z.array(z.string()).optional().describe('The modules this agent tests, e.g. ["AAUTH", "AMEMBERS"]'),
+          brief: z.string().max(4000).optional().describe('What this agent should know besides the shared plan'),
+        })).min(1),
+        shared: z.string().max(20000).optional().describe('For every member: the approved plan, cross-surface flows, the user\'s answers'),
+      },
+      handler: async (a) => {
+        const r = await api.call<TeamView>('POST', '/mcp/team/start', { ...who, members: a.members, shared: a.shared });
+        return text(`${r.text}\nThe team is working. Call wait_for_team to follow it.`);
+      },
+    },
+    {
+      name: 'wait_for_team',
+      description: 'Wait while the team works. Returns when an agent finishes, fails, stops or needs the user, when a hand-off fails, or after `timeoutSeconds`. Uses no tokens while it waits: call it again until every agent has finished.',
+      inputShape: { timeoutSeconds: z.number().int().min(30).max(900).optional().describe('Default 600 (10 min), at most 900') },
+      handler: async (a) => {
+        const total = Math.min(Number(a.timeoutSeconds ?? 600), 900) * 1000;
+        const until = Date.now() + total;
+        const first = await api.call<TeamView>('GET', `/mcp/team?${q}`);
+        if (first.done) return text(first.text);
+        let last = first;
+        while (Date.now() < until) {
+          last = await api.call<TeamView>('POST', '/mcp/team/wait', { ...who, ms: Math.max(1000, Math.min(25_000, until - Date.now())) });
+          if (last.done || last.signature !== first.signature) return text(last.text);
+        }
+        return text(`${last.text}\nNo agent finished or failed in ${Math.round(total / 60_000)} min. Call wait_for_team again.`);
+      },
+    },
+    {
+      name: 'get_team',
+      description: 'Where the team is now: each agent\'s state, cases, bugs, hand-offs and problems.',
+      inputShape: {},
+      handler: async () => text((await api.call<TeamView>('GET', `/mcp/team?${q}`)).text),
+    },
+    {
+      name: 'restart_member',
+      description: 'Carry on a member that stopped, failed or was interrupted, with a note on what to do.',
+      inputShape: { surface: z.string().describe('Its surface key, e.g. "admin-panel"'), note: z.string().max(4000).optional() },
+      handler: async (a) => text((await api.call<{ text: string }>('POST', '/mcp/team/restart', { ...who, surface: a.surface, note: a.note })).text),
+    },
+  ];
+}
+
+interface HandoffRow { id: string; fromSurface: string; toSurface: string; title: string; check: string; data?: string; caseCode?: string; status: string; note?: string; bugId?: string }
+
+/** A teammate's hand-off as the agent reads it: the instructions are ours, the teammate's text is data. */
+function handoffText(h: HandoffRow, dir: 'in' | 'out'): string {
+  const body = [`Title: ${h.title}`, `Check: ${h.check}`, h.data ? `Data: ${h.data}` : '', h.caseCode ? `Case: ${h.caseCode}` : '', h.note ? `Result note: ${h.note}` : ''].filter(Boolean).join('\n');
+  return dir === 'in'
+    ? `Hand-off ${h.id} from ${h.fromSurface} (${h.status}):\n${wrapUntrusted('teammate-handoff', body)}`
+    : `Hand-off ${h.id} to ${h.toSurface}: ${h.status}${h.bugId ? ` (bug ${h.bugId})` : ''}\n${wrapUntrusted('teammate-handoff', body)}`;
+}
+
+/** A member's tools for checks that need another surface. */
+export function handoffTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
+  const who = { projectId: scope.projectId, sessionId: scope.sessionId };
+  const q = `projectId=${enc(scope.projectId)}&sessionId=${enc(scope.sessionId)}`;
+  return [
+    {
+      name: 'send_handoff',
+      description: [
+        'Hand a check to the teammate that tests another surface, after doing your side (e.g. you approved a member in the admin panel; the web-app agent checks the member can sign in).',
+        'Give the exact data: ids, names, test-account emails. Never passwords or codes. With waitSeconds you wait for the answer when your next step needs it.',
+      ].join(' '),
+      inputShape: {
+        to: z.string().describe('The other surface\'s key, e.g. "web-app", "admin-panel" or "app"'),
+        title: z.string().max(200).describe('What happened on your side, in a few words'),
+        check: z.string().max(4000).describe('What to check on their side, and what should be seen'),
+        data: z.string().max(4000).optional().describe('Exact values: ids, names, test-account emails'),
+        caseCode: z.string().optional().describe('The test case this belongs to'),
+        waitSeconds: z.number().int().min(0).max(900).optional().describe('Wait this long for the answer (default 0: carry on and read it later with get_handoffs)'),
+      },
+      handler: async (a) => {
+        const { handoff } = await api.call<{ handoff: HandoffRow }>('POST', '/mcp/handoffs', { ...who, to: a.to, title: a.title, check: a.check, data: a.data, caseCode: a.caseCode });
+        const wait = Math.min(Number(a.waitSeconds ?? 0), 900) * 1000;
+        if (!wait) return text(`Hand-off ${handoff.id} sent to ${handoff.toSurface}. Carry on; read the answer with get_handoffs.`);
+        const until = Date.now() + wait;
+        let h = handoff;
+        while (Date.now() < until && (h.status === 'open' || h.status === 'taken')) {
+          h = (await api.call<{ handoff: HandoffRow }>('POST', `/mcp/handoffs/${enc(handoff.id)}/wait`, { ...who, ms: Math.max(1000, Math.min(25_000, until - Date.now())) })).handoff;
+        }
+        return text(h.status === 'open' || h.status === 'taken'
+          ? `Hand-off ${h.id} not answered yet (${h.status}). Carry on and read it later with get_handoffs.`
+          : handoffText(h, 'out'));
+      },
+    },
+    {
+      name: 'get_handoffs',
+      description: 'Checks your teammates handed to you (they are now yours to answer), and the answers to the ones you sent. Call it after each case or module.',
+      inputShape: {},
+      handler: async () => {
+        const r = await api.call<{ incoming: HandoffRow[]; sent: HandoffRow[] }>('GET', `/mcp/handoffs?${q}`);
+        const answered = r.sent.filter((h) => h.status !== 'open' && h.status !== 'taken');
+        const waiting = r.sent.length - answered.length;
+        return text([
+          r.incoming.length ? `${r.incoming.length} for you to check now, then answer with answer_handoff:\n${r.incoming.map((h) => handoffText(h, 'in')).join('\n')}` : 'Nothing for you to check.',
+          answered.length ? `Answers to yours:\n${answered.map((h) => handoffText(h, 'out')).join('\n')}` : '',
+          waiting ? `${waiting} of yours still waiting for an answer.` : '',
+        ].filter(Boolean).join('\n\n'));
+      },
+    },
+    {
+      name: 'answer_handoff',
+      description: 'Answer a teammate\'s hand-off after checking it on your surface, with fresh evidence (screenshot, or report_bug when it failed).',
+      inputShape: {
+        id: z.string().describe('The hand-off id'),
+        result: z.enum(['passed', 'failed', 'blocked']),
+        note: z.string().max(4000).describe('What you saw'),
+        bugId: z.string().optional().describe('The bug you reported, when it failed'),
+      },
+      handler: async (a) => {
+        const { handoff } = await api.call<{ handoff: HandoffRow }>('POST', `/mcp/handoffs/${enc(String(a.id))}/answer`, { ...who, result: a.result, note: a.note, bugId: a.bugId });
+        return text(`Answered: ${handoff.title} — ${handoff.status}.`);
+      },
+    },
+  ];
 }
 
 /** Tools that write QA records; a Product insights review saves findings instead. */
-const QA_ONLY = new Set(['save_test_cases', 'update_test_case', 'get_test_cases', 'report_bug', 'write_script', 'run_script', 'check_locator', 'resolve_audit_finding', 'get_bugs', 'record_retest', 'next_regression_batch']);
+const QA_ONLY = new Set(['check_layout', 'propose_test_cases', 'propose_cleanup', 'save_test_cases', 'update_test_case', 'get_test_cases', 'report_bug', 'write_script', 'run_script', 'check_locator', 'resolve_audit_finding', 'get_bugs', 'record_retest', 'next_regression_batch']);
 
 const LEVEL = z.enum(['High', 'Medium', 'Low']);
 const INSIGHT = z.object({

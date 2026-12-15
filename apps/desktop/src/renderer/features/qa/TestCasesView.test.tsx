@@ -10,7 +10,7 @@ const get = vi.fn(async (..._a: unknown[]): Promise<unknown> => []);
 vi.mock('../../lib/api', () => ({
   download: (...a: unknown[]) => download(...(a as [])),
   apiUrl: (p: string) => `http://127.0.0.1:8686/api/v1${p}?token=t`,
-  del: vi.fn(), post: (...a: unknown[]) => post(...a), put: (...a: unknown[]) => put(...a), get: (...a: unknown[]) => get(...a),
+  ApiError: class extends Error {}, del: vi.fn(), post: (...a: unknown[]) => post(...a), put: (...a: unknown[]) => put(...a), get: (...a: unknown[]) => get(...a),
 }));
 const confirm = vi.fn(async () => true);
 vi.mock('../../ui', async (orig) => ({ ...(await orig<typeof import('../../ui')>()), confirmDialog: () => confirm() }));
@@ -25,9 +25,11 @@ let docs: Partial<ProjectDoc>[] = [];
 let generation: { session: { id: string; status: string; live: boolean }; saved: number } | null = null;
 vi.mock('./AgentConsole', () => ({ AgentConsole: () => null }));
 vi.mock('../../lib/data', () => ({
+  // The agent model picker reads the settings.
+  useSettings: () => ({ data: {} }),
   keys: {
     testCases: (id: string) => `p/${id}/testcases`, regeneration: (id: string) => `p/${id}/regen`, generation: (id: string) => `p/${id}/gen`,
-    summary: (id: string) => `p/${id}/s`, sessions: (id: string) => `p/${id}/ss`, project: (id: string) => `p/${id}`, projects: 'projects',
+    summary: (id: string) => `p/${id}/s`, sessions: (id: string) => `p/${id}/ss`, passes: (id: string) => `p/${id}/passes`, bugs: (id: string) => `p/${id}/bugs`, project: (id: string) => `p/${id}`, projects: 'projects',
   },
   useTestCases: () => ({ data: cases, loading: false, error: undefined }),
   useRegeneration: () => ({ data: regen, loading: false, error: undefined }),
@@ -65,7 +67,7 @@ describe('Test cases → Regenerate', () => {
     expect(dialog.getByText(/Restore/)).toBeTruthy();
     fireEvent.change(screen.getByPlaceholderText(/OTP instead of a password/), { target: { value: 'OTP login' } });
     fireEvent.click(screen.getByRole('button', { name: /delete 2 and regenerate/i }));
-    await waitFor(() => expect(post).toHaveBeenCalledWith('/projects/prj_1/testcases/regenerate', { module: 'LOGIN', instructions: 'OTP login', deviceId: undefined }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/projects/prj_1/testcases/regenerate', { module: 'LOGIN', instructions: 'OTP login', depth: 'standard', deviceId: undefined }));
   });
 
   /** LOGIN regenerated: both old cases deleted, two new ones written (numbered from 001 again). */
@@ -112,6 +114,118 @@ describe('Test cases → Regenerate', () => {
     expect(post).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: /restore previous version/i }));
     await waitFor(() => expect(post).toHaveBeenCalledWith('/projects/prj_1/testcases/regeneration/rgn_1/restore'));
+  });
+});
+
+describe('Test cases → Clean up', () => {
+  it('starts with the depth and what to keep, and says that nothing is removed before approval', async () => {
+    render(<TestCasesView project={project} />);
+    fireEvent.click(screen.getByRole('button', { name: /^clean up$/i }));
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByText('Nothing is removed before that.')).toBeTruthy();
+    fireEvent.change(dialog.getByPlaceholderText(/Keep every payment case/), { target: { value: 'Keep LOGIN' } });
+    fireEvent.click(dialog.getByRole('button', { name: /start clean-up/i }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/projects/prj_1/testcases/cleanup', { depth: 'standard', instructions: 'Keep LOGIN' }));
+  });
+
+  /** Remember me merged into Login works. */
+  const cleanUp = (state: 'running' | 'review', status: 'waiting' | 'done'): RegenerationView => ({
+    regeneration: { id: 'rgn_2', projectId: 'prj_1', sessionId: 'ses_2', kind: 'cleanup', state, createdAt: '', updatedAt: '', total: 3 },
+    session: { id: 'ses_2', status, live: state === 'running' },
+    diff: { added: [], deleted: state === 'review' ? [baseCases[1]!] : [], ...(state === 'review' ? { changed: [baseCases[0]!] } : {}) },
+  });
+
+  it('says what it waits for while the user decides, and blocks a second clean-up', () => {
+    regen = cleanUp('running', 'waiting');
+    render(<TestCasesView project={project} />);
+    const status = screen.getByRole('status').textContent!;
+    expect(status).toContain('the clean-up is paused until you answer');
+    expect(status).toContain('Nothing is removed before you approve it');
+    expect((screen.getByRole('button', { name: /^clean up$/i }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('shows what was removed and updated, and keeps or restores it after confirming', async () => {
+    regen = cleanUp('review', 'done');
+    cases = [baseCases[0]!, baseCases[2]!];
+    render(<TestCasesView project={project} />);
+    expect(screen.getByRole('status').textContent).toContain('1 of 3 removed · 1 updated');
+    fireEvent.click(screen.getByRole('button', { name: /^review$/i }));
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByText('1 test case removed, 1 updated. 2 test cases left.')).toBeTruthy();
+    expect(dialog.getByText('Remember me')).toBeTruthy();
+    confirm.mockResolvedValueOnce(false);
+    fireEvent.click(dialog.getByRole('button', { name: /^restore$/i }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(post).not.toHaveBeenCalled();
+    fireEvent.click(dialog.getByRole('button', { name: /^restore$/i }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/projects/prj_1/testcases/regeneration/rgn_2/restore'));
+    post.mockClear();
+    fireEvent.click(await screen.findByRole('button', { name: /^review$/i }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /keep the clean-up/i }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/projects/prj_1/testcases/regeneration/rgn_2/keep', {}));
+  });
+});
+
+describe('Test cases → blocked', () => {
+  const blocked = () => [
+    tc('TC_LOGIN_001', 'LOGIN', 'Login works', { status: 'blocked', blockedReason: 'sign-in', actual: 'No admin account' }),
+    tc('TC_LOGIN_002', 'LOGIN', 'Remember me', { status: 'blocked', blockedReason: 'sign-in' }),
+    tc('TC_CART_001', 'CART', 'Add to cart', { status: 'blocked' }),
+    tc('TC_CART_002', 'CART', 'Empty cart', { status: 'passed' }),
+  ];
+
+  it('shows nothing while no case is blocked', () => {
+    render(<TestCasesView project={project} />);
+    expect(screen.queryByRole('button', { name: /run blocked again/i })).toBeNull();
+  });
+
+  it('says why cases are blocked and runs just those again, with what the agent needs', async () => {
+    cases = blocked();
+    const { useApp } = await import('../../store/app');
+    useApp.setState({ deviceId: 'emulator-5554' });
+    post.mockResolvedValueOnce({ session: { id: 'ses_7' } });
+    render(<TestCasesView project={project} />);
+    expect(screen.getByText('3 test cases blocked')).toBeTruthy();
+    expect(screen.getByText('Sign-in needed 2 · No reason given 1')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /run blocked again/i }));
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'Admin: qa.admin' } });
+    fireEvent.click(dialog.getByRole('button', { name: /run 3 test cases/i }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/projects/prj_1/regressions', { onlyBlocked: true, deviceId: 'emulator-5554', notes: 'Admin: qa.admin' }));
+    await waitFor(() => expect(useApp.getState()).toMatchObject({ view: 'studio', sessionId: 'ses_7' }));
+    useApp.setState({ deviceId: null });
+  });
+
+  it('cannot run app cases without a phone', async () => {
+    cases = blocked();
+    render(<TestCasesView project={project} />);
+    fireEvent.click(screen.getByRole('button', { name: /run blocked again/i }));
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByText('3 test cases left out: they need a phone. Connect one, or start an emulator.')).toBeTruthy();
+    expect((dialog.getByRole('button', { name: /run 0 test cases/i }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('runs what it can on the web without a phone, and says what is left out', async () => {
+    cases = [...blocked(), tc('TC_ADMIN_001', 'ADMIN', 'Admin sees the order', { status: 'blocked', blockedReason: 'data' })];
+    post.mockResolvedValueOnce({ session: { id: 'ses_8' } });
+    render(<TestCasesView project={{ ...project, webUrls: [{ kind: 'admin', url: 'https://admin.shop.example.com' }], modules: { LOGIN: { platform: 'app' }, CART: { platform: 'app' }, ADMIN: { platform: 'web' } } } as Project} />);
+    fireEvent.click(screen.getByRole('button', { name: /run blocked again/i }));
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByText(/^3 test cases left out: they need a phone/)).toBeTruthy();
+    fireEvent.click(dialog.getByRole('button', { name: /run 1 test case$/i }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/projects/prj_1/regressions', { onlyBlocked: true, target: 'web', notes: undefined }));
+  });
+
+  it('lets the user say why a case is blocked', async () => {
+    cases = [tc('TC_LOGIN_001', 'LOGIN', 'Login works', { status: 'blocked' })];
+    localStorage.setItem('mp.testcases.view', 'list');
+    render(<TestCasesView project={project} />);
+    fireEvent.click(screen.getByText('Login works'));
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.change(dialog.getByRole('combobox', { name: /why it is blocked/i }), { target: { value: 'data' } });
+    fireEvent.click(dialog.getByRole('button', { name: /^save$/i }));
+    await waitFor(() => expect(put).toHaveBeenCalled());
+    expect(put.mock.calls[0]![1]).toMatchObject({ status: 'blocked', blockedReason: 'data' });
   });
 });
 
@@ -196,8 +310,9 @@ describe('Test cases → Generate test cases', () => {
     expect(dialog.getByText('SOW.pdf')).toBeTruthy();
     expect(dialog.getByText(/Your 3 existing cases are kept/)).toBeTruthy();
     fireEvent.change(dialog.getByPlaceholderText(/Start with Login/), { target: { value: 'Login first' } });
+    fireEvent.click(dialog.getByRole('radio', { name: /^Full/ }));
     fireEvent.click(dialog.getByRole('button', { name: /^generate$/i }));
-    await waitFor(() => expect(post).toHaveBeenCalledWith('/projects/prj_1/testcases/generate', { instructions: 'Login first' }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/projects/prj_1/testcases/generate', { instructions: 'Login first', depth: 'full' }));
   });
 
   it('shows progress while generating and blocks starting another run or a regeneration', () => {
@@ -413,6 +528,6 @@ describe('Test cases → App and Web tabs, module column, columns', () => {
     const dialog = within(screen.getByRole('dialog'));
     expect((dialog.getByRole('combobox', { name: 'Write cases for' }) as HTMLSelectElement).value).toBe('web');
     fireEvent.click(dialog.getByRole('button', { name: /^generate$/i }));
-    await waitFor(() => expect(post).toHaveBeenCalledWith('/projects/prj_1/testcases/generate', { instructions: undefined, platform: 'web' }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/projects/prj_1/testcases/generate', { instructions: undefined, platform: 'web', depth: 'standard' }));
   });
 });

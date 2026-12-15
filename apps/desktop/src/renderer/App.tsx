@@ -4,7 +4,7 @@ import { Bug, ChevronRight, ChevronsUpDown, FileCode2, FolderKanban, Globe, Hist
 import { LogoLockup, LogoMark } from './brand/Logo';
 import { BrandLoader } from './brand/Loader';
 import { useApp, type View } from './store/app';
-import { useDoctor, useProject, useProjects, useServerEvents, useSettings, useSummary } from './lib/data';
+import { useDoctor, useOrchestrator, useProject, useProjects, useServerEvents, useSettings, useSummary } from './lib/data';
 import { Badge, ConfirmHost, Kbd, Spinner, ToastHost } from './ui';
 import { cx, plural } from './lib/format';
 import { SetupWizard } from './features/setup/SetupWizard';
@@ -121,6 +121,9 @@ function Sidebar({ active, onPalette }: { active: View; onPalette: () => void })
   const summary = useSummary(projectId);
   const doctor = useDoctor();
   const problems = (doctor.data ?? []).filter((c) => c.required && c.status === 'error').length;
+  // An agent that needs the user or has a problem (Settings → Orchestrator). Agent events refresh it at once.
+  const agents = useOrchestrator('attention', 60_000).data?.counts;
+  const agentAlert = !!agents && agents.waiting + agents.problems > 0;
   const [collapsed, setCollapsed] = useState(() => { try { return localStorage.getItem(SIDEBAR_KEY) === 'collapsed'; } catch { return false; } });
   const toggle = () => setCollapsed((c) => { try { localStorage.setItem(SIDEBAR_KEY, c ? 'open' : 'collapsed'); } catch { /* private mode */ } return !c; });
 
@@ -182,7 +185,7 @@ function Sidebar({ active, onPalette }: { active: View; onPalette: () => void })
           <p className="px-3 pb-1 text-caption text-fg-3">Open a project to see its studio, test cases, bugs, scripts and runs.</p>
         ) : null}
         {section('Settings')}
-        {item('settings', 'Settings', <Settings size={20} />, { alert: problems > 0 })}
+        {item('settings', 'Settings', <Settings size={20} />, { alert: problems > 0 || agentAlert })}
       </div>
       <button type="button" onClick={toggle} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!collapsed}
         className={cx('group relative mt-2 flex h-10 shrink-0 items-center gap-3 rounded-control text-body-s font-semibold text-fg-3 transition-colors hover:bg-surface-3 hover:text-fg',

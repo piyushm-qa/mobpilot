@@ -1,6 +1,6 @@
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { driverChecks, runChecks, type Exec } from './index';
+import { claudeStatus, driverChecks, findCodexBin, runChecks, type Exec } from './index';
 
 // Paths are built with the platform's separator, like the code under test does.
 const javaBin = join('/jdk', 'bin', process.platform === 'win32' ? 'java.exe' : 'java');
@@ -116,5 +116,69 @@ describe('driver checks', () => {
     expect(missing[0]!.help).toMatch(/Settings → Drivers/);
     const broken = await driverChecks({ ...base }, fakeExec({ [`node ${script} --version`]: { ok: false, stderr: 'Node.js 22.12 or newer is required' } }), () => true);
     expect(broken[0]!.detail).toBe('Cannot run here: Android phones use adb directly (Node.js 22.12 or newer is required)');
+  });
+});
+
+describe('finding Codex', () => {
+  /** A made-up disk: these files, with the time each last changed; folders are listed from them. */
+  const disk = (files: Record<string, number>) => ({
+    exists: (p: string) => p in files,
+    mtime: (p: string) => files[p] ?? 0,
+    list: (dir: string) => [...new Set(Object.keys(files).filter((p) => p.startsWith(dir + sep)).map((p) => p.slice(dir.length + 1).split(sep)[0]!))],
+  });
+  const home = join('/h');
+  const npm = join(home, 'AppData', 'Roaming', 'npm');
+  const pkg = join(npm, 'node_modules', '@openai', 'codex');
+  const appCopy = join(home, 'AppData', 'Local', 'OpenAI', 'Codex', 'bin', '79f2a96ec42073e9', 'codex.exe');
+  const vscodeCopy = join(home, '.vscode', 'extensions', 'openai.chatgpt-26.1209.21055-win32-x64', 'bin', 'windows-x86_64', 'codex.exe');
+  const find = (files: Record<string, number>, env: NodeJS.ProcessEnv = {}, platform: NodeJS.Platform = 'win32') =>
+    findCodexBin(home, disk(files), env, platform);
+
+  it("prefers npm's own codex.exe to its launcher, and an installed CLI to the apps' copies", () => {
+    const native = join(pkg, 'vendor', 'x86_64-pc-windows-msvc', 'codex', 'codex.exe');
+    const all = { [native]: 1, [join(npm, 'codex.cmd')]: 1, [join('/tools', 'codex.exe')]: 1, [appCopy]: 9, [vscodeCopy]: 9 };
+    expect(find(all, { PATH: join('/tools') })).toBe(native);
+    // Newer npm releases keep the binary in a package of its own, inside @openai/codex.
+    const nested = join(pkg, 'node_modules', '@openai', 'codex-win32-x64', 'vendor', 'x86_64-pc-windows-msvc', 'codex', 'codex.exe');
+    expect(find({ [nested]: 1, [join(npm, 'codex.cmd')]: 1 })).toBe(nested);
+    expect(find({ [join(npm, 'codex.cmd')]: 1, [appCopy]: 9 })).toBe(join(npm, 'codex.cmd'));
+    expect(find({ [join('/tools', 'codex.exe')]: 1, [appCopy]: 9 }, { Path: `${join('/nothing')};${join('/tools')}` })).toBe(join('/tools', 'codex.exe'));
+  });
+
+  it("takes the newest of the Codex app's and the editor extensions' copies, which move with every update", () => {
+    expect(find({ [appCopy]: 100, [vscodeCopy]: 200 })).toBe(vscodeCopy);
+    expect(find({ [appCopy]: 300, [vscodeCopy]: 200 })).toBe(appCopy);
+    const cursorCopy = join(home, '.cursor', 'extensions', 'openai.chatgpt-26.1300.1-win32-x64', 'bin', 'windows-x86_64', 'codex.exe');
+    expect(find({ [vscodeCopy]: 200, [cursorCopy]: 400 })).toBe(cursorCopy);
+    // Only OpenAI's own extension.
+    expect(find({ [join(home, '.vscode', 'extensions', 'someone.codex-helper-1.0.0', 'bin', 'win', 'codex.exe')]: 1 })).toBeUndefined();
+    expect(find({})).toBeUndefined();
+  });
+
+  it('looks in the usual places on macOS and Linux, and never in the Windows app folder', () => {
+    const native = join(home, '.npm-global', 'lib', 'node_modules', '@openai', 'codex', 'vendor', 'aarch64-apple-darwin', 'codex', 'codex');
+    expect(find({ [native]: 1 }, {}, 'darwin')).toBe(native);
+    expect(find({ [join('/opt', 'bin', 'codex')]: 1 }, { PATH: `${join('/usr', 'bin')}:${join('/opt', 'bin')}` }, 'linux')).toBe(join('/opt', 'bin', 'codex'));
+    expect(find({ '/opt/homebrew/bin/codex': 1 }, {}, 'darwin')).toBe('/opt/homebrew/bin/codex');
+    expect(find({ [join(home, 'AppData', 'Local', 'OpenAI', 'Codex', 'bin', 'x', 'codex')]: 1 }, {}, 'linux')).toBeUndefined();
+  });
+});
+
+describe("Claude Code's status", () => {
+  const ok = (stdout: string): Exec => async () => ({ ok: true, stdout, stderr: '' });
+  const signedIn = Boolean(process.env['ANTHROPIC_API_KEY'] || process.env['CLAUDE_CODE_OAUTH_TOKEN']);
+
+  it('is ready when it runs and someone is signed in, with its version', async () => {
+    expect(await claudeStatus('claude', { exec: ok('2.1.335 (Claude Code)\n'), home: '/h', exists: () => true }))
+      .toEqual({ ready: true, detail: 'Ready', version: '2.1.335', path: 'claude' });
+  });
+
+  it('says what is missing: the program, or the sign-in', async () => {
+    const missing: Exec = async () => ({ ok: false, stdout: '', stderr: 'not found' });
+    expect(await claudeStatus('D:/nope/claude.exe', { exec: missing, exists: () => true }))
+      .toEqual({ ready: false, detail: 'Not found. Install Claude Code, or set its path below.', path: 'D:/nope/claude.exe' });
+    if (signedIn) return;
+    expect(await claudeStatus('claude', { exec: ok('2.1.335 (Claude Code)'), home: '/h', exists: () => false }))
+      .toEqual({ ready: false, detail: 'Not signed in. Open a terminal, run claude and sign in.', version: '2.1.335', path: 'claude' });
   });
 });

@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { win32 } from 'node:path';
 import { createInterface } from 'node:readline';
 
-/** Interactive Claude process — stdout lines yielded, stdin stays open for follow-ups. */
+/** An agent's program (Claude Code or Codex) — stdout lines yielded, stdin stays open for follow-ups. */
 export interface SpawnHandle {
   lines: AsyncGenerator<string>;
   send: (line: string) => void;
@@ -21,10 +21,10 @@ export type ProcessRunner = (
 ) => SpawnHandle;
 
 /**
- * Spawns `claude`. Unlike a bare spawn, a missing binary (ENOENT) is reported
+ * Spawns an agent's program. Unlike a bare spawn, a missing binary (ENOENT) is reported
  * through `exited` instead of crashing the Electron main process.
  */
-export const spawnClaude: ProcessRunner = (command, args, initialStdin, opts) => {
+const spawnProgram = (name: string, notFound: (command: string) => string): ProcessRunner => (command, args, initialStdin, opts) => {
   const target = resolveWindowsShim(command, args, opts.env ?? process.env);
   const proc = spawn(target.command, target.args, {
     cwd: opts.cwd,
@@ -39,10 +39,10 @@ export const spawnClaude: ProcessRunner = (command, args, initialStdin, opts) =>
   const exited = new Promise<{ code: number | null; error?: string }>((resolve) => {
     proc.on('error', (e: NodeJS.ErrnoException) => {
       spawnError = e.code === 'ENOENT'
-        ? `Claude CLI not found ("${command}"). Install Claude Code or set its path in Settings → Agent.`
+        ? notFound(command)
         : e.message;
     });
-    proc.on('close', (code) => resolve({ code, error: spawnError ?? (code ? stderr.trim() || `claude exited with code ${code}` : undefined) }));
+    proc.on('close', (code) => resolve({ code, error: spawnError ?? (code ? stderr.trim() || `${name} exited with code ${code}` : undefined) }));
   });
   proc.stdin.on('error', () => { /* EPIPE when the process died early */ });
   proc.stdin.write(initialStdin);
@@ -65,6 +65,10 @@ export const spawnClaude: ProcessRunner = (command, args, initialStdin, opts) =>
     exited,
   };
 };
+
+export const spawnClaude: ProcessRunner = spawnProgram('claude', (command) => `Claude CLI not found ("${command}"). Install Claude Code or set its path in Settings → Agent.`);
+
+export const spawnCodex: ProcessRunner = spawnProgram('codex', (command) => `Codex not found ("${command}"). Install Codex or set its path in Settings → Agent.`);
 
 /** cmd.exe quoting for one argument (`"` doubled, `%` escaped). */
 export function cmdQuote(a: string): string {

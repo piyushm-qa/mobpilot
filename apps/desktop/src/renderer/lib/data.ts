@@ -1,11 +1,11 @@
 // Typed data hooks over the query cache, plus the live server-event bridge.
 import { useEffect } from 'react';
 import type {
-  Artifact, Insight, InsightReport, PassCaseResult, PassItem, PassView,
+  AgentAccountsView, AgentDetails, AgentHarnesses, SignInView, Artifact, Insight, InsightReport, OrchestratorTree, OrchestratorView, PassCaseResult, PassItem, PassView,
   AppSettings, Avd, Bug, Device, DeviceDetail, DevicePlatform, DoctorCheck, Project, ProjectDoc, RegenerationView, Run, Script, Session, TestCase, WebhookSubscription,
 } from '@mobpilot/shared';
 import { get, subscribe } from './api';
-import { invalidate, useQuery } from './query';
+import { invalidate, setQueryData, useQuery } from './query';
 
 export type SessionRow = Session & { live: boolean };
 export interface ProjectSummary {
@@ -36,8 +36,17 @@ export const keys = {
   devices: 'devices',
   emulators: 'emulators',
   settings: 'settings',
+  /** Settings → Agent: whether Claude Code and Codex can run agents, and Codex's models. */
+  agentModels: 'agents/models',
+  /** Settings → Agent: the accounts agents run on, per program in fallback order; each sign-in under way lives under it. */
+  agentAccounts: 'agents/accounts',
+  signIn: (id: string) => `agents/accounts/sign-in/${id}`,
   doctor: 'doctor',
   webhooks: 'webhooks',
+  /** Settings → Orchestrator: the tree (per view) and each agent's review pane live under it. */
+  orchestrator: 'orchestrator',
+  orchestratorView: (view: OrchestratorView) => `orchestrator/${view}`,
+  agentDetails: (pid: string, sid: string) => `orchestrator/agent/${pid}/${sid}`,
 };
 
 const opt = (id: string | null | undefined, key: (id: string) => string) => (id ? key(id) : null);
@@ -98,6 +107,37 @@ export const useDeviceDetail = (id: string | null) => useQuery(id ? `devices/${i
 export const useEmulators = () => useQuery(keys.emulators, () => get<Avd[]>('/emulators'));
 export const useSettings = () => useQuery(keys.settings, () => get<AppSettings>('/settings'));
 export const useDoctor = () => useQuery(keys.doctor, () => get<DoctorCheck[]>('/system/doctor'));
+/** Whether Claude Code and Codex can run agents here, and the models the Codex account can use. */
+export const useAgentHarnesses = () => useQuery(keys.agentModels, () => get<AgentHarnesses>('/agents/models'));
+/**
+ * The MobPilot running is older than this screen and has no `/agents/models`: it runs every agent on Claude
+ * Code with one model, until it is restarted.
+ */
+export const isOlderApi = (error: unknown): boolean => (error as { status?: unknown } | undefined)?.status === 404;
+/** Asks both programs again now: the server otherwise keeps their answers for a minute. */
+export async function checkHarnessesAgain(): Promise<void> {
+  const fresh = await get<AgentHarnesses>('/agents/models?fresh=1');
+  setQueryData<AgentHarnesses>(keys.agentModels, () => fresh);
+}
+/**
+ * The accounts agents run on, with what each program says about them and the sign-ins under way. Refreshed every
+ * minute while shown: limits are always current, and the server asks the programs again only every few minutes.
+ */
+export const useAgentAccounts = (pollMs?: number) => useQuery(keys.agentAccounts, () => get<AgentAccountsView>('/agents/accounts'), { pollMs });
+/** Asks the programs about every account again now ("Check again"). */
+export async function checkAccountsAgain(): Promise<void> {
+  const fresh = await get<AgentAccountsView>('/agents/accounts?fresh=1');
+  setQueryData<AgentAccountsView>(keys.agentAccounts, () => fresh);
+}
+/** One sign-in under way, followed while its dialog is open. */
+export const useSignIn = (id: string | null, pollMs?: number) =>
+  useQuery(id ? keys.signIn(id) : null, () => get<SignInView>(`/agents/accounts/sign-in/${id}`), { pollMs });
+/** Every agent across projects for Settings → Orchestrator (and the Settings attention dot). */
+export const useOrchestrator = (view: OrchestratorView = 'recent', pollMs?: number) =>
+  useQuery(keys.orchestratorView(view), () => get<OrchestratorTree>(`/orchestrator?view=${view}`), { pollMs });
+/** One agent's review pane: its problems, hand-offs and what it waits on. */
+export const useAgentDetails = (pid: string | null, sid: string | null, pollMs?: number) =>
+  useQuery(pid && sid ? keys.agentDetails(pid, sid) : null, () => get<AgentDetails>(`/orchestrator/sessions/${pid}/${sid}`), { pollMs });
 export const useWebhooks = () => useQuery(keys.webhooks, () => get<WebhookSubscription[]>('/webhooks'));
 
 /** Keeps cached data fresh from the server-wide event stream. */
@@ -105,6 +145,8 @@ export function useServerEvents(): void {
   useEffect(() => subscribe<{ type: string; projectId?: string }>('/events', (e) => {
     const pid = e.projectId;
     if (e.type.startsWith('device.')) { invalidate(keys.devices); invalidate(keys.doctor); return; }
+    // An agent started, stopped, needs input or has a problem: the orchestrator tree and its project's sessions.
+    if (e.type.startsWith('agent.')) { invalidate(keys.orchestrator); if (pid) invalidate(keys.sessions(pid)); return; }
     if (!pid) return;
     invalidate(keys.summary(pid));
     if (e.type === 'testcases.changed') { invalidate(keys.testCases(pid)); invalidate(keys.regeneration(pid)); invalidate(keys.generation(pid)); invalidate(keys.project(pid)); invalidate(keys.passes(pid)); }

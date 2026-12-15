@@ -3,10 +3,10 @@ import { z } from 'zod';
 import { isScopeDoc, projectUrlName, projectUrls, type RegenerationView, type Session, type TestCaseRegeneration } from '@mobpilot/shared';
 import { newId, now } from '@mobpilot/store';
 import type { ServerContext } from '../context';
-import { diffRegeneration, inRegenerationScope, regenerationGoal } from '../services/regeneration';
+import { cleanupGoal, diffRegeneration, inRegenerationScope, regenerationGoal } from '../services/regeneration';
 import { assertNoWorkingPass } from '../services/passes';
 import { HttpError, parse } from '../util';
-import { nextCode } from './qa';
+import { Depth, nextCode } from '../services/testcases';
 
 /**
  * "Regenerate test cases" flow:
@@ -21,11 +21,20 @@ export function registerRegenerateRoutes(app: FastifyInstance, ctx: ServerContex
   const sessionWorking = async (projectId: string, sessionId: string): Promise<boolean> =>
     working(await store.sessions.find(projectId, sessionId));
 
-  /** The regeneration still running or awaiting review; moves it to review once its agent has finished. */
+  /** Whether a clean-up removed a case, or merged something into one. */
+  const cleanupChanges = async (pid: string, r: TestCaseRegeneration): Promise<boolean> => {
+    const { deleted, changed } = diffRegeneration(r, await store.testCases.list(pid));
+    return deleted.length > 0 || !!changed?.length;
+  };
+
+  /** The regeneration or clean-up still running or awaiting review; moves it to review once its agent has finished. */
   const active = async (pid: string): Promise<TestCaseRegeneration | undefined> => {
     const r = (await store.regenerations.list(pid)).find((x) => x.state === 'running' || x.state === 'review');
     if (r?.state === 'running' && !(await sessionWorking(pid, r.sessionId))) {
-      return store.regenerations.update(pid, r.id, (c) => ({ ...c, state: 'review' }));
+      // A clean-up that changed nothing leaves nothing to review.
+      const unchanged = r.kind === 'cleanup' && !(await cleanupChanges(pid, r));
+      const next = await store.regenerations.update(pid, r.id, (c) => ({ ...c, state: unchanged ? 'kept' : 'review' }));
+      return unchanged ? undefined : next;
     }
     return r;
   };
@@ -58,6 +67,7 @@ export function registerRegenerateRoutes(app: FastifyInstance, ctx: ServerContex
       module: z.string().trim().min(1).max(60).optional(),
       instructions: z.string().max(4000).optional(),
       deviceId: z.string().max(200).optional(),
+      depth: Depth.optional(),
     }), req.body);
     const pid = req.params.pid;
     await store.getProject(pid);
@@ -77,7 +87,7 @@ export function registerRegenerateRoutes(app: FastifyInstance, ctx: ServerContex
       let session: Session;
       try {
         session = await agents.start({
-          projectId: pid, mode: 'regenerate', deviceId: b.deviceId,
+          projectId: pid, mode: 'regenerate', deviceId: b.deviceId, ...(b.depth ? { depth: b.depth } : {}),
           title: b.module ? `Regenerate ${b.module} test cases` : 'Regenerate test cases',
           goal: regenerationGoal(snapshot, b.module, b.instructions),
         });
@@ -89,6 +99,32 @@ export function registerRegenerateRoutes(app: FastifyInstance, ctx: ServerContex
       const ts = now();
       const r = await store.regenerations.put({
         id: newId('rgn'), projectId: pid, sessionId: session.id, module: b.module, instructions: b.instructions?.trim() || undefined,
+        state: 'running', snapshot, createdAt: ts, updatedAt: ts,
+      });
+      changed(pid);
+      return view(r);
+    });
+  });
+
+  // ─── Clean up: merge and remove the cases nobody needs ──────────────────────
+
+  /** The agent suggests which cases to merge or remove; nothing goes before the user approves it. */
+  app.post<{ Params: { pid: string } }>('/api/v1/projects/:pid/testcases/cleanup', async (req) => {
+    const b = parse(z.object({ instructions: z.string().max(4000).optional(), depth: Depth.optional() }), req.body ?? {});
+    const pid = req.params.pid;
+    await store.getProject(pid);
+    return store.lock.run(`regenerate/${pid}`, async () => {
+      if (await active(pid)) throw new HttpError(409, 'A clean-up or regeneration is already in progress or waiting for your review. Finish it first.');
+      if (await liveGeneration(pid)) throw new HttpError(409, 'Test cases are being generated right now. Wait for it to finish or stop it first.');
+      await assertNoWorkingPass(ctx, pid);
+      const snapshot = await store.testCases.list(pid);
+      if (!snapshot.length) throw new HttpError(400, 'There are no test cases to clean up yet');
+      const session = await agents.start({
+        projectId: pid, mode: 'cleanup', title: 'Clean up test cases', goal: cleanupGoal(snapshot, b.instructions), ...(b.depth ? { depth: b.depth } : {}),
+      });
+      const ts = now();
+      const r = await store.regenerations.put({
+        id: newId('rgn'), projectId: pid, sessionId: session.id, kind: 'cleanup', instructions: b.instructions?.trim() || undefined,
         state: 'running', snapshot, createdAt: ts, updatedAt: ts,
       });
       changed(pid);
@@ -112,7 +148,7 @@ export function registerRegenerateRoutes(app: FastifyInstance, ctx: ServerContex
   });
 
   app.post<{ Params: { pid: string } }>('/api/v1/projects/:pid/testcases/generate', async (req) => {
-    const b = parse(z.object({ instructions: z.string().max(4000).optional(), platform: z.enum(['app', 'web']).optional() }), req.body ?? {});
+    const b = parse(z.object({ instructions: z.string().max(4000).optional(), platform: z.enum(['app', 'web']).optional(), depth: Depth.optional() }), req.body ?? {});
     const pid = req.params.pid;
     const project = await store.getProject(pid);
     const urls = projectUrls(project).map((u) => `${projectUrlName(u)} ${u.url}`).join('; ');
@@ -132,7 +168,7 @@ export function registerRegenerateRoutes(app: FastifyInstance, ctx: ServerContex
         'Follow test-case-writer: only what the documents ask for, every case traced to its section, phase and requirement classification.',
         b.instructions?.trim() ? `\nFocus / notes:\n${b.instructions.trim()}` : '',
       ].filter(Boolean).join('\n');
-      const session = await agents.start({ projectId: pid, mode: 'testcases', goal, title: b.platform ? `Generate ${b.platform} test cases` : 'Generate test cases' });
+      const session = await agents.start({ projectId: pid, mode: 'testcases', ...(b.depth ? { depth: b.depth } : {}), goal, title: b.platform ? `Generate ${b.platform} test cases` : 'Generate test cases' });
       return { session: { id: session.id, status: session.status, live: true }, saved: 0 };
     });
   });
@@ -153,6 +189,16 @@ export function registerRegenerateRoutes(app: FastifyInstance, ctx: ServerContex
     const r = await getOwn(pid, req.params.id);
     if (agents.isLive(r.sessionId)) await agents.stop(pid, r.sessionId);
     const diff = diffRegeneration(r, await store.testCases.list(pid));
+    if (r.kind === 'cleanup') {
+      // The removed cases come back, and the ones they were merged into read as before. Every other case keeps what
+      // happened to it since (a result, an edit of its notes).
+      const undo = new Set([...diff.deleted, ...(diff.changed ?? [])].map((c) => c.id));
+      const back = r.snapshot.filter((c) => undo.has(c.id));
+      for (const tc of back) await store.testCases.put(tc);
+      await store.regenerations.update(pid, r.id, (c) => ({ ...c, state: 'restored' }));
+      changed(pid);
+      return { restored: back.length, removedAdded: 0 };
+    }
     for (const tc of diff.added) await store.testCases.remove(pid, tc.id);
     // A case added by hand during the regeneration may have taken the code of a deleted case
     // (numbering restarted at 001): it keeps its content and moves to the next free code.

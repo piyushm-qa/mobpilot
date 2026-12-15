@@ -1,6 +1,6 @@
 import { stat } from 'node:fs/promises';
 import { extname, join } from 'node:path';
-import { isEnvironmentError, type PassCaseStatus, type Run, type RunTestResult, type Script } from '@mobpilot/shared';
+import { isRunnerError, projectWebTabs, type BlockedReason, type PassCaseStatus, type Project, type Run, type RunTestResult, type Script, type WebTab } from '@mobpilot/shared';
 import { runWdioScript, type AppiumServer, type RuntimeEnv } from '@mobpilot/appium-runner';
 import { runPlaywrightTest } from '@mobpilot/web-runner';
 import { newId, now, type Store } from '@mobpilot/store';
@@ -19,6 +19,17 @@ export type RunStreamEvent =
 const MIME: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.zip': 'application/zip', '.webm': 'video/webm' };
 const TC_CODE = /\bTC_[A-Z0-9]+_\d{2,4}\b/;
 
+/** The portal a web script tests: its own, else the project's first URL. */
+export function scriptPortal(project: Project, script: Pick<Script, 'portal'>): WebTab | undefined {
+  const tabs = projectWebTabs(project);
+  return tabs.find((t) => t.key === script.portal) ?? tabs[0];
+}
+
+/** Every portal's address for scripts that check across portals: WEB_APP_URL, ADMIN_PANEL_URL… */
+export function portalUrlEnv(project: Project): Record<string, string> {
+  return Object.fromEntries(projectWebTabs(project).map((t) => [`${t.key.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_URL`, t.url]));
+}
+
 /** Queues and executes script runs, persisting results + artefacts. One run per device/project at a time. */
 export class RunManager {
   readonly hub = new Hub<RunStreamEvent>();
@@ -26,7 +37,7 @@ export class RunManager {
   private readonly aborts = new Map<string, AbortController>();
   private readonly finished = new Map<string, Promise<Run>>();
   /** Called with the case results of a finished run, before the run counts as finished (see `wait`). */
-  onCaseResults?: (run: Run, results: { code: string; status: PassCaseStatus; actual: string }[]) => Promise<void>;
+  onCaseResults?: (run: Run, results: { code: string; status: PassCaseStatus; blockedReason?: BlockedReason; actual: string }[]) => Promise<void>;
 
   constructor(
     private readonly store: Store,
@@ -47,7 +58,9 @@ export class RunManager {
     if (script.framework === 'appium-wdio' && isUdid(opts.deviceId!)) {
       throw Object.assign(new Error(IPHONE_SCRIPTS), { name: 'BadRequestError' });
     }
-    const lane = script.framework === 'appium-wdio' ? `device:${opts.deviceId}` : `web:${projectId}`;
+    // Web scripts run in their own browser: one at a time per portal, so two agents' portals run side by side.
+    const portal = scriptPortal(project, script);
+    const lane = script.framework === 'appium-wdio' ? `device:${opts.deviceId}` : `web:${projectId}${portal ? `:${portal.key}` : ''}`;
     const holder = this.busy.get(lane);
     if (holder) {
       throw Object.assign(new Error(`Another run (${holder}) is already using ${lane.replace(':', ' ')}. Wait for it or cancel it.`), { name: 'ConflictError' });
@@ -62,7 +75,7 @@ export class RunManager {
     const ac = new AbortController();
     this.aborts.set(run.id, ac);
     this.bus.publish({ type: 'run.started', timestamp: now(), projectId, runId: run.id, script: script.name });
-    const p = this.execute(run, script, project.appPackage, project.appActivity, project.startUrl, ac.signal)
+    const p = this.execute(run, script, project.appPackage, project.appActivity, portal?.url ?? project.startUrl, ac.signal, portalUrlEnv(project))
       .finally(() => { this.busy.delete(lane); this.aborts.delete(run.id); });
     this.finished.set(run.id, p);
     void p.finally(() => setTimeout(() => this.finished.delete(run.id), 60_000));
@@ -81,7 +94,7 @@ export class RunManager {
   }
 
   private async execute(run: Run, script: Script, appPackage: string | undefined, appActivity: string | undefined,
-    startUrl: string | undefined, signal: AbortSignal): Promise<Run> {
+    startUrl: string | undefined, signal: AbortSignal, env: Record<string, string> = {}): Promise<Run> {
     const work = this.store.workDir(run.projectId, run.id);
     const onOutput = (text: string): void => this.hub.publish(run.id, { kind: 'output', text });
     let final: Run;
@@ -92,7 +105,7 @@ export class RunManager {
           workDir: join(work, 'src'), outDir: join(work, 'out'), files: script.files, entry: script.entry,
           target: { deviceId: run.deviceId!, appPackage, appActivity }, onOutput, signal,
         })
-        : await runPlaywrightTest(this.rt, { workDir: work, files: script.files, entry: script.entry, baseURL: startUrl, onOutput, signal });
+        : await runPlaywrightTest(this.rt, { workDir: work, files: script.files, entry: script.entry, baseURL: startUrl, env, onOutput, signal });
 
       const artifacts: string[] = [];
       const tests: RunTestResult[] = [];
@@ -138,17 +151,17 @@ export class RunManager {
   /** Marks test cases passed/failed from test titles that start with their code. */
   private async syncTestCases(run: Run): Promise<void> {
     const cases = await this.store.testCases.list(run.projectId);
-    const results: { code: string; status: PassCaseStatus; actual: string }[] = [];
+    const results: { code: string; status: PassCaseStatus; blockedReason?: BlockedReason; actual: string }[] = [];
     for (const t of run.tests) {
       const code = TC_CODE.exec(t.title)?.[0];
       const tc = code && cases.find((c) => c.code === code);
       if (!tc || t.status === 'skipped') continue;
       // A failure caused by the environment says nothing about the app: blocked, not failed.
-      const blocked = t.status === 'failed' && isEnvironmentError(t.error);
+      const blocked = t.status === 'failed' && isRunnerError(t.error);
       const status = t.status === 'passed' ? 'passed' : blocked ? 'blocked' : 'failed';
       const actual = t.status === 'passed' ? `Passed in run ${run.id}` : `${blocked ? 'Blocked by environment: ' : ''}${t.error ?? 'Failed'}`.slice(0, 1000);
-      await this.store.testCases.update(run.projectId, tc.id, (c) => ({ ...c, status, actual }));
-      results.push({ code: tc.code, status, actual });
+      await this.store.testCases.update(run.projectId, tc.id, ({ blockedReason: _was, ...c }) => ({ ...c, status, actual, ...(blocked ? { blockedReason: 'environment' as const } : {}) }));
+      results.push({ code: tc.code, status, ...(blocked ? { blockedReason: 'environment' as const } : {}), actual });
     }
     if (results.length && this.onCaseResults) await this.onCaseResults(run, results).catch((e) => console.warn(`[mobpilot] could not record run ${run.id} in its pass: ${(e as Error).message}`));
     this.bus.publish({ type: 'testcases.changed', timestamp: now(), projectId: run.projectId });

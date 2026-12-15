@@ -44,6 +44,10 @@ linux:
       Comment: AI QA studio for Android apps and websites
       Categories: Development;Utility
 
+deb:
+  # chrome-sandbox setuid root on every system; electron-builder's template breaks on Ubuntu 23.10+ (see the script).
+  afterInstall: build/linux/after-install.sh
+
 win:
   target:
     - target: nsis

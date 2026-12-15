@@ -9,7 +9,7 @@ export interface QaLearning {
   id: string;
   /** Date the team gave it (YYYY-MM-DD). */
   added: string;
-  area: 'Test cases' | 'UI' | 'Content' | 'Android' | 'iPhone' | 'App + web' | 'Security' | 'Bugs' | 'Product insights' | 'Forms' | 'Refs' | 'Performance';
+  area: 'Test cases' | 'UI' | 'Content' | 'Android' | 'iPhone' | 'App + web' | 'Security' | 'Bugs' | 'Product insights' | 'Forms' | 'Refs' | 'Performance' | 'Team runs';
   /** What to do, written as an instruction to the agent. */
   rule: string;
 }
@@ -17,11 +17,11 @@ export interface QaLearning {
 export const QA_LEARNINGS: QaLearning[] = [
   {
     id: 'L001', added: '2026-11-19', area: 'Test cases',
-    rule: 'Split the scope of work into modules (features) first, then write the cases each requirement of each module needs: positive, negative, boundary values, edge cases, UI, content, usability, security and accessibility where they apply. Cover every requirement and never stop at a sample, but do not pad: no target count, and no cases for features the scope does not have.',
+    rule: 'Split the scope of work into modules (features) first, then choose the test cases by risk, at the depth the user picked (Standard is about 5 to 10 per module): a separate case only when the rule or the expected result differs, every requirement with at least one, and nothing for features the scope does not have or that cannot be run here. Positive, negative, boundary, edge, UI, security and the rest are a checklist to think with, never a quota. The user approves the titles (propose_test_cases) before you write the cases.',
   },
   {
     id: 'L002', added: '2026-11-19', area: 'Content',
-    rule: 'Write the small "silly" cases too: spelling, grammar, capitalisation, labels, placeholders, button text and exact error messages on every screen.',
+    rule: 'Check the small "silly" things on every screen you test: spelling, grammar, capitalisation, labels, placeholders, button text and exact error messages. Report what is wrong as a bug; do not write a test case per label or screen for it.',
   },
   {
     id: 'L003', added: '2026-11-19', area: 'Android',
@@ -29,7 +29,7 @@ export const QA_LEARNINGS: QaLearning[] = [
   },
   {
     id: 'L004', added: '2026-11-19', area: 'Android',
-    rule: 'Test every runtime permission the app asks for (camera, location, photos, notifications…) both allowed and denied, including "deny" and "don\'t ask again".',
+    rule: 'Test every runtime permission the app asks for (camera, location, photos, notifications…) both allowed and denied, including "deny" and "don\'t ask again": two test cases per permission, not more.',
   },
   {
     id: 'L005', added: '2026-11-20', area: 'App + web',
@@ -41,11 +41,11 @@ export const QA_LEARNINGS: QaLearning[] = [
   },
   {
     id: 'L007', added: '2026-11-20', area: 'Security',
-    rule: 'Cover security in every module with the security-tester section and the Security section of the QA playbook: login and sessions, access between roles and users, data in screens and logs, input handling, the APK and HTTPS. File a security bug only with proof seen twice; list anything unproven as a candidate.',
+    rule: 'Cover security where it matters with the security-tester section and the Security section of the QA playbook: login and sessions, access between roles and users, data in screens and logs, input handling, the APK and HTTPS. A few cases per product for each of these, not the same ones again in every module. File a security bug only with proof seen twice; list anything unproven as a candidate.',
   },
   {
     id: 'L008', added: '2026-11-23', area: 'Bugs',
-    rule: 'A 429 or "Too many requests" during normal testing is an environment block, not an app bug: stop sending requests, do not retry in a loop or try to get around the limit, mark the case blocked with the request and the wait time, and tell the user. Log in once per role and avoid needless reloads so the limits are not hit. The app showing no message, a wrong message or a crash when it is blocked is still a bug.',
+    rule: 'A 429 or "Too many requests" during normal testing is an environment block, not an app bug: stop sending requests, do not retry in a loop or try to get around the limit, mark the case blocked (reason environment) with the request and the wait time, and tell the user. Log in once per role and avoid needless reloads so the limits are not hit. The app showing no message, a wrong message or a crash when it is blocked is still a bug.',
   },
   {
     id: 'L009', added: '2026-11-24', area: 'Bugs',
@@ -68,7 +68,7 @@ export const QA_LEARNINGS: QaLearning[] = [
     rule: 'After a form is submitted successfully (sign-up, sign-in, checkout, contact), check the screenshot, not only the DOM: the form should close and a success state should replace it, telling the user what happens next (for example "open the email and click the link, then sign in") with a button to the next step. A success message shown under a form that is still on screen is a UI bug, even when the element has the hidden attribute or the success text exists.',
   },  {
     id: 'L014', added: '2026-12-03', area: 'Security',
-    rule: 'Test every upload field (documents, images, avatars, imports) as an attacker would. Try a script or program disguised as a document: .php, .jsp, .aspx, .js, .html, .svg with a script inside, .exe, .sh or .bat, double extensions (report.pdf.php), upper-case extensions (.PhP), a faked file type, an oversized file and a file name with ../ in it. The upload must be refused by what the file really contains, not only by its name. Nothing uploaded may ever run: open the link of each stored file, logged in and logged out. It must download, or show as a plain image, from separate storage (Content-Disposition: attachment, a safe Content-Type, X-Content-Type-Options: nosniff). It must never execute or open as a page on the product site itself, and another user must not be able to read it. Use only a harmless test file that prints a unique marker, never a real attack: a file that runs could create users or take over the system, so a marker that executes, or an uploaded page that runs its script, is a Critical [Security] bug, with proof.',
+    rule: 'Test every upload field (documents, images, avatars, imports) as an attacker would. Try a script or program disguised as a document: .php, .jsp, .aspx, .js, .html, .svg with a script inside, .exe, .sh or .bat, double extensions (report.pdf.php), upper-case extensions (.PhP), a faked file type, an oversized file and a file name with ../ in it. The upload must be refused by what the file really contains, not only by its name. Nothing uploaded may ever run: open the link of each stored file, logged in and logged out. It must download, or show as a plain image, from separate storage (Content-Disposition: attachment, a safe Content-Type, X-Content-Type-Options: nosniff). It must never execute or open as a page on the product site itself, and another user must not be able to read it. Use only a harmless test file that prints a unique marker, never a real attack: a file that runs could create users or take over the system, so a marker that executes, or an uploaded page that runs its script, is a Critical [Security] bug, with proof. Keep it to a few cases for the uploader: the files go in the test data, and an uploader used on several screens is tested once.',
   },
   {
     id: 'L015', added: '2026-12-07', area: 'Bugs',
@@ -89,6 +89,30 @@ export const QA_LEARNINGS: QaLearning[] = [
   {
     id: 'L019', added: '2026-12-08', area: 'Performance',
     rule: 'Report performance only with the numbers measure_performance returned, with the screen or page, the action, the device and the driver. On a phone, produce the motion (scroll, animation) just before measuring; on the web, measuring reloads the page, so measure before filling a form. A metric listed as not measured stays not measured: never write it as 0, good or fine, and never judge speed from screenshots. Measure a slow reading again before calling it a bug.',
+  },
+  {
+    id: 'L020', added: '2026-12-09', area: 'App + web',
+    rule: 'Each project URL is a portal with its own browser and sign-in. Switch between the web app and the admin panel with tab, not web_goto: both stay signed in and on the page you left, so a cross-surface check (act in one, verify in the other) needs no new sign-in or reload. Report a web bug with the portal it is on.',
+  },
+  {
+    id: 'L021', added: '2026-12-11', area: 'Team runs',
+    rule: 'In a team run, test only your own surface (your portal, or the phone). A check that needs another surface goes to its agent with send_handoff after you did your side, with the exact data (ids, names, test-account emails; never passwords). Answer the hand-offs sent to you before starting the next module, and record a cross-surface case as passed only when both sides passed.',
+  },
+  {
+    id: 'L022', added: '2026-12-11', area: 'UI',
+    rule: 'Review the layout of every screen the first time you see it (check_layout, then a screenshot): too much white space, uneven gaps, misalignment, cropped text and placeholders, overlap, unequal sizes. A layout defect you can see is a UI bug: report it without waiting for a document, saying how the same thing looks elsewhere in the product, and box the element or the empty area.',
+  },
+  {
+    id: 'L023', added: '2026-12-11', area: 'Bugs',
+    rule: 'The same problem in several places (cropped placeholders, a wrong date format, a missing error) is one common bug, not one bug per screen: report it once, then report each other place with sameAs while it is on screen, with a title that fits every place. Keep bugs apart only when one change would not fix both, or when one is in the app and the other on the web.',
+  },
+  {
+    id: 'L024', added: '2026-12-11', area: 'Test cases',
+    rule: 'Blocked is the last answer, not the first. Before testing, ask once for everything the tests need (a working sign-in for every role, test data, the device or browser). When something stops a case, first try to put it right. A case you did not try stays pending. When the app itself stops you, the case is failed, with a bug; only the later cases that bug stands in the way of are blocked. Always give the reason (bug, sign-in, data, environment, not in this build, question). After three blocked in a row stop, fix the cause or ask the user, and run those again; try every blocked case once more before you finish.',
+  },
+  {
+    id: 'L025', added: '2026-12-15', area: 'UI',
+    rule: 'Check the layout again after each click, not only when a screen first opens. Choosing a card, option, tab or checkbox must change only that control: when the header or menu is cut off at the top, the whole page shifts, or an empty band appears at the bottom, that is a UI bug. Report it with the control you clicked, a screenshot before and after, and whether it stays broken until the page is reloaded.',
   },
 ];
 

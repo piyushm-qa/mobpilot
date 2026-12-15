@@ -279,6 +279,60 @@ export function projectUrls(p: Pick<Project, 'platform' | 'startUrl' | 'webUrls'
   return p.startUrl ? [{ kind: p.platform === 'web' ? 'web' : 'admin', url: p.startUrl }] : [];
 }
 
+/**
+ * One browser tab per project URL. `key` is stable while the URL list stays the same and is what the agent
+ * names a tab by ("admin-panel"); `name` is what the Studio shows ("Admin panel").
+ */
+export interface WebTab { key: string; name: string; url: string }
+
+const TAB_NAMES: Record<ProjectUrlKind, string> = { web: 'Web app', admin: 'Admin panel', other: 'Other' };
+
+/**
+ * The browser tabs of a project, one per URL in the project's order: named after the URL ("Web app",
+ * "Admin panel", or an "Other" URL's own name), with a number when two share a name ("Admin panel 2").
+ */
+export function projectWebTabs(p: Pick<Project, 'platform' | 'startUrl' | 'webUrls'>): WebTab[] {
+  const seen = new Map<string, number>();
+  const keys = new Set<string>();
+  return projectUrls(p).map((u, i) => {
+    const base = (u.kind === 'other' && u.label?.trim()) || TAB_NAMES[u.kind];
+    const n = (seen.get(base.toLowerCase()) ?? 0) + 1;
+    seen.set(base.toLowerCase(), n);
+    const name = n > 1 ? `${base} ${n}` : base;
+    // A key the browser tool also accepts as a tab label: a letter first, then letters, digits, - or _.
+    let key = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+|-+$/g, '').slice(0, 40) || `site-${i + 1}`;
+    while (keys.has(key)) key = `${key}-${i + 1}`;
+    keys.add(key);
+    return { key, name, url: u.url };
+  });
+}
+
+/** The project tab `tab` names, by key or by name (any case). */
+export function resolveWebTab(p: Pick<Project, 'platform' | 'startUrl' | 'webUrls'>, tab: string): WebTab | undefined {
+  const t = tab.trim().toLowerCase();
+  return projectWebTabs(p).find((w) => w.key === t || w.name.toLowerCase() === t);
+}
+
+/**
+ * The project tab a page belongs to: the tab on the same site whose path the page's path starts with (the
+ * longest such path, so /admin/users is the admin panel's even when the web app is the site's root).
+ */
+export function ownerTab(url: string, tabs: WebTab[], front?: string): WebTab | undefined {
+  let target: URL;
+  try { target = new URL(url); } catch { return undefined; }
+  let best: { tab: WebTab; score: number } | undefined;
+  for (const tab of tabs) {
+    let u: URL;
+    try { u = new URL(tab.url); } catch { continue; }
+    if (u.origin !== target.origin) continue;
+    const path = u.pathname.replace(/\/+$/, '');
+    if (path && target.pathname !== path && !target.pathname.startsWith(`${path}/`)) continue;
+    const score = path.length;
+    if (!best || score > best.score || (score === best.score && tab.key === front)) best = { tab, score };
+  }
+  return best?.tab;
+}
+
 /** Which screen an agent action targets: the Android app or the browser. */
 export type Surface = 'app' | 'web';
 
@@ -314,6 +368,8 @@ export interface ProjectModule {
   /** e.g. "Farmer web – Login" for WFAUTH. */
   name?: string;
   platform?: CasePlatform;
+  /** The web portal its cases run on (a tab key, e.g. "admin-panel"), for projects with several web URLs. */
+  portal?: string;
 }
 
 /** An Android project with a web side: its test cases split into App and Web. */
@@ -378,7 +434,8 @@ export function casePlatform(c: Pick<TestCase, 'module' | 'platform'>, platforms
 /** True when a case of this platform belongs on the Mobile or Web tab ("both" shows on each). */
 export const onPlatformTab = (platform: CasePlatform, tab: 'app' | 'web'): boolean => platform === 'both' || platform === tab;
 
-export type DocKind = 'sow' | 'prd' | 'spec' | 'test-plan' | 'credentials' | 'other';
+export type DocKind = 'sow' | 'prd' | 'spec' | 'test-plan' | 'release-notes' | 'credentials' | 'other';
+export const DOC_KIND_VALUES = ['sow', 'prd', 'spec', 'test-plan', 'release-notes', 'credentials', 'other'] as const satisfies readonly DocKind[];
 
 /** Documents that describe what to build or test (a SOW, PRD, spec…): test cases can be generated from these. */
 export const isScopeDoc = (d: Pick<ProjectDoc, 'kind'>): boolean => d.kind !== 'credentials';
@@ -399,24 +456,335 @@ export interface ProjectDoc {
 
 // ─── Agent sessions ─────────────────────────────────────────────────────────
 
-export type SessionMode = 'kickoff' | 'explore' | 'generate' | 'heal' | 'chat' | 'regenerate' | 'testcases' | 'security' | 'insights' | 'retest' | 'regression';
-export type SessionStatus = 'running' | 'waiting' | 'done' | 'error' | 'stopped';
+export type SessionMode = 'kickoff' | 'explore' | 'generate' | 'heal' | 'chat' | 'regenerate' | 'testcases' | 'cleanup' | 'security' | 'insights' | 'retest' | 'regression';
+/**
+ * `queued`: a team member waiting for a free agent slot (Settings → Orchestrator limits).
+ * `interrupted`: MobPilot closed while the agent was working; a message carries it on (--resume).
+ */
+export type SessionStatus = 'running' | 'waiting' | 'done' | 'error' | 'stopped' | 'queued' | 'interrupted';
+
+/** Statuses in which an agent is busy with its work (its phone or portal is taken). */
+export const isWorkingStatus = (s: SessionStatus): boolean => s === 'running' || s === 'waiting';
+
+/** What a team member drives: one web portal (a tab key of `projectWebTabs`) or the phone app. */
+export type SessionSurface = { kind: 'web'; tab: string } | { kind: 'app' };
+
+/** A Claude Code helper (sub-agent) that an agent started, as the orchestrator saw it. */
+export interface HelperRun {
+  /** The Agent/Task tool call that started it. */
+  id: string;
+  /** Claude Code's sub-agent type, e.g. "general-purpose". */
+  type?: string;
+  description: string;
+  status: 'running' | 'done' | 'error';
+  startedAt: string;
+  endedAt?: string;
+  /** Tool calls the helper made. */
+  steps: number;
+  /** Started to run in the background while its agent carried on. */
+  background?: boolean;
+  /** Its last progress line, or what it reported at the end. */
+  summary?: string;
+}
+
+export type AgentIssueKind = 'error' | 'mcp' | 'waiting' | 'stalled' | 'tool-errors' | 'interrupted' | 'queued' | 'handoff' | 'lock' | 'helper-drove';
+
+/** A problem with an agent right now, shown in Settings → Orchestrator for review. */
+export interface AgentIssue {
+  kind: AgentIssueKind;
+  message: string;
+  at: string;
+  /** The session event it points at, when there is one. */
+  seq?: number;
+}
+
+/** What the orchestrator knows about an agent's work, kept on its session so it survives a restart. */
+export interface SessionStats {
+  lastActivityAt: string;
+  /** The last thing the agent did, e.g. "web_act · admin-panel". */
+  step?: string;
+  /** What the turns so far cost at API prices (the CLI's estimate). */
+  costUsd: number;
+  /** Turns on a model MobPilot has no price for: counted in `tokens`, not in `costUsd`. */
+  unpriced?: number;
+  tokens: TokenUsage;
+  turns: number;
+  toolCalls: number;
+  toolErrors: number;
+  /** Failed tool calls in a row up to now. */
+  errorStreak: number;
+  lastError?: string;
+  helpers: HelperRun[];
+}
 
 export interface Session {
   id: string;
   projectId: string;
   title: string;
   mode: SessionMode;
+  /** How many test cases to write. */
+  depth?: TestDepth;
   status: SessionStatus;
   deviceId?: string;
   /** 'web': an Android project tested on its web URLs only, without a device. */
   target?: 'web';
-  /** Claude CLI session id — lets a finished session be resumed with --resume. */
+  /** The conversation's id in the program that runs it (Claude Code's session, Codex's thread): a finished session carries on from it. */
   claudeSessionId?: string;
+  /** The program that runs this conversation. It changes only by a hand-over to the other program. Unset (older sessions): Claude Code. */
+  harness?: AgentHarness;
+  /** The model it runs on (empty: the program's own default). Unset (older sessions): its agent's Claude model. */
+  model?: string;
+  /** The account its conversation last ran on (Settings → Agent). Unset: this PC's sign-in. */
+  accountId?: string;
+  /**
+   * The program and model the user moved this conversation to, from its next message: a new conversation there takes
+   * over, with a summary of this one (a hand-over). Unset: it stays where it is.
+   */
+  handoverTo?: { harness: AgentHarness; model: string };
   /** The retest or regression pass this session works through. */
+  passId?: string;
+  /** A team run's lead or member: the team it belongs to (`Team.id`). */
+  parentId?: string;
+  /** In a team run: the lead (plans, starts and follows the members) or a member (tests one surface). Unset: a single agent. */
+  role?: 'lead' | 'member';
+  /** A member's phone or portal. */
+  surface?: SessionSurface;
+  stats?: SessionStats;
+  /** Problems the orchestrator sees right now. */
+  issues?: AgentIssue[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ─── Team runs ──────────────────────────────────────────────────────────────
+
+/** The phone, as a team-run surface (web portals are named by their tab key). */
+export const APP_SURFACE = 'app';
+
+export type TeamStatus = 'planning' | 'running' | 'done' | 'stopped' | 'error' | 'interrupted';
+
+export interface TeamMember {
+  sessionId: string;
+  /** A portal's tab key, or `APP_SURFACE`. */
+  surface: string;
+  /** The modules the lead gave this member. */
+  modules?: string[];
+  /** The lead's note for this member. */
+  brief?: string;
+}
+
+/**
+ * A team run: one agent per surface (each web portal, and the phone) working at the same time. A lead agent
+ * plans testing runs and starts the members; regression and retest passes start their members straight away.
+ */
+export interface Team {
+  id: string;
+  projectId: string;
+  title: string;
+  mode: SessionMode;
+  depth?: TestDepth;
+  /** The surfaces the user chose: portal tab keys and `APP_SURFACE`. */
+  surfaces: string[];
+  leadId?: string;
+  passId?: string;
+  deviceId?: string;
+  members: TeamMember[];
+  /** What the lead told every member: the approved plan, answers to its questions. */
+  shared?: string;
+  status: TeamStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type HandoffStatus = 'open' | 'taken' | 'passed' | 'failed' | 'blocked' | 'cancelled';
+export type HandoffResult = 'passed' | 'failed' | 'blocked';
+
+/** A check one team member hands to the member that tests another surface (admin approves, user sees it). */
+export interface Handoff {
+  id: string;
+  teamId: string;
+  fromSession: string;
+  fromSurface: string;
+  toSurface: string;
+  /** The member that took it. */
+  toSession?: string;
+  title: string;
+  /** What to check on the other surface and what should be seen there. */
+  check: string;
+  /** The exact data the check needs (ids, names, test-account emails). Never passwords. */
+  data?: string;
+  caseCode?: string;
+  status: HandoffStatus;
+  /** The other side's result note. */
+  note?: string;
+  bugId?: string;
+  createdAt: string;
+  takenAt?: string;
+  answeredAt?: string;
+}
+
+export const isHandoffOpen = (h: Pick<Handoff, 'status'>): boolean => h.status === 'open' || h.status === 'taken';
+
+export interface TeamSurfaceOption { key: string; name: string; kind: 'web' | 'app'; url?: string }
+
+/** What a team run can split across: the phone (mobile projects, when one is selected) and each web portal. */
+export function teamSurfaces(p: Pick<Project, 'platform' | 'startUrl' | 'webUrls'>, deviceId?: string | null): TeamSurfaceOption[] {
+  const out: TeamSurfaceOption[] = [];
+  if (p.platform !== 'web' && deviceId) out.push({ key: APP_SURFACE, name: 'Phone', kind: 'app' });
+  for (const t of projectWebTabs(p)) out.push({ key: t.key, name: t.name, kind: 'web', url: t.url });
+  return out;
+}
+
+/** A surface key in words: "Phone", or the portal's name ("Admin panel"). */
+export function surfaceName(p: Pick<Project, 'platform' | 'startUrl' | 'webUrls'>, key: string): string {
+  if (key === APP_SURFACE) return 'Phone';
+  if (key === 'web') return 'Any portal';
+  return projectWebTabs(p).find((t) => t.key === key)?.name ?? key;
+}
+
+/** The surface key of a session's surface. */
+export const sessionSurfaceKey = (s: SessionSurface): string => (s.kind === 'app' ? APP_SURFACE : s.tab);
+
+/**
+ * The surface a case runs on in a team run: its own portal, else its module's portal, else the phone for app
+ * and cross-surface (app + web) cases, else the project's only portal. 'web' is a web case no portal claims:
+ * any web member may take it.
+ */
+export function caseSurface(c: Pick<TestCase, 'module' | 'platform' | 'portal'>, p: Pick<Project, 'platform' | 'startUrl' | 'webUrls' | 'modules'>): string {
+  const tabs = projectWebTabs(p);
+  const mod = p.modules?.[c.module];
+  const portal = c.portal ?? mod?.portal;
+  if (portal && tabs.some((t) => t.key === portal)) return portal;
+  const platform = p.platform === 'web' ? 'web' : (c.platform ?? mod?.platform ?? 'app');
+  if (platform !== 'web') return APP_SURFACE;
+  return tabs.length === 1 ? tabs[0]!.key : 'web';
+}
+
+/** The portal a web bug is on: its own `portal`, else the portal that owns the address in its environment line. */
+export function bugPortal(b: Pick<Bug, 'portal' | 'environment'>, p: Pick<Project, 'platform' | 'startUrl' | 'webUrls'>): string | undefined {
+  const tabs = projectWebTabs(p);
+  if (b.portal && tabs.some((t) => t.key === b.portal)) return b.portal;
+  const url = /https?:\/\/[^\s·,)]+/i.exec(b.environment ?? '')?.[0];
+  return url ? ownerTab(url, tabs)?.key : tabs.length === 1 ? tabs[0]!.key : undefined;
+}
+
+/** The surface of a bug in a team run: the phone for app bugs, else its portal ('web' when none is known). */
+export function bugTeamSurface(b: Pick<Bug, 'portal' | 'environment' | 'surface' | 'title'>, p: Pick<Project, 'platform' | 'startUrl' | 'webUrls'>): string {
+  if (bugSurface(b, p) === 'app') return APP_SURFACE;
+  return bugPortal(b, p) ?? 'web';
+}
+
+/** The surface of one place of a common bug. */
+export function placeTeamSurface(b: Pick<Bug, 'portal' | 'environment' | 'surface' | 'title'>, place: Pick<BugPlace, 'portal' | 'environment'>, p: Pick<Project, 'platform' | 'startUrl' | 'webUrls'>): string {
+  if (bugSurface(b, p) === 'app') return APP_SURFACE;
+  return bugPortal({ portal: place.portal, environment: place.environment ?? '' }, p) ?? 'web';
+}
+
+/** Every surface a bug is on: one, or one per portal of a common bug's places. */
+export function bugTeamSurfaces(b: Pick<Bug, 'portal' | 'environment' | 'surface' | 'title' | 'places'>, p: Pick<Project, 'platform' | 'startUrl' | 'webUrls'>): string[] {
+  if (!isCommonBug(b)) return [bugTeamSurface(b, p)];
+  return [...new Set(b.places!.map((x) => placeTeamSurface(b, x, p)))];
+}
+
+// ─── Orchestrator settings ──────────────────────────────────────────────────
+
+export interface OrchestratorSettings {
+  /** Agents working at once, across every project. */
+  maxAgents: number;
+  /** Agents working at once in one project. */
+  maxPerProject: number;
+  /** "Test portals in parallel" starts switched on for projects with two or more surfaces. */
+  parallelByDefault: boolean;
+  /** An agent with no activity for this many minutes is flagged as stuck. */
+  stalledMinutes: number;
+}
+
+export const ORCHESTRATOR_DEFAULTS: OrchestratorSettings = { maxAgents: 6, maxPerProject: 4, parallelByDefault: true, stalledMinutes: 10 };
+export const ORCHESTRATOR_BOUNDS = { maxAgents: { min: 1, max: 12 }, maxPerProject: { min: 1, max: 8 }, stalledMinutes: { min: 2, max: 120 } } as const;
+
+/** The orchestrator settings with the defaults filled in. */
+export function orchestratorSettings(s?: Pick<AppSettings, 'orchestrator'> | null): OrchestratorSettings {
+  return { ...ORCHESTRATOR_DEFAULTS, ...(s?.orchestrator ?? {}) };
+}
+
+// ─── Orchestrator tree (Settings → Orchestrator) ────────────────────────────
+
+export type OrchestratorView = 'working' | 'attention' | 'recent';
+
+/** One agent (a session) in the orchestrator tree. */
+export interface AgentNode {
+  kind: 'agent';
+  id: string;
+  projectId: string;
+  title: string;
+  mode: SessionMode;
+  role?: 'lead' | 'member';
+  /** A member's phone or portal, in words too. */
+  surface?: { key: string; name: string };
+  status: SessionStatus;
+  /** The agent's process is alive (it may be between turns). */
+  live: boolean;
+  deviceId?: string;
+  passId?: string;
+  teamId?: string;
+  /** What runs it (Claude Code unless it says Codex) and its model. */
+  harness?: AgentHarness;
+  model?: string;
+  /** The name of the account it runs on (Settings → Agent); unset for sessions from before accounts. */
+  account?: string;
+  createdAt: string;
+  updatedAt: string;
+  stats?: SessionStats;
+  issues: AgentIssue[];
+}
+
+export interface HandoffCounts { open: number; passed: number; failed: number; blocked: number }
+
+/** A team run in the orchestrator tree: its lead (if it has one) and one member per surface. */
+export interface TeamNode {
+  kind: 'team';
+  id: string;
+  projectId: string;
+  title: string;
+  mode: SessionMode;
+  status: TeamStatus;
+  surfaces: { key: string; name: string }[];
   passId?: string;
   createdAt: string;
   updatedAt: string;
+  lastActivityAt: string;
+  /** The lead's and the members' cost so far. */
+  costUsd: number;
+  /** Its agents' turns without a known price: not in `costUsd`. */
+  unpriced?: number;
+  handoffs: HandoffCounts;
+  /** Problems across the lead and the members. */
+  issues: number;
+  children: AgentNode[];
+}
+
+export type OrchestratorNode = AgentNode | TeamNode;
+
+export interface OrchestratorProject { id: string; name: string; insights?: boolean; nodes: OrchestratorNode[] }
+
+export interface OrchestratorTree {
+  limits: OrchestratorSettings;
+  counts: { working: number; waiting: number; problems: number; queued: number };
+  projects: OrchestratorProject[];
+}
+
+/** A failed step of an agent, for review: an error, or a tool call that failed. */
+export interface AgentProblemEvent { seq: number; at: string; kind: 'error' | 'tool'; tool?: string; message: string }
+
+/** Settings → Orchestrator's review pane for one agent. */
+export interface AgentDetails {
+  node: AgentNode;
+  team?: TeamNode;
+  problems: AgentProblemEvent[];
+  /** A team member's hand-offs (sent and received), or every hand-off of a lead's team. */
+  handoffs: Handoff[];
+  /** The question the agent is waiting on, in a few words. */
+  question?: string;
 }
 
 export interface QuestionOption {
@@ -468,6 +836,24 @@ export function composeBugTitle(module: string | undefined, platform: string, en
   return [module?.trim(), platform, env, s].filter(Boolean).join(' – ');
 }
 
+/** A bug title's parts: "Module – Platform – Environment – what is wrong" (or "[Module] what is wrong"). */
+export function bugTitleParts(title: string): { module?: string; platform?: string; env?: string; summary: string } {
+  const m = /^(?:(.*?) – )?(Mobile|Web) – (Dev|UAT|Prod) – (.+)$/s.exec(title.trim());
+  if (m) return { ...(m[1] ? { module: m[1] } : {}), platform: m[2]!, env: m[3]!, summary: m[4]!.trim() };
+  const b = /^\[([^\]]{1,60})\]\s*(.+)$/s.exec(title.trim());
+  return b ? { module: b[1]!.trim(), summary: b[2]!.trim() } : { summary: title.trim() };
+}
+
+/** What stands in place of the module in the title of a bug found in two or more places. */
+export const COMMON_BUG = 'Common bug';
+
+/** "Common bug – Web – Dev – Placeholder text is cropped": the title of a bug found in several places. */
+export function commonBugTitle(title: string, platform: string, env: string, summary?: string): string {
+  const t = bugTitleParts(title);
+  const what = summary?.trim() ? bugTitleParts(summary).summary : t.summary;
+  return [COMMON_BUG, t.platform ?? platform, t.env ?? env, what].join(' – ');
+}
+
 /** A bug the agent found, shown to the user for review before it is saved. */
 export interface BugDraft {
   title: string;
@@ -499,6 +885,14 @@ export interface BugDraft {
   deviceId?: string;
   /** Android projects with a web panel: which screen the bug is on. */
   surface?: Surface;
+  /** A web bug: the portal it was captured on (a tab key). */
+  portal?: string;
+  /** The environment line worked out when the evidence was captured (the portal's page, not the one in front later). */
+  environment?: string;
+  /** The same problem as a bug already saved: this finding becomes another place of it instead of a new bug. */
+  sameAs?: { bugId: string; title: string; /** Places it has with this one. */ places: number };
+  /** With `sameAs`: a title that fits every place, when the bug's own names only one. */
+  commonTitle?: string;
 }
 
 export const BUG_ACTIONS = { save: 'Save bug', discard: 'Not a bug', stop: 'Save & stop testing' } as const;
@@ -506,9 +900,13 @@ export const BUG_ACTIONS = { save: 'Save bug', discard: 'Not a bug', stop: 'Save
 export interface AgentQuestion {
   id: string;
   sessionId: string;
-  kind: 'question' | 'approval' | 'bug';
+  kind: 'question' | 'approval' | 'bug' | 'cases' | 'cleanup';
   /** For kind "bug": the finding under review. */
   bug?: BugDraft;
+  /** For kind "cases": the test cases the agent wants to write. */
+  cases?: CasePlan;
+  /** For kind "cleanup": the test cases the agent suggests to remove. */
+  cleanup?: CleanupPlan;
   header?: string;
   question: string;
   /** Markdown body shown with an approval request (e.g. the proposed test plan). */
@@ -525,8 +923,12 @@ export interface QuestionAnswer {
   text?: string;
   /** For approvals: true = approved. */
   approved?: boolean;
+  /** For "cases" and "cleanup": the ids the user took off the list. */
+  removed?: string[];
   /** For bug reviews: the saved bug's id. */
   bugId?: string;
+  /** For bug reviews: the finding was added to a common bug, which now has this many places. */
+  places?: number;
   answeredAt: string;
 }
 
@@ -543,22 +945,81 @@ export interface TodoItem {
  */
 export interface ToolImage { mimeType: string; data?: string; file?: string }
 
+/** Tokens the agent used. `cacheRead` is context the model read again from the prompt cache, `cacheWrite` context it added to it. */
+export interface TokenUsage { input: number; output: number; cacheRead: number; cacheWrite: number }
+
+/** Every token in `t`, cached context included. */
+export function totalTokens(t: TokenUsage): number {
+  return t.input + t.output + t.cacheRead + t.cacheWrite;
+}
+
+/** On the steps of a Claude Code helper (sub-agent): the Agent/Task tool call that started it. */
+export interface HelperStep { parentToolUseId?: string }
+
+/** Claude Code's tool that starts a helper (sub-agent): "Agent" in current CLIs, "Task" in older ones. */
+export const HELPER_TOOLS: readonly string[] = ['Agent', 'Task'];
+
 /** Event as persisted for a session and streamed to the renderer. */
 export type AgentEvent =
   /** `mcpServers`: each MCP server's connection status as the CLI reports it (connected, failed, pending…). */
   | { kind: 'init'; claudeSessionId: string; model?: string; tools?: string[]; mcpServers?: { name: string; status: string }[] }
-  | { kind: 'text'; text: string; messageId?: string }
-  | { kind: 'text_delta'; text: string; messageId?: string }
-  | { kind: 'thinking'; text: string }
-  | { kind: 'tool_use'; toolUseId: string; toolName: string; input: unknown }
-  | { kind: 'tool_result'; toolUseId: string; isError: boolean; text: string; images?: ToolImage[] }
-  | { kind: 'todos'; todos: TodoItem[] }
+  | ({ kind: 'text'; text: string; messageId?: string } & HelperStep)
+  | ({ kind: 'text_delta'; text: string; messageId?: string } & HelperStep)
+  | ({ kind: 'thinking'; text: string } & HelperStep)
+  | ({ kind: 'tool_use'; toolUseId: string; toolName: string; input: unknown } & HelperStep)
+  | ({ kind: 'tool_result'; toolUseId: string; isError: boolean; text: string; images?: ToolImage[] } & HelperStep)
+  | ({ kind: 'todos'; todos: TodoItem[] } & HelperStep)
+  /**
+   * A Claude Code helper (sub-agent) started, moved on or ended. `id` is the Agent/Task tool call that started
+   * it; `summary` is its last progress line or its result's first line.
+   */
+  | { kind: 'helper'; id: string; status: 'running' | 'done' | 'error'; type?: string; description?: string; background?: boolean; summary?: string }
+  /** A hand-off between team members, in both members' timelines (sent, taken, answered). */
+  | { kind: 'handoff'; handoff: Handoff }
   | { kind: 'question'; question: AgentQuestion }
   | { kind: 'answer'; questionId: string; answer: QuestionAnswer }
   | { kind: 'user'; text: string }
-  | { kind: 'result'; isError: boolean; summary: string; costUsd?: number; durationMs?: number }
+  | {
+    kind: 'result'; isError: boolean; summary: string;
+    /** The Claude CLI's running cost total for its process: it grows over the turns of one process, so it is not this turn's cost. */
+    costUsd?: number;
+    durationMs?: number;
+    /** What this turn cost, estimated by the CLI at API prices: the growth of `costUsd` since the process's previous turn. */
+    turnCostUsd?: number;
+    /** The tokens this turn used, the CLI's own side calls included. */
+    tokens?: TokenUsage;
+    /** The CLI's running token totals for its process. Only between the stream parser and the session, which turns them into `tokens`; never stored. */
+    processTokens?: TokenUsage;
+    /** The model's context window as the program counts it (Codex reports it), in tokens. */
+    contextWindow?: number;
+    /** The turn failed because the conversation no longer fits the model's context window. */
+    tooLong?: true;
+  }
   | { kind: 'status'; status: SessionStatus }
+  /**
+   * The conversation moved to another account (`to`), or stopped because none was free. Account names only, never
+   * an email. `resetsAt`: when `from` resets, or with no `to`, the first account that does.
+   */
+  | { kind: 'account'; from?: string; to?: string; why: 'limit' | 'signed-out' | 'removed'; resetsAt?: string; what?: string }
+  /**
+   * The account can't go on: it reached its limit, or (`signedOut`) its sign-in or key no longer works. Only between
+   * the program and the session, which moves the conversation to the next account; never stored.
+   */
+  | { kind: 'limit'; resetsAt?: string; what?: string; signedOut?: true }
+  /**
+   * How much of its limits the account has used, as the program reports it while it works (Claude Code's rate-limit
+   * windows, Codex's rate limits). Only between the program and the session, which tells the accounts; never stored.
+   */
+  | { kind: 'usage'; usage: AccountUsage[] }
   | { kind: 'error'; message: string }
+  /**
+   * The conversation moved to another program or model in a new conversation that got a summary of this one
+   * (`tokens` long) and the whole of it as a file. `pending`: the old model is writing its own hand-over note first.
+   * `brief`: which summary of this session it got, for `GET …/handovers/:n`.
+   */
+  | { kind: 'handover'; from: { harness: AgentHarness; model: string }; to: { harness: AgentHarness; model: string }; why: 'chosen' | 'limit' | 'too-long'; pending?: true; tokens?: number; note?: true; brief?: number }
+  /** The program shrank the conversation to fit the model's context window (by itself, or when MobPilot asked). Tokens before and after, when it says. */
+  | { kind: 'compacted'; before?: number; after?: number; auto?: true }
   | { kind: 'entity'; entity: 'testcase' | 'bug' | 'script' | 'run' | 'artifact'; id: string };
 
 export type StoredEvent = AgentEvent & { seq: number; ts: string };
@@ -582,22 +1043,18 @@ export interface ModuleCoverage {
   module: string;
   total: number;
   byType: Partial<Record<TestCaseType, number>>;
-  /** Categories with no case yet in this module. */
-  missing: TestCaseType[];
 }
 
 /** Test cases counted per module and type (modules sorted by name). */
 export function testCaseCoverage(cases: Pick<TestCase, 'module' | 'type'>[]): ModuleCoverage[] {
   const by = new Map<string, ModuleCoverage>();
   for (const c of cases) {
-    const m = by.get(c.module) ?? { module: c.module, total: 0, byType: {}, missing: [] };
+    const m = by.get(c.module) ?? { module: c.module, total: 0, byType: {} };
     m.total += 1;
     m.byType[c.type] = (m.byType[c.type] ?? 0) + 1;
     by.set(c.module, m);
   }
-  return [...by.values()]
-    .map((m) => ({ ...m, missing: TEST_CASE_TYPES.filter((t) => !m.byType[t]) }))
-    .sort((a, b) => a.module.localeCompare(b.module));
+  return [...by.values()].sort((a, b) => a.module.localeCompare(b.module));
 }
 
 export interface TestCase {
@@ -616,6 +1073,8 @@ export interface TestCase {
   steps: string[];
   expected: string;
   status: TestCaseStatus;
+  /** Why it is blocked (status "blocked" only). */
+  blockedReason?: BlockedReason;
   /** Free-form result note set after execution. */
   actual?: string;
   /** The feature or action inside the module, e.g. "Email registration" in Registration & sign-in. */
@@ -624,6 +1083,8 @@ export interface TestCase {
   role?: string;
   /** Only when this case runs somewhere else than its module (e.g. a global or cross-surface case). */
   platform?: CasePlatform;
+  /** Only when this case runs on another web portal than its module's: the portal's tab key, e.g. "admin-panel". */
+  portal?: string;
   /** Phase of the scope of work the feature belongs to, e.g. "Phase 1". */
   phase?: string;
   /** Delivery the case is executed in, when phases ship together, e.g. "Phase 3+4". */
@@ -642,9 +1103,9 @@ export interface TestCase {
 export const TESTCASE_OPTIONAL_TEXT = ['testData', 'submodule', 'role', 'phase', 'release', 'sowRef', 'notes'] as const;
 
 /** Fields a tester follows: when one of these changes, an earlier result no longer applies to the case. */
-export const TESTCASE_RESULT_FIELDS = ['title', 'preconditions', 'testData', 'steps', 'expected', 'platform'] as const;
+export const TESTCASE_RESULT_FIELDS = ['title', 'preconditions', 'testData', 'steps', 'expected', 'platform', 'portal'] as const;
 /** Everything that makes up a case's content (what a regeneration can change). */
-export const TESTCASE_CONTENT_FIELDS = ['title', 'module', 'submodule', 'role', 'platform', 'phase', 'release', 'sowRef', 'basis', 'type', 'priority', 'preconditions', 'testData', 'steps', 'expected', 'notes'] as const;
+export const TESTCASE_CONTENT_FIELDS = ['title', 'module', 'submodule', 'role', 'platform', 'portal', 'phase', 'release', 'sowRef', 'basis', 'type', 'priority', 'preconditions', 'testData', 'steps', 'expected', 'notes'] as const;
 export type TestCaseContentField = (typeof TESTCASE_CONTENT_FIELDS)[number];
 
 const sameValue = (a: unknown, b: unknown): boolean =>
@@ -673,6 +1134,8 @@ export interface TestCaseRegeneration {
   sessionId: string;
   /** Only this module; all modules when unset. */
   module?: string;
+  /** "cleanup": the agent suggested cases to remove and the user chose; `snapshot` holds the removed ones. Unset: a regeneration. */
+  kind?: 'cleanup';
   /** What the user said changed, passed to the agent. */
   instructions?: string;
   state: RegenerationState;
@@ -687,6 +1150,8 @@ export interface RegenerationDiff {
   added: TestCase[];
   /** The old cases deleted when it started; restore brings them back. */
   deleted: TestCase[];
+  /** A clean-up: the cases others were merged into, as they read now. */
+  changed?: TestCase[];
 }
 
 export interface RegenerationView {
@@ -696,6 +1161,33 @@ export interface RegenerationView {
 }
 
 export type BugStatus = 'open' | 'filed' | 'closed';
+
+export interface BugTicket { system: 'clickup' | 'jira'; id: string; url: string; /** Places the bug had when it was filed. */ places?: number }
+
+/** One place of a common bug: a screen or feature where the same problem shows, with its own evidence. */
+export interface BugPlace {
+  id: string;
+  /** Screen or feature, as the app names it. */
+  module?: string;
+  /** What this place shows, e.g. which field is affected. */
+  note?: string;
+  /** Web: the portal it is on (a tab key). */
+  portal?: string;
+  testCaseCode?: string;
+  /** Artifact ids; the annotated screenshot comes first. */
+  attachments: string[];
+  regions?: BugRegion[];
+  environment?: string;
+  sessionId?: string;
+  /** The id of the bug this place was before it was merged, so the merge can be undone. */
+  fromBug?: string;
+  /** The ticket that bug already had. */
+  external?: BugTicket;
+  /** When the problem was found here. */
+  foundAt: string;
+  /** When it joined this bug: a pass started earlier did not have to retest it. */
+  addedAt: string;
+}
 
 export interface Bug {
   id: string;
@@ -727,9 +1219,15 @@ export interface Bug {
   /** Artifact ids (screenshots, videos, logs); the annotated screenshot comes first. */
   attachments: string[];
   status: BugStatus;
-  external?: { system: 'clickup' | 'jira'; id: string; url: string };
+  external?: BugTicket;
+  /** The same problem in several places (a "Common bug"): every place, the first one where it was found first. */
+  places?: BugPlace[];
+  /** The bugs merged into this one as they were (and its own copy), so a merge can be undone. */
+  mergedFrom?: Bug[];
   /** Android project with a web side: the screen the bug is on. Older bugs: see `bugSurface`. */
   surface?: Surface;
+  /** A web bug: the portal it is on (a tab key, e.g. "admin-panel"). Older bugs: see `bugPortal`. */
+  portal?: string;
   /** Every retest after a fix, oldest first. */
   retests?: BugRetest[];
   createdAt: string;
@@ -746,6 +1244,8 @@ export interface BugRetest {
   sessionId: string;
   /** The retest or regression pass it was part of. */
   passId?: string;
+  /** A common bug: the place that was retested (missing = its first place). */
+  placeId?: string;
   result: BugRetestResult;
   /** What the agent saw: what is fixed, what still fails, or why it could not be checked. */
   note: string;
@@ -767,6 +1267,29 @@ export const minRetestAttempts = (b: Pick<Bug, 'reproducibility'>): number => MI
 /** The status a reopened bug goes back to: "filed" while it still has its Jira/ClickUp ticket. */
 export const reopenStatus = (b: Pick<Bug, 'external'>): BugStatus => (b.external ? 'filed' : 'open');
 
+/** Found in two or more places: shown as a "Common bug" with the list of its places. */
+export const isCommonBug = (b: Pick<Bug, 'places'>): boolean => (b.places?.length ?? 0) > 1;
+
+/** The test cases a bug belongs to: its own and those of its places. */
+export const bugCaseCodes = (b: Pick<Bug, 'testCaseCode' | 'places'>): string[] =>
+  [...new Set([b.testCaseCode, ...(b.places ?? []).map((x) => x.testCaseCode)].filter((x): x is string => !!x))];
+
+/** "Admin panel: Add produce", "Add produce": a place of a common bug in words. */
+export function placeLabel(place: Pick<BugPlace, 'module' | 'portal'>, p?: Pick<Project, 'platform' | 'startUrl' | 'webUrls'>): string {
+  const tabs = p ? projectWebTabs(p) : [];
+  const portal = tabs.length > 1 && place.portal ? tabs.find((t) => t.key === place.portal)?.name : undefined;
+  return [portal, place.module].filter(Boolean).join(': ') || 'Screen not named';
+}
+
+/** The bugs that were merged into others: deleted from the list, but older reports still point at them. */
+export const mergedBugs = (bugs: Pick<Bug, 'id' | 'mergedFrom'>[]): Bug[] =>
+  bugs.flatMap((b) => (b.mergedFrom ?? []).flatMap((x) => (x.id === b.id ? mergedBugs([x]) : [x, ...mergedBugs([x])])));
+
+/** A bug by id, also one that was merged: then the common bug it is now part of. */
+export function findBug<B extends Pick<Bug, 'id' | 'mergedFrom'>>(bugs: B[], id: string): B | undefined {
+  return bugs.find((b) => b.id === id) ?? bugs.find((b) => mergedBugs([b]).some((x) => x.id === id));
+}
+
 /** The most recent retest of a bug, if any. */
 export const lastRetest = (b: Pick<Bug, 'retests'>): BugRetest | undefined => b.retests?.[b.retests.length - 1];
 
@@ -787,6 +1310,8 @@ export interface Script {
   entry: string;
   /** Test-case codes this script covers. */
   covers: string[];
+  /** Playwright: the web portal it tests (a tab key); its run starts there. Unset: the project's first URL. */
+  portal?: string;
   version: number;
   createdAt: string;
   updatedAt: string;
@@ -846,6 +1371,8 @@ export interface PassScope {
   retestBugs: boolean;
   /** Run the automation scripts before the cases. */
   runScripts: boolean;
+  /** Only the cases that were blocked when the pass started ("Run blocked again"). */
+  onlyBlocked?: boolean;
   /** 'web': an Android project tested on its web side only, without a device. */
   target?: 'web';
 }
@@ -859,6 +1386,8 @@ export interface PassItem {
   platform: CasePlatform;
   /** The case's status when the pass started: a case that passed before and fails now is a regression. */
   baseline: TestCaseStatus;
+  /** A team pass: the surface whose member runs it (`caseSurface`); 'web' = any web member. */
+  surface?: string;
   /** Why the pass leaves this case out (it needs a device, it is a draft…); unset for the cases it runs. */
   excluded?: string;
 }
@@ -867,6 +1396,7 @@ export interface PassItem {
 export interface PassCaseResult {
   code: string;
   status: PassCaseStatus;
+  blockedReason?: BlockedReason;
   actual?: string;
   at: string;
   /** The agent executing the case, or an automation script run. */
@@ -890,7 +1420,10 @@ export interface PassCaseCounts {
 export interface TestPass {
   id: string;
   projectId: string;
+  /** The agent working through the pass; in a team pass, its first member (see `teamId`). */
   sessionId: string;
+  /** A team pass: one agent per surface, each working through its own share. */
+  teamId?: string;
   kind: PassKind;
   scope: PassScope;
   /** Bugs to retest, in order. */
@@ -989,15 +1522,45 @@ export function passModules(items: PassItem[], results: Map<string, PassCaseResu
   return [...by.values()].sort((a, b) => a.module.localeCompare(b.module));
 }
 
-/** The retest of a bug that belongs to a pass (its latest one, when it was retested twice). */
-export function passRetest(b: Pick<Bug, 'retests'>, pass: Pick<TestPass, 'id'>): BugRetest | undefined {
+/** The latest retest of one place of a bug in a pass. */
+export function placeRetest(b: Pick<Bug, 'retests' | 'places'>, placeId: string, pass: Pick<TestPass, 'id'>): BugRetest | undefined {
+  const first = b.places?.[0]?.id;
   const list = b.retests ?? [];
+  for (let i = list.length - 1; i >= 0; i--) if (list[i]!.passId === pass.id && (list[i]!.placeId ?? first) === placeId) return list[i];
+  return undefined;
+}
+
+type PassTime = Pick<TestPass, 'id'> & Partial<Pick<TestPass, 'createdAt'>>;
+
+/** The places of a common bug a pass has to retest: not those that joined it after the pass started, unless the pass retested them since. */
+const passPlaces = (b: Pick<Bug, 'retests' | 'places'>, pass: PassTime): BugPlace[] =>
+  (b.places ?? []).filter((x) => !pass.createdAt || x.addedAt <= pass.createdAt || (placeRetest(b, x.id, pass)?.at ?? '') >= x.addedAt);
+
+/** The places of a common bug with no retest in this pass yet. */
+export const placesLeft = (b: Pick<Bug, 'retests' | 'places'>, pass: PassTime): BugPlace[] =>
+  (isCommonBug(b) ? passPlaces(b, pass).filter((x) => !placeRetest(b, x.id, pass)) : []);
+
+/**
+ * The retest of a bug that belongs to a pass (its latest one, when it was retested twice). A common bug is still
+ * failing as soon as one of its places is, and fixed only when every place is; until then it has no outcome.
+ */
+export function passRetest(b: Pick<Bug, 'retests' | 'places'>, pass: PassTime): BugRetest | undefined {
+  const list = b.retests ?? [];
+  if (isCommonBug(b)) {
+    const places = passPlaces(b, pass);
+    const latest = places.map((x) => placeRetest(b, x.id, pass));
+    const failing = latest.find((r) => r?.result === 'still-failing');
+    if (failing) return failing;
+    if (!latest.length || latest.some((r) => !r)) return undefined;
+    return latest.find((r) => r!.result === 'blocked') ?? latest.reduce((a, r) => (r!.at > a!.at ? r : a));
+  }
   for (let i = list.length - 1; i >= 0; i--) if (list[i]!.passId === pass.id) return list[i];
   return undefined;
 }
 
-/** Bug outcomes of a pass, read from the bugs' retest history. */
-export function passBugCounts(pass: Pick<TestPass, 'id' | 'sessionId' | 'bugIds'>, bugs: Pick<Bug, 'id' | 'sessionId' | 'retests'>[]): PassBugCounts {
+/** Bug outcomes of a pass, read from the bugs' retest history. Bugs merged since then still count. */
+export function passBugCounts(pass: Pick<TestPass, 'id' | 'sessionId' | 'bugIds'> & Partial<Pick<TestPass, 'createdAt'>>, list: Pick<Bug, 'id' | 'sessionId' | 'retests' | 'places' | 'mergedFrom'>[]): PassBugCounts {
+  const bugs = [...list, ...mergedBugs(list)];
   const byId = new Map(bugs.map((b) => [b.id, b]));
   const out: PassBugCounts = { total: pass.bugIds.length, fixed: 0, stillFailing: 0, blocked: 0, notRetested: 0, reported: 0 };
   for (const id of pass.bugIds) {
@@ -1069,13 +1632,17 @@ export interface DoctorCheck {
 
 export interface AppSettings {
   claudeBin?: string;
+  /** OpenAI's Codex CLI; empty = found automatically. */
+  codexBin?: string;
   androidHome?: string;
   /** go-ios binary for iPhones; empty = the copy bundled with MobPilot, then PATH. */
   goIosPath?: string;
   /** Bundle ID WebDriverAgent was signed with; empty = Appium's default (com.facebook.WebDriverAgentRunner.xctrunner). */
   wdaBundleId?: string;
-  /** Claude model alias passed with --model; empty = CLI default. */
+  /** The one Claude model earlier versions had for every agent: still used by the agents not in `agents`. */
   agentModel?: string;
+  /** What each agent runs on, for the agents the user chose a model for (see `agentChoice`). */
+  agents?: Partial<Record<AgentId, AgentChoice>>;
   /** What drives Android phones: agent-device (default) or MobPilot's own adb commands. */
   phoneDriver?: 'agent-device' | 'adb';
   /** What drives the live web page: agent-browser (default) or Playwright. */
@@ -1088,6 +1655,8 @@ export interface AppSettings {
   jira?: { baseUrl: string; email: string; projectKey: string; issueType: string; hasToken: boolean };
   /** Voice input: with a Groq API key the mic uses Groq's hosted Whisper; without one, Whisper on this PC. */
   voice?: { hasGroqKey: boolean };
+  /** Agent limits and team-run defaults (Settings → Orchestrator); see `orchestratorSettings`. */
+  orchestrator?: Partial<OrchestratorSettings>;
 }
 
 export interface WebhookSubscription {
@@ -1120,36 +1689,15 @@ export const LIMITS = {
   steps: 200,
   sessionGoal: 100_000,
   message: 100_000,
+  handoffTitle: 200,
+  handoffText: 4_000,
+  teamBrief: 20_000,
   scriptName: 120,
   docBytes: 40 * 1024 * 1024,
 } as const;
 
 /** Document types the agent can read (PDF/images natively, DOCX/HTML via text extraction). */
 export const DOC_EXTENSIONS = ['.pdf', '.docx', '.md', '.markdown', '.txt', '.html', '.htm', '.csv', '.json', '.png', '.jpg', '.jpeg', '.webp'] as const;
-
-// ─── Environment-vs-product error classification ────────────────────────────
-
-const ENVIRONMENT_PATTERNS: RegExp[] = [
-  /appium/i, /uiautomator2?/i, /\badb\b/i, /webdriver(io)?\b.*(session|connect)/i, /session not created/i,
-  /could not (start|create|find) .*session/i, /ECONNREFUSED|ECONNRESET|EADDRINUSE|ENOENT|ETIMEDOUT/,
-  /device (is )?(offline|not found|unauthorized|disconnected)/i, /no (android )?device/i,
-  /instrumentation/i, /JAVA_HOME|ANDROID_HOME|ANDROID_SDK_ROOT/, /\bsdk\b.*not found/i,
-  /compile error|SyntaxError|TypeError: .* is not a function|ReferenceError|Cannot find module/i,
-  /spec failed to load|registered no tests|no tests found/i, /browserType\.launch|Executable doesn't exist|playwright install/i,
-  /claude cli|not logged in|mcp server|mobpilot (api|token)/i, /run timed out|harness/i, /socket hang up/i,
-  // The drivers and the agent's own refs: an old or unknown ref is the agent's mistake, like a wrong locator.
-  /agent-device|agent-browser|SESSION_NOT_FOUND/i, /Unknown ref:|from a document that is no longer loaded|screen may have changed since get_ui_tree|No screen read yet/i,
-];
-
-/**
- * True when an error text describes the test environment/tooling (Appium,
- * ADB, device, runtime, script compilation) rather than the app under test.
- * Such failures must never become bugs; their test cases are "blocked".
- */
-export function isEnvironmentError(text: string | undefined | null): boolean {
-  if (!text) return false;
-  return ENVIRONMENT_PATTERNS.some((re) => re.test(text));
-}
 
 /** Live action performed on a device/page by the agent or a script, for the mirror overlay. */
 export interface ActionEvent {
@@ -1165,6 +1713,8 @@ export interface ActionEvent {
   /** Human label, e.g. 'Tap "Sign in"' or 'Type "qa@example.com"'. */
   label?: string;
   source: 'agent' | 'user' | 'script';
+  /** The browser tab of a web action (see `projectWebTabs`). */
+  tab?: string;
 }
 
 /** Screen recording in progress on a device or the live browser. */
@@ -1173,6 +1723,35 @@ export interface RecordingState {
   startedAt?: string;
   /** Hard stop (Android screenrecord caps at 3 minutes). */
   maxSeconds: number;
+  /** It ended; its video is being copied into the project. */
+  saving?: boolean;
+  /** An ended recording is not in the project yet (it is still on the phone), and why. */
+  unsaved?: string;
+}
+
+/**
+ * What ended a recording nobody stopped: its agent stopped working, the 3-minute limit, the phone, the browser was
+ * closed, or MobPilot was. `later`: it ended before, and its video was copied from the phone only now.
+ */
+export type RecordingEnd = 'agent' | 'limit' | 'phone' | 'browser' | 'closed' | 'later';
+
+/** A change of a recording, as the app hears it. */
+export interface RecordingEvent {
+  type: 'recording.changed';
+  timestamp: string;
+  /** The phone, or the web project. */
+  target: string;
+  targetKind: 'device' | 'web';
+  /** The web portal. */
+  tab?: string;
+  projectId: string;
+  recording: boolean;
+  saving?: boolean;
+  /** Its video, once saved; `end` when nobody stopped it. */
+  artifactId?: string;
+  end?: RecordingEnd;
+  /** Why its video could not be saved. */
+  error?: string;
 }
 
 // ─── Build audit (pre-test static analysis of the app build) ──────────────
@@ -1479,3 +2058,16 @@ export const insightClassLabel = (c: string): string => {
 export { wrapUntrusted, UNTRUSTED_RULE } from './untrusted';
 export { redactSecrets, redactUrl } from './redact';
 export { IPHONES, iphoneByName, iphoneByType, type IphoneCutout, type IphoneFront, type IphoneModel } from './iphones';
+export { AGENT_HARNESSES, AGENT_MODELS, AGENT_MODEL_PATTERN, CODEX_MODELS, HARNESS_NAME, agentModelById, agentModelLabel, agentModelPrice, modelHarness, tokensCost, type AgentHarness, type AgentModel } from './agent-models';
+export * from './agents';
+export * from './handover';
+export * from './accounts';
+export * from './layout';
+export * from './bug-similarity';
+export * from './case-plan';
+export * from './blocked';
+import type { AccountUsage } from './accounts';
+import type { AgentHarness } from './agent-models';
+import type { AgentChoice, AgentId } from './agents';
+import type { BlockedReason } from './blocked';
+import type { CasePlan, CleanupPlan, TestDepth } from './case-plan';

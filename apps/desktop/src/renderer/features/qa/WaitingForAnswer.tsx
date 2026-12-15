@@ -29,7 +29,8 @@ export function WaitingForAnswer({ project, session, work }: {
 
   const later = (): void => setDismissed((d) => new Set(d).add(q.id));
   const answer = (): void => { later(); go('studio', { sessionId: session.id }); };
-  const asks = q.kind === 'approval' ? 'asks you to approve' : q.kind === 'bug' ? 'wants you to review a bug' : 'asks';
+  const asks = q.kind === 'approval' ? 'asks you to approve' : q.kind === 'bug' ? 'wants you to review a bug'
+    : q.kind === 'cases' ? 'shows you the test cases it wants to write' : q.kind === 'cleanup' ? 'shows you the test cases it would remove' : 'asks';
 
   return (
     <Dialog open onClose={later} width={680} title="Waiting for your response in Studio"

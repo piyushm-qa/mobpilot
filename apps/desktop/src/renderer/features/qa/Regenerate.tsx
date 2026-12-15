@@ -1,22 +1,21 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, CheckCircle2, FileText, Loader2, MessageCircleQuestion, RefreshCw, RotateCcw, Sparkles, Square } from 'lucide-react';
-import { type Project, type ProjectDoc, type RegenerationView, type TestCase } from '@mobpilot/shared';
+import { DEFAULT_DEPTH, type Project, type ProjectDoc, type RegenerationView, type TestCase, type TestDepth } from '@mobpilot/shared';
 import { post } from '../../lib/api';
 import { keys, type GenerationView } from '../../lib/data';
 import { cx } from '../../lib/format';
 import { invalidate } from '../../lib/query';
 import { useApp } from '../../store/app';
 import { Badge, Button, Dialog, ErrorNote, Field, Select, Textarea, confirmDialog, toast } from '../../ui';
-
-const refresh = (pid: string): void => {
-  invalidate(keys.regeneration(pid)); invalidate(keys.testCases(pid)); invalidate(keys.summary(pid)); invalidate(keys.sessions(pid));
-};
+import { DepthField } from './DepthField';
+import { refreshRegeneration as refresh } from './refresh';
 
 /** Step 1: choose what to regenerate and say what changed. */
 export function RegenerateDialog({ project, cases, open, onClose }: { project: Project; cases: TestCase[]; open: boolean; onClose: () => void }) {
   const deviceId = useApp((s) => s.deviceId);
   const [module, setModule] = useState('');
   const [instructions, setInstructions] = useState('');
+  const [depth, setDepth] = useState<TestDepth>(DEFAULT_DEPTH);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const modules = useMemo(() => {
@@ -33,10 +32,11 @@ export function RegenerateDialog({ project, cases, open, onClose }: { project: P
       await post(`/projects/${project.id}/testcases/regenerate`, {
         module: module || undefined,
         instructions: instructions.trim() || undefined,
+        depth,
         deviceId: project.platform === 'android' && deviceId ? deviceId : undefined,
       });
       refresh(project.id);
-      toast('success', 'Regeneration started', 'The old test cases were deleted and the agent is writing new ones. You can follow it in Studio.');
+      toast('success', 'Regeneration started', 'The old test cases were deleted. The agent shows you the new titles in Studio before it writes them.');
       setInstructions(''); onClose();
     } catch (e) { setError(e); } finally { setBusy(false); }
   };
@@ -51,6 +51,7 @@ export function RegenerateDialog({ project, cases, open, onClose }: { project: P
             {modules.map(([m, n]) => <option key={m} value={m}>{m} ({n} case{n === 1 ? '' : 's'})</option>)}
           </Select>
         </Field>
+        <DepthField value={depth} onChange={setDepth} />
         <Field label="What changed?" hint="New document version, a redesigned screen, a feature added or removed… The agent uses this to focus.">
           <Textarea rows={3} value={instructions} maxLength={4000} onChange={(e) => setInstructions(e.target.value)}
  placeholder="Login now uses an OTP instead of a password; the Profile screen was redesigned." />
@@ -60,7 +61,7 @@ export function RegenerateDialog({ project, cases, open, onClose }: { project: P
           <ul className="list-disc space-y-1 pl-4">
             <li>The {inScope.length} current case{inScope.length === 1 ? '' : 's'}{module ? ` in ${module}` : ''} {inScope.length === 1 ? 'is' : 'are'} <b>deleted</b> as soon as you start
               {withResult > 0 ? `, with their results (${withResult} have a pass/fail result today)` : ''}.</li>
-            <li>The agent writes a new set, numbered from 001 again ({module ? `TC_${module}_001` : 'TC_<MODULE>_001'}, …). A bug or script that names an old code will point to the new case with that code.</li>
+            <li>The agent shows you the new titles in Studio. You untick what you don’t want, and it writes the rest, numbered from 001 again ({module ? `TC_${module}_001` : 'TC_<MODULE>_001'}, …). A bug or script that names an old code will point to the new case with that code.</li>
             <li>Until you finish the review, a copy of the old cases is kept: <b>Restore</b> brings them back and removes the new set.</li>
             <li>The agent may ask you questions in Studio while it works.</li>
           </ul>
@@ -85,23 +86,28 @@ export function RegenerationBanner({ project, view, onReview }: { project: Proje
   // session.live = the agent is working (also after a reply from Studio during the review).
   const working = r.state === 'running' || session.live;
   const waiting = session.status === 'waiting';
+  const cleanup = r.kind === 'cleanup';
   const scope = r.module ? `module ${r.module}` : 'all modules';
+  const ending = session.status === 'stopped' ? ' (stopped)' : session.status === 'error' ? ' with an error' : '';
   const stop = async (): Promise<void> => {
     setBusy(true);
     await post(`/projects/${project.id}/sessions/${session.id}/stop`).catch((e) => toast.error(e));
     refresh(project.id); setBusy(false);
   };
-  const counts = `${diff.added.length} new written · ${diff.deleted.length} old deleted`;
+  const counts = !cleanup ? `${diff.added.length} new written · ${diff.deleted.length} old deleted`
+    : diff.deleted.length || !working ? `${diff.deleted.length} of ${r.total} removed${diff.changed?.length ? ` · ${diff.changed.length} updated` : ''}`
+      : 'Nothing is removed before you approve it';
+  const title = cleanup
+    ? waiting ? 'Waiting for your response in Studio: the clean-up is paused until you answer'
+      : working ? 'Cleaning up test cases…' : `Clean-up finished${ending}. Keep it, or restore what was removed.`
+    : waiting ? `Waiting for your response in Studio: regenerating ${scope} is paused until you answer`
+      : working ? `Regenerating ${scope}…` : `Regeneration of ${scope} finished${ending}. Review the new test cases.`;
 
   return (
     <div role="status" className={cx('flex flex-wrap items-center gap-3 border-b border-line px-6 py-2.5 text-label', waiting ? 'bg-warning/10' : 'bg-accent/5')}>
       {waiting ? <MessageCircleQuestion size={15} className="text-warning" /> : working ? <Loader2 size={15} className="animate-spin text-accent" /> : <CheckCircle2 size={15} className="text-success" />}
       <div className="min-w-0 flex-1">
-        <div className="font-medium">
-          {working
-            ? waiting ? `Waiting for your response in Studio: regenerating ${scope} is paused until you answer` : `Regenerating ${scope}…`
-            : `Regeneration of ${scope} finished${session.status === 'stopped' ? ' (stopped)' : session.status === 'error' ? ' with an error' : ''}. Review the new test cases.`}
-        </div>
+        <div className="font-medium">{title}</div>
         <div className="text-fg-3">{counts}</div>
       </div>
       <Button size="sm" variant={waiting ? 'primary' : 'ghost'} icon={<ArrowRight size={13} />} onClick={() => go('studio', { sessionId: session.id })}>
@@ -204,6 +210,7 @@ export function GenerateDialog({ project, docs, existing, open, onClose, platfor
   platform?: 'app' | 'web';
 }) {
   const [notes, setNotes] = useState('');
+  const [depth, setDepth] = useState<TestDepth>(DEFAULT_DEPTH);
   const [platform, setPlatform] = useState<'all' | 'app' | 'web'>(initial ?? 'all');
   useEffect(() => { if (open) setPlatform(initial ?? 'all'); }, [open, initial]);
   const [busy, setBusy] = useState(false);
@@ -211,9 +218,9 @@ export function GenerateDialog({ project, docs, existing, open, onClose, platfor
   const start = async (): Promise<void> => {
     setBusy(true); setError(null);
     try {
-      await post(`/projects/${project.id}/testcases/generate`, { instructions: notes.trim() || undefined, platform: platform !== 'all' ? platform : undefined });
+      await post(`/projects/${project.id}/testcases/generate`, { instructions: notes.trim() || undefined, platform: platform !== 'all' ? platform : undefined, depth });
       invalidate(keys.generation(project.id)); invalidate(keys.sessions(project.id));
-      toast('success', 'Generating test cases', 'They appear here module by module as the agent saves them.');
+      toast('success', 'Generating test cases', 'The agent shows you the titles in Studio first. The test cases appear here as it writes them.');
       setNotes(''); onClose();
     } catch (e) { setError(e); } finally { setBusy(false); }
   };
@@ -237,14 +244,15 @@ export function GenerateDialog({ project, docs, existing, open, onClose, platfor
             <option value="web">Web only (website, portals, admin panel)</option>
           </Select>
         </Field>
+        <DepthField value={depth} onChange={setDepth} />
         <Field label="Anything to focus on?" hint="A module to start with, test data to use, rules the documents don't mention…">
           <Textarea rows={3} value={notes} maxLength={4000} onChange={(e) => setNotes(e.target.value)} placeholder="Start with Login and Registration. Test OTP is 123456." />
         </Field>
         <div className="rounded-control border border-line bg-surface-1 p-3 text-label text-fg-2">
           <div className="mb-1.5 font-medium text-fg">What happens</div>
           <ul className="list-disc space-y-1 pl-4">
-            <li>The agent splits the scope into modules (features) and shows the module map in Studio.</li>
-            <li>For each module it writes the cases the requirements need (positive, negative, boundary, edge, UI, text, security…), nothing the documents don't cover.</li>
+            <li>The agent splits the scope into modules (features) and shows you the test case titles in Studio. You untick what you don’t want.</li>
+            <li>It writes the ones you approve in full. Nothing the documents don’t cover.</li>
             <li>Each case gets its SOW section, phase, role and whether it is confirmed by the SOW, a QA recommendation or needs clarification.</li>
             <li>Cases are saved module by module and appear here as they are saved.</li>
             {existing > 0 && <li>Your {existing} existing case{existing === 1 ? ' is' : 's are'} kept; only missing ones are added.</li>}

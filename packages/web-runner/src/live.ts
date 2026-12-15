@@ -2,11 +2,15 @@ import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import { CliToolError, sessionName, type JsonCliRunner } from '@mobpilot/appium-runner';
-import type { WebPerfReport } from '@mobpilot/shared';
+import type { LayoutScreen, WebPerfReport } from '@mobpilot/shared';
 import { AgentBrowserCli, refSelector } from './agent-browser';
-import { NoMatchError, WebInputError } from './errors';
+import { NoMatchError, PageCrashedError, WebInputError } from './errors';
+import { collectLayout } from './layout-boxes';
 
-export { NoMatchError, WebInputError } from './errors';
+export { NoMatchError, PageCrashedError, WebInputError } from './errors';
+
+/** A page that crashes again this soon after being reopened is not reopened on every call (each mirror frame). */
+const REOPEN_GAP_MS = 20_000;
 
 /** One change for an "after" preview: new text, or cleaned HTML put relative to the element. */
 export interface PreviewEdit {
@@ -40,6 +44,16 @@ export interface ConsoleEntry {
   ts: string;
   type: string;
   text: string;
+  /** The project tab the line came from. */
+  tab?: string;
+}
+
+/** The CDP target id of a page: how agent-browser names a tab. */
+async function targetIdOf(page: Page): Promise<string | undefined> {
+  const s = await page.context().newCDPSession(page).catch(() => null);
+  const info = await s?.send('Target.getTargetInfo').catch(() => null);
+  await s?.detach().catch(() => undefined);
+  return info?.targetInfo.targetId;
 }
 
 export type WebDriverMode = 'agent-browser' | 'playwright';
@@ -83,15 +97,28 @@ export class LiveBrowser {
   private page: Page | null = null;
   private launching: Promise<Page> | null = null;
   private readonly consoleLog: ConsoleEntry[] = [];
-  private recording: { path: string; startedAt: string } | null = null;
+  /** The page being recorded: a recording stays on its tab when another tab comes to the front. */
+  private recording: { path: string; startedAt: string; page: Page; onEnd?: () => void } | null = null;
   /** CDP target id of `page`, so a page agent-browser opens elsewhere is followed. */
   private targetId: string | undefined;
+  /**
+   * The project's browser tabs, one per project URL, by key (`projectWebTabs`), with the CDP target id
+   * agent-browser switches tabs by. `page` is always the page of the tab in front, so every method below acts
+   * on that tab.
+   */
+  private readonly tabMap = new Map<string, { page: Page; targetId?: string }>();
+  private activeTab: string | undefined;
+  /** Pages whose events are already listened to, so a tab that comes back to the front isn't watched twice. */
+  private readonly watched = new WeakSet<Page>();
   /** A separate Playwright Chrome for concept pictures, so agent-browser's Chrome never gets a stray tab. */
   private conceptBrowser: Browser | null = null;
   /** Playwright driver only: responses since the last performance reading started. */
   private responses: { method: string; url: string; status?: number; startedAt: number }[] = [];
   /** Why agent-browser is not driving this browser although it was chosen. */
   private fallback: string | undefined;
+  /** Pages whose Chrome process crashed: Playwright never uses them again, so the next call reopens the page. */
+  private readonly crashedPages = new WeakSet<Page>();
+  private reopenedAt = 0;
   readonly viewport = { width: 1280, height: 800 };
 
   constructor(private ab?: AgentBrowserCli) {}
@@ -101,11 +128,161 @@ export class LiveBrowser {
     return this.ab ? { driver: 'agent-browser' } : { driver: 'playwright', ...(this.fallback ? { reason: this.fallback } : {}) };
   }
 
-  /** Returns the page, launching Chromium once even under concurrent callers. */
-  ensure(startUrl?: string): Promise<Page> {
-    if (this.page && !this.page.isClosed()) return Promise.resolve(this.page);
-    this.launching ??= this.launch(startUrl).finally(() => { this.launching = null; });
+  /**
+   * Returns the page in front, launching Chromium once even under concurrent callers. `tab` names the first
+   * project tab: the page the browser starts on is filed under it.
+   */
+  ensure(startUrl?: string, tab?: string): Promise<Page> {
+    const page = this.page;
+    const alive = page && !page.isClosed();
+    if (alive && !this.crashedPages.has(page)) {
+      if (tab && !this.tabMap.size) this.adopt(tab);
+      return Promise.resolve(page);
+    }
+    // Named before the start page loads, so its first console lines belong to the tab.
+    if (!alive && tab && !this.tabMap.size) this.activeTab = tab;
+    this.launching ??= (alive ? this.reopen(page) : this.launch(startUrl).then((p) => {
+      if (tab && !this.tabMap.size) this.adopt(tab);
+      return this.page ?? p;
+    })).finally(() => { this.launching = null; });
     return this.launching;
+  }
+
+  /** Files the page in front as the project tab `key`. */
+  private adopt(key: string): void {
+    if (!this.page) return;
+    this.tabMap.set(key, { page: this.page, targetId: this.targetId });
+    this.activeTab = key;
+  }
+
+  /**
+   * Brings the project tab `key` to the front, opening it at `url` the first time. A tab that is already open
+   * comes back as it was left: the same page, still signed in, nothing reloaded. Only the tab in front is
+   * mirrored and acted on; Chrome slows the others down until they come back.
+   */
+  async openTab(key: string, url: string): Promise<void> {
+    await this.ensure();
+    if (this.activeTab === key) return;
+    const ab = this.ab;
+    const current = this.activeTab ? this.tabMap.get(this.activeTab) : undefined;
+    // agent-browser switches tabs by target id: learn the one in front before leaving it.
+    if (ab && current && !current.targetId) current.targetId = await targetIdOf(current.page);
+    const tab = this.tabMap.get(key);
+    if (tab && !tab.page.isClosed() && !this.crashedPages.has(tab.page)) {
+      if (ab) {
+        tab.targetId ??= await targetIdOf(tab.page);
+        if (!tab.targetId) throw new Error('MobPilot could not find that tab in the browser. Close the browser from the Studio and open it again.');
+        await ab.switchTab(tab.targetId);
+      } else {
+        await tab.page.bringToFront();
+      }
+      this.show(key, tab.page, tab.targetId);
+      return;
+    }
+    let start = url;
+    if (tab) {
+      // The tab's page crashed while it was in the background: open its address again in a new tab (same
+      // browser, so the cookies stay) and drop the dead one.
+      const last = tab.page.url();
+      if (/^https?:\/\//i.test(last)) start = last;
+      this.pushConsole('error', `The page crashed (Chrome's page process stopped) on ${redactUrl(last)}. MobPilot reopened it.`, key);
+      if (ab && tab.targetId) await ab.closeTab(tab.targetId).catch(() => undefined);
+      else await tab.page.close().catch(() => undefined);
+      this.tabMap.delete(key);
+    }
+    if (ab) {
+      // Opened blank and listened to before the page loads, so its first console lines and failed requests are kept.
+      const targetId = await ab.newTab();
+      const page = targetId ? await this.pageFor(targetId, 5_000) : undefined;
+      if (!page) throw new Error('The browser opened the tab, but MobPilot could not attach to it. Try again.');
+      this.watch(page);
+      this.show(key, page, targetId);
+      await this.goto(start).catch((e: Error) => this.pushConsole('error', e.message, key));
+      return;
+    }
+    const page = await this.context!.newPage();
+    this.watch(page);
+    await page.screencast.showActions({ duration: 900, position: 'top-right', fontSize: 18 }).catch(() => undefined);
+    this.show(key, page, undefined);
+    await page.goto(start, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch((e: Error) => this.pushConsole('error', e.message, key));
+  }
+
+  /** Makes `page` the front tab, filed under `key`. */
+  private show(key: string, page: Page, targetId: string | undefined): void {
+    this.tabMap.set(key, { page, targetId });
+    this.activeTab = key;
+    this.page = page;
+    this.context = page.context();
+    this.targetId = targetId;
+  }
+
+  /** The project tabs that are open, and which one is in front. */
+  openTabs(): { key: string; url: string; active: boolean }[] {
+    return [...this.tabMap].filter(([, t]) => !t.page.isClosed()).map(([key, t]) => ({ key, url: t.page.url(), active: key === this.activeTab }));
+  }
+
+  /** The project tab in front, once the browser has one. */
+  activeTabKey(): string | undefined {
+    return this.activeTab;
+  }
+
+  /**
+   * Brings the page back after Chrome's page process crashed. Playwright treats a crashed page as dead for good,
+   * even after Chrome gives the tab a new process, so every mirror frame, screenshot and located action failed
+   * with "Target crashed" until MobPilot restarted. The page comes back at its address; what was typed in it is
+   * lost. The site's cookies stay, so a signed-in user stays signed in.
+   */
+  private async reopen(dead: Page): Promise<Page> {
+    const url = dead.url();
+    const since = Date.now() - this.reopenedAt;
+    if (since < REOPEN_GAP_MS) {
+      throw new PageCrashedError(`The page crashed again ${Math.round(since / 1000)} s after MobPilot reopened it (${redactUrl(url)}). MobPilot reopens it once more in ${Math.ceil((REOPEN_GAP_MS - since) / 1000)} s. If it keeps crashing, the page may be using more memory than the browser has.`);
+    }
+    this.reopenedAt = Date.now();
+    this.pushConsole('error', `The page crashed (Chrome's page process stopped) on ${redactUrl(url)}. MobPilot reopened it.`, this.tabOf(dead));
+    const web = /^https?:\/\//i.test(url);
+    const old = this.browser;
+    if (this.ab) {
+      // agent-browser's Chrome and session go on (so the cookies stay), but its tab answers no DevTools call until
+      // it loads again, and Playwright's hold on it is dead. Load the address in that tab, then attach Playwright anew.
+      const ab = this.ab;
+      // The other tabs are found again by target id once Playwright has attached anew.
+      for (const t of this.tabMap.values()) if (t.page !== dead) t.targetId ??= await targetIdOf(t.page);
+      this.browser = null;
+      this.context = null;
+      this.page = null;
+      await old?.close().catch(() => undefined);
+      let target: string | undefined;
+      try {
+        if (web) target = await ab.goto(url);
+        else await ab.nav('reload');
+      } catch (e) {
+        this.pushConsole('error', (e as Error).message);
+        await ab.nav('reload').catch(() => undefined);
+      }
+      const page = await this.launch();
+      if (target) await this.follow(target);
+      return this.page ?? page;
+    }
+    let page: Page;
+    if (this.context && old?.isConnected()) {
+      // Playwright's own Chrome: a new tab in the same context, so the cookies stay.
+      page = await this.context.newPage();
+      this.watch(page);
+      this.page = page;
+      this.targetId = undefined;
+      const key = this.tabOf(dead);
+      if (key) this.tabMap.set(key, { page });
+      await page.screencast.showActions({ duration: 900, position: 'top-right', fontSize: 18 }).catch(() => undefined);
+      await dead.close().catch(() => undefined);
+    } else {
+      this.browser = null;
+      this.context = null;
+      this.page = null;
+      page = await this.launch();
+    }
+    if (web) await this.goto(url).catch((e: Error) => this.pushConsole('error', e.message));
+    return this.page ?? page;
   }
 
   private async launch(startUrl?: string): Promise<Page> {
@@ -115,7 +292,12 @@ export class LiveBrowser {
         const cdpUrl = await this.ab.start(this.viewport);
         const browser = await chromium.connectOverCDP(cdpUrl);
         this.browser = browser;
-        page = browser.contexts().flatMap((c) => c.pages()).find((p) => !p.url().startsWith('chrome://')) ?? (await (browser.contexts()[0] ?? (await browser.newContext())).newPage());
+        const pages = browser.contexts().flatMap((c) => c.pages());
+        // Attached anew (after a crash): each project tab is the page with its target id; the one in front stays in front.
+        await this.rebind(pages);
+        page = (this.activeTab ? this.tabMap.get(this.activeTab)?.page : undefined)
+          ?? pages.find((p) => !p.url().startsWith('chrome://'))
+          ?? (await (browser.contexts()[0] ?? (await browser.newContext())).newPage());
         this.context = page.context();
       } catch (e) {
         // Only "agent-browser can't run here" falls back; any other failure is reported as it is.
@@ -131,10 +313,15 @@ export class LiveBrowser {
     }
     const browser = this.browser!;
     // agent-browser's daemon ends after an hour idle: its Chrome goes with it, and the next call starts afresh.
-    browser.on('disconnected', () => { if (this.browser === browser) { this.browser = null; this.context = null; this.page = null; } });
+    browser.on('disconnected', () => {
+      if (this.browser !== browser) return;
+      this.browser = null; this.context = null; this.page = null;
+      this.tabMap.clear(); this.activeTab = undefined;
+    });
+    for (const t of this.tabMap.values()) this.watch(t.page);
     this.watch(page);
     this.page = page;
-    this.targetId = undefined;
+    this.targetId = this.activeTab ? this.tabMap.get(this.activeTab)?.targetId : undefined;
     // Playwright's action annotations highlight its own clicks/fills on the page, so the mirror and recordings
     // show what the agent did. agent-browser's actions are shown by the Studio overlay instead.
     if (!this.ab) await page.screencast.showActions({ duration: 900, position: 'top-right', fontSize: 18 }).catch(() => undefined);
@@ -143,17 +330,55 @@ export class LiveBrowser {
   }
 
   private watch(page: Page): void {
-    page.on('console', (m) => this.pushConsole(m.type(), m.text()));
-    page.on('pageerror', (e) => this.pushConsole('pageerror', e.message));
+    if (this.watched.has(page)) return;
+    this.watched.add(page);
+    const tab = (): string | undefined => this.tabOf(page);
+    page.on('crash', () => this.crashedPages.add(page));
+    page.on('console', (m) => this.pushConsole(m.type(), m.text(), tab()));
+    page.on('pageerror', (e) => this.pushConsole('pageerror', e.message, tab()));
     page.on('requestfailed', (r) => {
-      this.pushConsole('network', `${r.method()} ${redactUrl(r.url())} — ${r.failure()?.errorText ?? 'failed'}`);
+      this.pushConsole('network', `${r.method()} ${redactUrl(r.url())} — ${r.failure()?.errorText ?? 'failed'}`, tab());
       if (!this.ab) this.trackResponse({ method: r.method(), url: r.url(), startedAt: r.timing().startTime });
     });
     page.on('response', (r) => {
       const status = r.status();
-      if (status >= 400) this.pushConsole('network', `${r.request().method()} ${redactUrl(r.url())} — HTTP ${status}`);
+      if (status >= 400) this.pushConsole('network', `${r.request().method()} ${redactUrl(r.url())} — HTTP ${status}`, tab());
       if (!this.ab) this.trackResponse({ method: r.request().method(), url: r.url(), status, startedAt: r.request().timing().startTime });
     });
+  }
+
+  /** The project tab `page` belongs to. */
+  private tabOf(page: Page): string | undefined {
+    for (const [key, t] of this.tabMap) if (t.page === page) return key;
+    return page === this.page ? this.activeTab : undefined;
+  }
+
+  /** After Playwright attached anew: points each project tab at its page in the new connection, by target id. */
+  private async rebind(pages: Page[]): Promise<void> {
+    if (!this.tabMap.size) return;
+    const byTarget = new Map<string, Page>();
+    for (const p of pages) {
+      const id = await targetIdOf(p);
+      if (id) byTarget.set(id, p);
+    }
+    for (const [key, t] of [...this.tabMap]) {
+      const p = t.targetId ? byTarget.get(t.targetId) : undefined;
+      if (p) this.tabMap.set(key, { page: p, targetId: t.targetId });
+      else this.tabMap.delete(key);
+    }
+    if (this.activeTab && !this.tabMap.has(this.activeTab)) this.activeTab = undefined;
+  }
+
+  /** The Playwright page of a CDP target. A tab agent-browser has just opened can take a moment to show up. */
+  private async pageFor(targetId: string, waitMs = 0): Promise<Page | undefined> {
+    const until = Date.now() + waitMs;
+    for (;;) {
+      for (const p of this.browser?.contexts().flatMap((c) => c.pages()) ?? []) {
+        if (await targetIdOf(p) === targetId) return p;
+      }
+      if (Date.now() >= until) return undefined;
+      await new Promise((r) => setTimeout(r, 100));
+    }
   }
 
   private trackResponse(r: { method: string; url: string; status?: number; startedAt: number }): void {
@@ -164,19 +389,20 @@ export class LiveBrowser {
   /** agent-browser opened the page in another tab: watch that tab from now on. */
   private async follow(targetId: string): Promise<void> {
     if (!this.browser || targetId === this.targetId) return;
-    for (const p of this.browser.contexts().flatMap((c) => c.pages())) {
-      const s = await p.context().newCDPSession(p).catch(() => null);
-      const info = await s?.send('Target.getTargetInfo').catch(() => null);
-      await s?.detach().catch(() => undefined);
-      if (info?.targetInfo.targetId !== targetId) continue;
-      if (p !== this.page) { this.watch(p); this.page = p; this.context = p.context(); }
-      this.targetId = targetId;
-      return;
-    }
+    const page = await this.pageFor(targetId);
+    if (!page) return;
+    this.watch(page);
+    // A page of another project tab brings that tab to the front; otherwise the tab in front now shows this page.
+    const owner = [...this.tabMap].find(([, t]) => t.page === page || t.targetId === targetId)?.[0];
+    if (owner) this.activeTab = owner;
+    if (this.activeTab) this.tabMap.set(this.activeTab, { page, targetId });
+    this.page = page;
+    this.context = page.context();
+    this.targetId = targetId;
   }
 
-  private pushConsole(type: string, text: string): void {
-    this.consoleLog.push({ ts: new Date().toISOString(), type, text: text.slice(0, 2000) });
+  private pushConsole(type: string, text: string, tab = this.activeTab): void {
+    this.consoleLog.push({ ts: new Date().toISOString(), type, text: text.slice(0, 2000), ...(tab ? { tab } : {}) });
     if (this.consoleLog.length > 500) this.consoleLog.splice(0, this.consoleLog.length - 500);
   }
 
@@ -192,8 +418,10 @@ export class LiveBrowser {
     return this.page ? this.page.title() : '';
   }
 
-  console(limit = 100): ConsoleEntry[] {
-    return this.consoleLog.slice(-limit);
+  /** The console and failed-request log; with `tab`, only that tab's lines (and those from before tabs had names). */
+  console(limit = 100, tab?: string): ConsoleEntry[] {
+    const log = tab ? this.consoleLog.filter((e) => !e.tab || e.tab === tab) : this.consoleLog;
+    return log.slice(-limit);
   }
 
   async goto(url: string): Promise<void> {
@@ -266,6 +494,12 @@ export class LiveBrowser {
     } finally {
       await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
     }
+  }
+
+  /** The boxes of what the page shows, for the layout review (gaps, alignment, cut-off text…). Reads only. */
+  async layout(): Promise<LayoutScreen> {
+    const page = await this.ensure();
+    return page.evaluate(collectLayout);
   }
 
   /**
@@ -429,20 +663,22 @@ export class LiveBrowser {
     };
   }
 
-  /** Starts a WebM screen recording of the live page. */
-  async startRecording(path: string): Promise<void> {
+  /** Starts a WebM screen recording of the live page. `onEnd`: the browser or the page was closed while it ran. */
+  async startRecording(path: string, onEnd?: () => void): Promise<void> {
     if (this.recording) return;
     const page = await this.ensure();
     await page.screencast.start({ path, size: this.viewport });
-    this.recording = { path, startedAt: new Date().toISOString() };
+    const recording = { path, startedAt: new Date().toISOString(), page, onEnd };
+    this.recording = recording;
+    page.once('close', () => { if (this.recording === recording) { this.recording = null; onEnd?.(); } });
   }
 
-  /** Stops the recording; resolves with the finished file's path. */
+  /** Stops the recording, on the tab it started on; resolves with the finished file's path. */
   async stopRecording(): Promise<string> {
     const r = this.recording;
     if (!r) throw new Error('No recording in progress');
     this.recording = null;
-    await this.page?.screencast.stop();
+    await r.page.screencast.stop();
     return r.path;
   }
 
@@ -530,11 +766,15 @@ export class LiveBrowser {
   }
 
   async close(): Promise<void> {
+    const ended = this.recording?.onEnd;
     if (this.recording) await this.stopRecording().catch(() => undefined);
+    ended?.();
     const browser = this.browser;
     this.browser = null;
     this.context = null;
     this.page = null;
+    this.tabMap.clear();
+    this.activeTab = undefined;
     // With agent-browser this only disconnects Playwright; closing the session below ends its Chrome.
     try { await browser?.close(); } catch { /* already gone */ }
     if (this.ab) await this.ab.close().catch(() => undefined);
@@ -584,8 +824,13 @@ export interface WebAction {
   value?: string;
 }
 
-/** One live browser per project. */
+/**
+ * One live browser per project portal (each web URL: web app, admin panel…), keyed "<projectId>::<portal>".
+ * Each portal has its own Chrome, so its sign-in, its page and its refs are its own: two agents can test two
+ * portals of one project at the same time, and signing in to one never signs the other out.
+ */
 const browsers = new Map<string, LiveBrowser>();
+const browserKey = (projectId: string, portal = ''): string => `${projectId}::${portal}`;
 
 interface LiveSetup {
   /** The driver chosen in Settings; read when a project's browser is created. */
@@ -600,22 +845,37 @@ export function configureLiveBrowsers(s: LiveSetup): void {
   setup = s;
 }
 
-export function liveBrowser(projectId: string): LiveBrowser {
-  let b = browsers.get(projectId);
+/** The live browser of one portal of a project (a tab key such as "admin-panel"); no portal is the project's own. */
+export function liveBrowser(projectId: string, portal?: string): LiveBrowser {
+  const key = browserKey(projectId, portal);
+  let b = browsers.get(key);
   if (!b) {
-    const ab = setup.mode() === 'agent-browser' && setup.agentBrowser ? new AgentBrowserCli(setup.agentBrowser, sessionName('mobpilot-web', projectId)) : undefined;
+    const session = sessionName('mobpilot-web', portal ? `${projectId}-${portal}` : projectId);
+    const ab = setup.mode() === 'agent-browser' && setup.agentBrowser ? new AgentBrowserCli(setup.agentBrowser, session) : undefined;
     b = new LiveBrowser(ab);
-    browsers.set(projectId, b);
+    browsers.set(key, b);
   }
   return b;
 }
 
-export async function closeLiveBrowser(projectId: string): Promise<void> {
-  const b = browsers.get(projectId);
-  browsers.delete(projectId);
-  await b?.close();
+/** The portals of a project whose browser exists now, with their browsers. */
+export function liveBrowsers(projectId: string): { portal: string; browser: LiveBrowser }[] {
+  const prefix = browserKey(projectId);
+  return [...browsers].filter(([k]) => k.startsWith(prefix)).map(([k, browser]) => ({ portal: k.slice(prefix.length), browser }));
+}
+
+/** Closes one portal's browser, or every browser of the project when no portal is named. */
+export async function closeLiveBrowser(projectId: string, portal?: string): Promise<void> {
+  const keys = portal === undefined ? liveBrowsers(projectId).map((b) => browserKey(projectId, b.portal)) : [browserKey(projectId, portal)];
+  await Promise.all(keys.map(async (k) => {
+    const b = browsers.get(k);
+    browsers.delete(k);
+    await b?.close();
+  }));
 }
 
 export async function closeAllLiveBrowsers(): Promise<void> {
-  await Promise.all([...browsers.keys()].map(closeLiveBrowser));
+  const all = [...browsers.values()];
+  browsers.clear();
+  await Promise.all(all.map((b) => b.close()));
 }

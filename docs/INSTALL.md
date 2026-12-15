@@ -1,4 +1,4 @@
-# MobPilot 2.0: install and first-run guide
+# MobPilot 4.0: install and first-run guide
 
 MobPilot is an AI QA studio for **Android apps** and **websites**. A Claude agent explores your app, asks you questions, and writes manual-QA test cases, bug reports and runnable **Appium (WebdriverIO + TypeScript)** or **Playwright** scripts.
 
@@ -10,10 +10,9 @@ This guide covers everything you need to do after downloading the installer.
 
 | File | For | Notes |
 |---|---|---|
-| `MobPilot-2.0.0-Setup-x64.exe` | Windows 10/11 (64-bit) | Recommended. Installs with Start-menu and desktop shortcuts. |
-| `MobPilot-2.0.0-Portable-x64.exe` | Windows, no install | Runs from any folder or USB stick. |
-| `MobPilot-2.0.0.AppImage` | Any Linux (64-bit) | Single file, no install. |
-| `mobpilot-desktop_2.0.0_amd64.deb` | Ubuntu / Debian | Installs into the app menu. |
+| `Mobpilot_v4-Setup-x64.exe` | Windows 10/11 (64-bit) | Recommended. Installs with Start-menu and desktop shortcuts. |
+| `Mobpilot_v4-Portable-x64.exe` | Windows, no install | Runs from any folder or USB stick. |
+| `Mobpilot_v4-amd64.deb` | Ubuntu / Debian (64-bit) | Installs into the app menu. |
 
 ---
 
@@ -21,32 +20,17 @@ This guide covers everything you need to do after downloading the installer.
 
 ### Windows
 
-1. Double-click `MobPilot-2.0.0-Setup-x64.exe`.
+1. Double-click `Mobpilot_v4-Setup-x64.exe`.
 2. If **"Windows protected your PC"** appears (the build is not code-signed yet), click **More info**, then **Run anyway**.
 3. Choose the install folder, then click **Install**.
 4. Start **MobPilot** from the Start menu or the desktop shortcut.
 
 The portable `.exe` needs no installation: double-click it. Expect the same SmartScreen prompt.
 
-### Linux: AppImage
+### Linux (Ubuntu / Debian)
 
 ```bash
-chmod +x MobPilot-2.0.0.AppImage
-./MobPilot-2.0.0.AppImage
-```
-
-If you see `dlopen(): error loading libfuse.so.2`, either install FUSE 2 or run the AppImage without it:
-
-```bash
-sudo apt install -y libfuse2        # Ubuntu 22.04+ (on 24.04 the package is libfuse2t64)
-# or
-APPIMAGE_EXTRACT_AND_RUN=1 ./MobPilot-2.0.0.AppImage
-```
-
-### Linux: .deb
-
-```bash
-sudo apt install ./mobpilot-desktop_2.0.0_amd64.deb
+sudo apt install ./Mobpilot_v4-amd64.deb
 ```
 
 Then open **MobPilot** from the app menu.
@@ -98,6 +82,8 @@ MobPilot finds Claude automatically in the usual locations:
 - Linux: `~/.local/bin/claude`, npm global, `/usr/local/bin`.
 
 If yours is elsewhere, set the path in **Settings → Agent**.
+
+Choose the agent's model in **Settings → Agent**, or from the model name at the top of a conversation in Studio: Haiku 5.5, Sonnet 5.5, Opus 5.5 (recommended) or Fable 5.2, Claude Code's own default, or any other model ID. Each comes with what it is good for and its API price. An open session moves to the new model with your next message, never in the middle of a turn.
 
 ### 4.2 Android platform-tools (adb)
 
@@ -206,8 +192,8 @@ Uninstalling MobPilot keeps this folder. Delete it manually for a clean reset.
 | Phone listed as **unauthorized** | Unlock the phone and accept the USB-debugging prompt. |
 | No phone in the list | Check that USB debugging is on, try a data cable or another port, then click **Refresh**. On Windows, install the USB driver. |
 | Web project: **"Chromium is not downloaded"** | Click **Install Chromium** in Settings → Environment. |
-| AppImage won't start (libfuse) | `sudo apt install libfuse2`, or run with `APPIMAGE_EXTRACT_AND_RUN=1`. |
 | Windows SmartScreen blocks the installer | Click **More info → Run anyway**. The build is not code-signed yet. |
+| Linux: MobPilot closes at start, the terminal says **"chrome-sandbox … is not configured correctly"** | The first 4.0.0 `.deb` set this up wrong on Ubuntu 23.10 and newer. Install the current `.deb` (version 4.0.0-1) again, or run `sudo chown root:root /opt/MobPilot/chrome-sandbox && sudo chmod 4755 /opt/MobPilot/chrome-sandbox`. Don't start MobPilot with `--no-sandbox`. |
 | **"Description is too long"** | The limit is 100,000 characters. Upload long SOW / PRD files under **Documents** instead. |
 
 Still stuck? Open **Settings → Environment**. Every failing check has a **How to fix** section with exact steps for your OS.

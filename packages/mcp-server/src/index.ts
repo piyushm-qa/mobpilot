@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { isMainThread } from 'node:worker_threads';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { createMcpServer } from './server.js';
 
@@ -15,11 +16,19 @@ async function main(): Promise<void> {
     deviceId: env['MOBPILOT_DEVICE_ID'] || undefined,
     mode: env['MOBPILOT_MODE'] || undefined,
     devicePlatform: env['MOBPILOT_DEVICE_PLATFORM'] === 'ios' ? 'ios' : env['MOBPILOT_DEVICE_PLATFORM'] === 'android' ? 'android' : undefined,
+    role: env['MOBPILOT_ROLE'] === 'lead' ? 'lead' : env['MOBPILOT_ROLE'] === 'member' ? 'member' : undefined,
+    teamId: env['MOBPILOT_TEAM_ID'] || undefined,
+    webTab: env['MOBPILOT_WEB_TAB'] || undefined,
+    surface: env['MOBPILOT_SURFACE'] || undefined,
+    harness: env['MOBPILOT_HARNESS'] === 'codex' ? 'codex' : undefined,
   });
   await server.connect(new StdioServerTransport());
 }
 
-main().catch((err: unknown) => {
-  console.error('mobpilot-mcp failed to start:', err);
-  process.exit(1);
-});
+// This file also runs as the worker that reads a PDF's text (read-file.ts): only the main thread serves the tools.
+if (isMainThread) {
+  main().catch((err: unknown) => {
+    console.error('mobpilot-mcp failed to start:', err);
+    process.exit(1);
+  });
+}

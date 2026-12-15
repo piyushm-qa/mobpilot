@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { Bug, PassView, Project } from '@mobpilot/shared';
+import type { Bug, BugPlace, BugRetest, PassView, Project } from '@mobpilot/shared';
 
 const post = vi.fn(async (..._a: unknown[]): Promise<unknown> => ({ id: 'bug_new' }));
 const download = vi.fn(async (..._a: unknown[]) => {});
@@ -37,7 +37,7 @@ vi.mock('../../lib/data', () => ({
   useActivePass: () => ({ data: active, loading: false, error: undefined }),
   usePass: () => ({ data: undefined, loading: false, error: undefined }),
 }));
-vi.mock('./Evidence', () => ({ EvidenceStrip: () => null }));
+vi.mock('./Evidence', () => ({ EvidenceStrip: () => null, bugRegions: () => [] }));
 
 const { BugsView } = await import('./BugsView');
 const { useApp } = await import('../../store/app');
@@ -56,7 +56,7 @@ const view = (over: Partial<PassView['summary']['bugs']> = {}): PassView => ({
   },
 });
 
-afterEach(() => { cleanup(); post.mockReset(); post.mockImplementation(async () => ({ id: 'bug_new' })); active = null; list = bugs; useApp.setState({ deviceId: null, view: 'bugs', sessionId: null }); });
+afterEach(() => { cleanup(); post.mockReset(); post.mockImplementation(async () => ({ id: 'bug_new' })); active = null; list = bugs; localStorage.clear(); useApp.setState({ deviceId: null, view: 'bugs', sessionId: null }); });
 
 describe('Bugs → App and Web tabs', () => {
   it('splits bugs into App and Web, reading older bugs from their title or environment', () => {
@@ -173,5 +173,96 @@ describe('Bugs → Retest', () => {
     expect(screen.getByText(/checked 2 times/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Reopen bug' }));
     await waitFor(() => expect(put).toHaveBeenCalledWith('/projects/prj_1/bugs/b9', { status: 'filed' }));
+  });
+});
+
+describe('Bugs → common bugs', () => {
+  const place = (id: string, module: string, extra: Partial<BugPlace> = {}): BugPlace => ({ id, module, attachments: [], foundAt: '2026-12-01T09:00:00Z', addedAt: '2026-12-01T09:00:00Z', ...extra });
+  const common = (extra: Partial<Bug> = {}): Bug => bug('c1', 'Common bug – Mobile – Dev – Placeholder text is cropped', {
+    surface: 'app', testCaseCode: 'TC_PROD_001',
+    places: [place('p1', 'Add Produce', { testCaseCode: 'TC_PROD_001' }), place('p2', 'Edit Profile', { testCaseCode: 'TC_PROF_002', note: 'The Country field' }), place('p3', 'Reports')],
+    ...extra,
+  });
+  const retest = (placeId: string, result: 'fixed' | 'still-failing'): BugRetest => ({ id: `rt_${placeId}`, sessionId: 's', passId: 'pass_1', placeId, result, note: 'Checked', attempts: 1, environment: 'Pixel', attachments: [], at: '2026-12-08T09:00:00Z' });
+
+  it('labels the bug, lists every place with how its retest went, and says what the ticket is missing', () => {
+    list = [common({
+      status: 'filed', external: { system: 'jira', id: 'QA-7', url: 'https://jira.example.com/QA-7', places: 1 },
+      retests: [retest('p1', 'fixed'), retest('p2', 'still-failing')],
+    })];
+    render(<BugsView project={android} />);
+    // On the row and in the details.
+    expect(screen.getAllByText('Common bug · 3 places')).toHaveLength(2);
+    expect(screen.getByText('1 of 3 places still fail')).toBeTruthy();
+    expect(screen.getByText('TC_PROD_001 +1')).toBeTruthy();
+    const places = within(screen.getByText('Found in 3 places').closest('section')!);
+    expect(places.getAllByRole('listitem').map((x) => x.textContent)).toEqual([
+      expect.stringContaining('Add Produce'), expect.stringContaining('Edit Profile'), expect.stringContaining('Reports'),
+    ]);
+    expect(places.getByText('The Country field')).toBeTruthy();
+    expect(screen.getByText('2 places added since it was filed. Update the ticket in Jira.')).toBeTruthy();
+  });
+
+  it('splits one place off', async () => {
+    list = [common()];
+    const { ConfirmHost } = await import('../../ui');
+    render(<><BugsView project={android} /><ConfirmHost /></>);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Make this place its own bug' })[0]!);
+    fireEvent.click(await screen.findByRole('button', { name: 'Split it off' }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/projects/prj_1/bugs/c1/split', { placeId: 'p2' }));
+  });
+
+  it('merges the bugs the user selects, under a title that fits every place', async () => {
+    list = [bug('b1', 'Login – Mobile – Dev – Save button does nothing', { createdAt: '2026-11-21T10:00:00Z' }), bug('b2', 'Reports – Mobile – Dev – Export button is dead', { createdAt: '2026-11-20T10:00:00Z' }), bug('b3', 'Orders – Mobile – Dev – Total is wrong')];
+    post.mockImplementationOnce(async () => common({ id: 'b2' }));
+    render(<BugsView project={android} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Merge' }));
+    const mergeButton = () => screen.getByRole('button', { name: 'Merge' }) as HTMLButtonElement;
+    expect(mergeButton().disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: /Save button does nothing/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Export button is dead/ }));
+    fireEvent.click(mergeButton());
+    const dialog = within(screen.getByRole('dialog'));
+    // The oldest bug is the one that stays.
+    const title = dialog.getByRole('textbox') as HTMLInputElement;
+    expect(title.value).toBe('Export button is dead');
+    fireEvent.change(title, { target: { value: 'Buttons do nothing when tapped' } });
+    expect(dialog.getByText('Common bug – Mobile – Dev – Buttons do nothing when tapped')).toBeTruthy();
+    fireEvent.click(dialog.getByRole('button', { name: 'Merge 2 bugs' }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/projects/prj_1/bugs/merge', { bugIds: ['b1', 'b2'], title: 'Buttons do nothing when tapped' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('suggests the bugs that look like one problem, and keeps a group the user turned down away', () => {
+    list = [
+      bug('b1', 'Add Produce – Mobile – Dev – Placeholder text is cropped'), bug('b2', 'Profile – Mobile – Dev – Placeholder of the Country field is cut off'),
+      bug('b3', 'Reports – Mobile – Dev – Placeholder is truncated'), bug('b4', 'Orders – Mobile – Dev – Total is wrong'),
+    ];
+    render(<BugsView project={android} />);
+    expect(screen.getByText('3 bugs look like the same problem')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+    expect(within(screen.getByRole('dialog')).getAllByRole('checkbox')).toHaveLength(3);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Not the same' }));
+    expect(screen.queryByText(/look like the same problem/)).toBeNull();
+    cleanup();
+    render(<BugsView project={android} />);
+    expect(screen.queryByText(/look like the same problem/)).toBeNull();
+  });
+
+  it('does not merge app and web bugs, nor while a pass runs', () => {
+    list = [bug('b1', 'Login – Mobile – Dev – Name is cut off', { surface: 'app' }), bug('b2', 'Login – Web – Dev – Name is cut off', { surface: 'web' })];
+    const { unmount } = render(<BugsView project={withWeb} />);
+    expect(screen.queryByText(/look like the same problem/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Merge' }));
+    fireEvent.click(screen.getByRole('button', { name: /Login – Mobile/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Login – Web/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Merge' }));
+    expect(within(screen.getByRole('dialog')).getByText(/merge the two sides separately/)).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Merge 2 bugs' }) as HTMLButtonElement).disabled).toBe(true);
+    unmount();
+    active = view();
+    render(<BugsView project={withWeb} />);
+    expect((screen.getByRole('button', { name: 'Merge' }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

@@ -1,11 +1,12 @@
 import { appendFile, mkdir, open, readFile, copyFile, writeFile, stat, rm, type FileHandle } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
 import type {
-  Artifact, ArtifactKind, Bug, BuildAudit, DocKind, Project, ProjectDoc, ProjectInput, Run, Script,
+  ApprovedCases, Artifact, ArtifactKind, Bug, BuildAudit, DocKind, Project, ProjectDoc, ProjectInput, Run, Script,
   Session, StoredEvent, AgentEvent, TestCase, TestCaseRegeneration, Insight, InsightReport, PassCaseResult, PassItem, TestPass, ToolImage,
+  Team, Handoff,
 } from '@mobpilot/shared';
 import { InvalidSegmentError, newId, NotFoundError, safeSegment } from './ids';
-import { KeyedLock, readAllJson, readJson, removePath, renameWithRetry, writeJson } from './json-file';
+import { KeyedLock, jsonFiles, mapLimited, parseJson, readJson, removePath, renameWithRetry, writeJson } from './json-file';
 
 type Entity = { id: string; projectId: string; createdAt?: string; startedAt?: string; updatedAt?: string };
 
@@ -16,6 +17,15 @@ const byCreatedDesc = (a: Entity, b: Entity): number => stamp(b).localeCompare(s
 
 /** A directory of `<id>.json` documents scoped to one project. */
 class Collection<T extends Entity> {
+  /**
+   * The text of files already read, by project and file name. Lists are read on almost every change an agent
+   * makes, and a big project has thousands of files. Only this class writes them, so its own writes keep the
+   * copy right; each list still looks up which files exist. Text, not objects: every caller gets its own copy.
+   */
+  private readonly texts = new Map<string, Map<string, string>>();
+  /** Writes so far, per file: a file read while it was being rewritten is not kept. */
+  private readonly writes = new Map<string, number>();
+
   constructor(
     private readonly store: Store,
     private readonly dirName: string,
@@ -31,21 +41,43 @@ class Collection<T extends Entity> {
   }
 
   async list(projectId: string): Promise<T[]> {
-    return (await readAllJson<T>(this.dir(projectId))).sort(byCreatedDesc);
+    const dir = this.dir(projectId);
+    const names = await jsonFiles(dir);
+    let kept = this.texts.get(projectId);
+    if (!kept) { kept = new Map(); this.texts.set(projectId, kept); }
+    const files = new Set(names);
+    for (const n of kept.keys()) if (!files.has(n)) kept.delete(n);
+    const all = await mapLimited(names, async (n): Promise<T | undefined> => {
+      let text = kept.get(n);
+      if (text === undefined) {
+        const path = join(dir, n);
+        const before = this.writes.get(path);
+        try { text = await readFile(path, 'utf8'); } catch (e) {
+          if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+          throw e;
+        }
+        if (this.writes.get(path) === before) kept.set(n, text);
+      }
+      return parseJson<T>(text, () => this.store.damaged(join(dir, n)));
+    });
+    return all.filter((v) => v !== undefined).sort(byCreatedDesc);
   }
 
   async get(projectId: string, id: string): Promise<T> {
-    const v = await readJson<T>(this.file(projectId, id));
+    const v = await this.find(projectId, id);
     if (!v) throw new NotFoundError(`${this.label} ${id}`);
     return v;
   }
 
   async find(projectId: string, id: string): Promise<T | undefined> {
-    return readJson<T>(this.file(projectId, id));
+    return readJson<T>(this.file(projectId, id), this.store.damaged);
   }
 
   async put(value: T): Promise<T> {
-    await writeJson(this.file(value.projectId, value.id), value);
+    const path = this.file(value.projectId, value.id);
+    this.forget(value.projectId, path);
+    await writeJson(path, value);
+    this.forget(value.projectId, path);
     return value;
   }
 
@@ -60,7 +92,16 @@ class Collection<T extends Entity> {
   }
 
   async remove(projectId: string, id: string): Promise<void> {
-    await removePath(this.file(projectId, id));
+    const path = this.file(projectId, id);
+    this.forget(projectId, path);
+    await removePath(path);
+    this.forget(projectId, path);
+  }
+
+  /** Drops the copy of a file that is changing; also stops a read that began before the change from being kept. */
+  private forget(projectId: string, path: string): void {
+    this.texts.get(projectId)?.delete(basename(path));
+    this.writes.set(path, (this.writes.get(path) ?? 0) + 1);
   }
 }
 
@@ -74,6 +115,7 @@ class Collection<T extends Entity> {
  *     sessions/<sessionId>.images/<seq>-<n>.<ext> (tool-result screenshots, kept out of the log)
  *     testcases/ bugs/ scripts/ runs/ artifacts/ (one JSON per entity)
  *     passes/<passId>.json, passes/<passId>.items.ndjson, passes/<passId>.results.ndjson
+ *     teams/<teamId>.json, teams/<teamId>.handoffs.ndjson (team runs and their hand-offs)
  *     artifacts/files/<file>
  */
 export class Store {
@@ -88,14 +130,21 @@ export class Store {
   readonly audits: Collection<BuildAudit>;
   /** Test-case regenerations, each with a copy of the cases it started from. */
   readonly regenerations: Collection<TestCaseRegeneration>;
+  /** The test-case titles the user approved in a session or team run (its id), so the agent saves those and no others. */
+  readonly approvedCases: Collection<ApprovedCases>;
   /** Product insights reviews: the findings, and the report around them (one document, id "report"). */
   readonly insights: Collection<Insight>;
   readonly insightReports: Collection<InsightReport>;
   /** Retest and regression passes: a small header each; its cases and results are NDJSON files beside it. */
   readonly passes: Collection<TestPass>;
+  /** Team runs (one agent per phone or portal): a header each; their hand-offs are an NDJSON file beside it. */
+  readonly teams: Collection<Team>;
   private readonly seqs = new Map<string, number>();
+  /** Damaged files already reported: lists are read often, so each is named once. */
+  private readonly reported = new Set<string>();
 
-  constructor(readonly root: string) {
+  /** `onDamaged` hears of each saved file that can't be read (a power cut while it was being saved). It is then skipped. */
+  constructor(readonly root: string, private readonly onDamaged?: (path: string) => void) {
     this.testCases = new Collection(this, 'testcases', 'test case');
     this.bugs = new Collection(this, 'bugs', 'bug');
     this.scripts = new Collection(this, 'scripts', 'script');
@@ -105,10 +154,19 @@ export class Store {
     this.docs = new Collection(this, 'docs', 'document');
     this.audits = new Collection(this, 'audits', 'build audit');
     this.regenerations = new Collection(this, 'regenerations', 'test-case regeneration');
+    this.approvedCases = new Collection(this, 'approved-cases', 'approved test-case list');
     this.insights = new Collection(this, 'insights', 'finding');
     this.insightReports = new Collection(this, 'insight-report', 'insights report');
     this.passes = new Collection(this, 'passes', 'test pass');
+    this.teams = new Collection(this, 'teams', 'team run');
   }
+
+  /** Reports a damaged file, once. */
+  readonly damaged = (path: string): void => {
+    if (this.reported.has(path)) return;
+    this.reported.add(path);
+    this.onDamaged?.(path);
+  };
 
   projectDir(projectId: string): string {
     return join(this.root, 'projects', safeSegment(projectId));
@@ -133,14 +191,14 @@ export class Store {
     const dirs = await readAllJsonDirs(join(this.root, 'projects'));
     const out: Project[] = [];
     for (const d of dirs) {
-      const p = await readJson<Project>(join(this.root, 'projects', d, 'project.json'));
+      const p = await readJson<Project>(join(this.root, 'projects', d, 'project.json'), this.damaged);
       if (p) out.push(p);
     }
     return out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
   async getProject(id: string): Promise<Project> {
-    const p = await readJson<Project>(join(this.projectDir(id), 'project.json'));
+    const p = await readJson<Project>(join(this.projectDir(id), 'project.json'), this.damaged);
     if (!p) throw new NotFoundError(`project ${id}`);
     return p;
   }
@@ -180,6 +238,14 @@ export class Store {
     return join(this.projectDir(projectId), 'sessions', `${safeSegment(sessionId)}.images`);
   }
 
+  /**
+   * A session's hand-over files: its conversation as text for the agent that takes it over to search, and the summary
+   * each new agent was given. Beside the session's own log, not in the agent view every session of the project shares.
+   */
+  handoverDir(projectId: string, sessionId: string): string {
+    return join(this.projectDir(projectId), 'sessions', `${safeSegment(sessionId)}.handover`);
+  }
+
   /** Path of a screenshot saved from a session's tool result. Only names the store writes itself are accepted. */
   sessionImagePath(projectId: string, sessionId: string, name: string): string {
     if (!IMAGE_NAME.test(name)) throw new InvalidSegmentError(name);
@@ -212,10 +278,14 @@ export class Store {
   async appendEvent(projectId: string, sessionId: string, event: AgentEvent): Promise<StoredEvent> {
     const key = `${projectId}/${sessionId}`;
     let seq = this.seqs.get(key);
-    if (seq === undefined) seq = (await this.readEvents(projectId, sessionId)).length;
+    if (seq === undefined) {
+      const past = await this.readEvents(projectId, sessionId);
+      // Past a lost event the last number is higher than the count.
+      seq = Math.max(past.length, (past.at(-1)?.seq ?? -1) + 1);
+    }
     let stored = { ...event, seq, ts: now() } as StoredEvent;
     // Deltas are transient (never persisted), so they must not consume a seq:
-    // persisted seqs stay dense and survive a restart (seq = line count).
+    // persisted seqs stay dense and survive a restart (seq = line count, unless a crash lost a line).
     if (event.kind === 'text_delta') return stored;
     this.seqs.set(key, seq + 1);
     stored = await this.saveImages(projectId, sessionId, stored);
@@ -282,6 +352,7 @@ export class Store {
     await this.sessions.remove(projectId, sessionId);
     await removePath(this.eventsFile(projectId, sessionId));
     await removePath(this.imagesDir(projectId, sessionId));
+    await removePath(this.handoverDir(projectId, sessionId));
     this.seqs.delete(`${projectId}/${sessionId}`);
   }
 
@@ -322,6 +393,33 @@ export class Store {
     await this.passes.remove(projectId, passId);
     await rm(this.passFile(projectId, passId, 'items'), { force: true });
     await rm(this.passFile(projectId, passId, 'results'), { force: true });
+  }
+
+  // ─── Team runs ────────────────────────────────────────────────────────────
+
+  private handoffFile(projectId: string, teamId: string): string {
+    return join(this.projectDir(projectId), 'teams', `${safeSegment(teamId)}.handoffs.ndjson`);
+  }
+
+  /** Appends a hand-off as it is now (sent, taken, answered). Records are never rewritten: the newest per id counts. */
+  async appendHandoff(projectId: string, handoff: Handoff): Promise<void> {
+    await this.lock.run(`handoffs/${projectId}/${handoff.teamId}`, async () => {
+      const file = this.handoffFile(projectId, handoff.teamId);
+      await mkdir(dirname(file), { recursive: true });
+      await appendFile(file, `${JSON.stringify(handoff)}\n`, 'utf8');
+    });
+  }
+
+  /** A team's hand-offs, each as its newest record, oldest first. */
+  async readHandoffs(projectId: string, teamId: string): Promise<Handoff[]> {
+    const latest = new Map<string, Handoff>();
+    for (const h of await readNdjson<Handoff>(this.handoffFile(projectId, teamId))) latest.set(h.id, h);
+    return [...latest.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  async deleteTeam(projectId: string, teamId: string): Promise<void> {
+    await this.teams.remove(projectId, teamId);
+    await rm(this.handoffFile(projectId, teamId), { force: true });
   }
 
   // ─── Artifacts ────────────────────────────────────────────────────────────
@@ -421,7 +519,15 @@ export class Store {
   // ─── Settings blob ────────────────────────────────────────────────────────
 
   async readSettings<T>(): Promise<T | undefined> {
-    return readJson<T>(join(this.root, 'settings.json'));
+    const path = join(this.root, 'settings.json');
+    let bad = false;
+    const value = await readJson<T>(path, () => { bad = true; });
+    if (bad) {
+      // The app starts with the defaults; the next save would write over what is left of these.
+      await copyFile(path, join(this.root, 'settings.damaged.json')).catch(() => undefined);
+      this.damaged(path);
+    }
+    return value;
   }
 
   async writeSettings(value: unknown): Promise<void> {
@@ -437,6 +543,9 @@ const IMAGE_NAME = /^\d{1,9}-\d{1,3}\.(png|jpg|webp|gif)$/;
 
 const hasInlineImages = (e: StoredEvent): boolean =>
   e.kind === 'tool_result' && !!e.images?.some((i) => typeof i.data === 'string');
+
+/** A line's text, without the empty bytes a power cut leaves where an append was lost: the line after them is whole. */
+const lineText = (parts: Buffer[]): string => Buffer.concat(parts).toString('utf8').replace(/^\0+/, '');
 
 /**
  * Calls `onLine` for each line of a file, reading 1 MB at a time, so a file larger than the
@@ -460,7 +569,7 @@ async function forEachLine(file: string, onLine: (line: string) => void | Promis
       let start = 0;
       for (let nl = chunk.indexOf(10); nl !== -1; nl = chunk.indexOf(10, start)) {
         partial.push(chunk.subarray(start, nl));
-        const line = Buffer.concat(partial).toString('utf8');
+        const line = lineText(partial);
         partial = [];
         start = nl + 1;
         await onLine(line);
@@ -468,7 +577,7 @@ async function forEachLine(file: string, onLine: (line: string) => void | Promis
       // The buffer is reused by the next read, so keep a copy of the unfinished line.
       if (start < chunk.length) partial.push(Buffer.from(chunk.subarray(start)));
     }
-    if (partial.length) await onLine(Buffer.concat(partial).toString('utf8'));
+    if (partial.length) await onLine(lineText(partial));
   } finally {
     await fh.close();
   }
@@ -484,8 +593,9 @@ async function readNdjson<T>(file: string): Promise<T[]> {
   }
   const out: T[] = [];
   for (const line of raw.split('\n')) {
-    if (!line.trim()) continue;
-    try { out.push(JSON.parse(line) as T); } catch { /* torn line */ }
+    const text = line.replace(/^\0+/, '');
+    if (!text.trim()) continue;
+    try { out.push(JSON.parse(text) as T); } catch { /* torn line */ }
   }
   return out;
 }

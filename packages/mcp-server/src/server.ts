@@ -5,8 +5,8 @@ import { buildTools, type ToolScope } from './tools.js';
 
 /** MCP server whose tools proxy the MobPilot API for one agent session. */
 export function createMcpServer(apiBaseUrl: string, token: string, scope: ToolScope): McpServer {
-  const server = new McpServer({ name: 'mobpilot', version: '2.0.0' });
-  const api = new ApiClient(apiBaseUrl, token);
+  const server = new McpServer({ name: 'mobpilot', version: '4.0.0' });
+  const api = new ApiClient(apiBaseUrl, token, scope.sessionId || undefined);
   for (const tool of buildTools(api, scope)) {
     server.tool(tool.name, tool.description, tool.inputShape, async (args) => {
       try {

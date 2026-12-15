@@ -6,7 +6,7 @@ import { useQuery } from '../../lib/query';
 import { cx } from '../../lib/format';
 import { useApp } from '../../store/app';
 import { EmptyState, IconButton, Input, Select } from '../../ui';
-import { useShowsWeb } from './state';
+import { useShowsWeb, useStudio } from './state';
 
 const LEVEL_TONE: Record<string, string> = { V: 'text-fg-3', D: 'text-fg-3', I: 'text-info', W: 'text-warning', E: 'text-danger', F: 'text-danger font-semibold' };
 const MAX = 2000;
@@ -78,7 +78,9 @@ function DeviceLogs() {
 }
 
 function WebConsole({ projectId }: { projectId: string }) {
-  const logs = useQuery(`web/${projectId}/console`, () => get<{ ts: string; type: string; text: string }[]>(`/web/${projectId}/console`), { pollMs: 2000 });
+  const webTab = useStudio((s) => s.webTab);
+  const tq = webTab ? `?tab=${encodeURIComponent(webTab)}` : '';
+  const logs = useQuery(`web/${projectId}/console${tq}`, () => get<{ ts: string; type: string; text: string }[]>(`/web/${projectId}/console${tq}`), { pollMs: 2000 });
   const list = logs.data ?? [];
   return (
     <div className="h-full overflow-auto px-2 py-1 font-mono text-caption leading-[1.6]">

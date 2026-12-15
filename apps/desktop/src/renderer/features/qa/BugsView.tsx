@@ -1,15 +1,16 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Bug as BugIcon, BugPlay, CheckCircle2, ExternalLink, FileDown, Globe, Pencil, Plug, Plus, RotateCcw, Send, Smartphone, Trash2, X } from 'lucide-react';
-import { LIMITS, bugSurface, hasAppAndWeb, lastRetest, reopenStatus, type Bug, type BugStatus, type Priority, type Project, type Surface } from '@mobpilot/shared';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Bug as BugIcon, BugPlay, CheckCircle2, Combine, ExternalLink, FileDown, Globe, Pencil, Plug, Plus, RotateCcw, Send, Smartphone, Trash2, X } from 'lucide-react';
+import { COMMON_BUG, LIMITS, bugCaseCodes, bugSurface, findBug, hasAppAndWeb, isCommonBug, lastRetest, reopenStatus, type Bug, type BugStatus, type Priority, type Project, type Surface } from '@mobpilot/shared';
 import { apiUrl, del, download, post, put } from '../../lib/api';
 import { keys, useActivePass, useBugs, useSettings } from '../../lib/data';
 import { PassBanner, RETEST_ROW_LABEL, RETEST_TONE, RetestDialog, RetestHistory } from './Retest';
 import { invalidate } from '../../lib/query';
-import { cx, timeAgo } from '../../lib/format';
+import { cx, plural, timeAgo } from '../../lib/format';
 import { first, rules, useValidation } from '../../lib/validate';
 import { Badge, Button, Dialog, EmptyState, ErrorNote, Field, IconButton, Input, PageHeader, SectionTitle, Select, Skeleton, Tabs, Textarea, confirmDialog, toast, type Tone } from '../../ui';
 import { PRIORITY_TONE } from './TestCasesView';
-import { EvidenceStrip } from './Evidence';
+import { EvidenceStrip, bugRegions } from './Evidence';
+import { BugPlaces, MergeDialog, MergeSuggestion, placesOutcome, useMergeSuggestions } from './CommonBug';
 import { useApp } from '../../store/app';
 
 const STATUS_TONE: Record<BugStatus, Tone> = { open: 'danger', filed: 'info', closed: 'neutral' };
@@ -27,10 +28,11 @@ export function BugsView({ project }: { project: Project }) {
   const onTab = (b: Bug, t: 'all' | Surface): boolean => !split || t === 'all' || bugSurface(b, project) === t;
   const all = useMemo(() => everything.filter((b) => onTab(b, tab)), [everything, tab, split, project.platform]); // eslint-disable-line react-hooks/exhaustive-deps -- onTab only reads these
   const list = useMemo(() => all.filter((b) => filter === 'all' || b.status === filter), [all, filter]);
-  const current = all.find((b) => b.id === sel) ?? list[0];
+  // A bug that was merged is found through the common bug it is part of now.
+  const current = (sel ? findBug(all, sel) : undefined) ?? list[0];
 
   // Only once the bugs are loaded: a bug picked by a link must not be dropped while the list is still empty.
-  useEffect(() => { if (bugs.data && sel && !all.some((b) => b.id === sel)) setSel(null); }, [all, sel, bugs.data]);
+  useEffect(() => { if (bugs.data && sel && !findBug(all, sel)) setSel(null); }, [all, sel, bugs.data]);
   const tabCount = (t: Surface): number => everything.filter((b) => bugSurface(b, project) === t).length;
   // A link from a pass report selects that bug, whatever tab or filter was on.
   const linked = useApp((s) => s.bugId);
@@ -41,6 +43,14 @@ export function BugsView({ project }: { project: Project }) {
   const passRunning = !!useActivePass(project.id).data;
   const openBugs = all.filter((b) => b.status !== 'closed');
   const retestBlocked = passRunning ? 'A retest or regression pass is running: wait for it to finish or stop it.' : undefined;
+
+  // Merging bugs that are one problem: the ones the user ticks, or a group that looks alike.
+  const [picking, setPicking] = useState<Set<string> | null>(null);
+  const [merging, setMerging] = useState<Bug[] | null>(null);
+  const closeMerge = useCallback(() => setMerging(null), []);
+  const suggestions = useMergeSuggestions(project, all);
+  const suggested = suggestions.groups[0];
+  const pick = (id: string): void => setPicking((cur) => { const n = new Set(cur); if (!n.delete(id)) n.add(id); return n; });
 
   const [exporting, setExporting] = useState<'project' | 'all' | null>(null);
   const exportPdf = async (scope: 'project' | 'all'): Promise<void> => {
@@ -94,21 +104,43 @@ export function BugsView({ project }: { project: Project }) {
                     {f} <span className="text-fg-3">{f === 'all' ? all.length : all.filter((b) => b.status === f).length}</span>
                   </button>
                 ))}
+                {!picking && all.length > 1 && (
+                  <button type="button" onClick={() => setPicking(new Set())} disabled={passRunning}
+                    title={passRunning ? 'A retest or regression pass is running: merge bugs when it has finished.' : 'Merge bugs that are the same problem into one common bug'}
+                    className="ml-auto flex items-center gap-1 rounded-tag px-2 py-1 text-caption text-fg-3 hover:text-fg-2 disabled:text-fg-disabled"><Combine size={13} />Merge</button>
+                )}
               </div>
+              {picking ? (
+                <div className="flex items-center gap-2 border-b border-line bg-accent-soft px-4 py-2">
+                  <span className="min-w-0 flex-1 text-label">{picking.size ? `${plural(picking.size, 'bug')} selected` : 'Select the bugs that are the same problem'}</span>
+                  <Button size="sm" variant="ghost" onClick={() => setPicking(null)}>Cancel</Button>
+                  <Button size="sm" variant="primary" disabled={picking.size < 2} onClick={() => setMerging(all.filter((b) => picking.has(b.id)))}>Merge</Button>
+                </div>
+              ) : suggested && !passRunning ? (
+                <MergeSuggestion group={suggested} more={suggestions.groups.length - 1} onReview={() => setMerging(suggested)} onDismiss={() => suggestions.dismiss(suggested)} />
+              ) : null}
               <div className="min-h-0 flex-1 overflow-y-auto">
                 {list.length === 0 && <p className="px-4 py-6 text-center text-label text-fg-3">{all.length === 0 ? `No ${tab === 'web' ? 'web' : 'app'} bugs reported.` : `No ${filter} bugs here.`}</p>}
                 {list.map((b) => {
-                  const r = lastRetest(b);
+                  const common = isCommonBug(b);
+                  const r = common ? undefined : lastRetest(b);
+                  const places = common ? placesOutcome(b) : undefined;
+                  const codes = bugCaseCodes(b);
                   return (
-                    <button key={b.id} type="button" onClick={() => setSel(b.id)}
-                      className={cx('block w-full border-b border-line px-4 py-3 text-left', current?.id === b.id ? 'bg-surface-1 shadow-[inset_3px_0_0_var(--accent)]' : 'hover:bg-surface-2')}>
-                      <div className="line-clamp-2 text-body-s font-medium">{b.title}</div>
+                    <button key={b.id} type="button" onClick={() => (picking ? pick(b.id) : setSel(b.id))} aria-pressed={picking ? picking.has(b.id) : undefined}
+                      className={cx('block w-full border-b border-line px-4 py-3 text-left', (picking ? picking.has(b.id) : current?.id === b.id) ? 'bg-surface-1 shadow-[inset_3px_0_0_var(--accent)]' : 'hover:bg-surface-2')}>
+                      <div className="flex items-start gap-2.5">
+                        {picking && <input type="checkbox" tabIndex={-1} aria-hidden="true" readOnly className="pointer-events-none mt-1 accent-[var(--accent)]" checked={picking.has(b.id)} />}
+                        <div className="line-clamp-2 text-body-s font-medium">{b.title}</div>
+                      </div>
                       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        {common && <Badge tone="accent">{COMMON_BUG} · {plural(b.places!.length, 'place')}</Badge>}
                         <Badge tone={PRIORITY_TONE[b.severity]}>{b.severity}</Badge>
                         <Badge tone={STATUS_TONE[b.status]} className="capitalize">{b.status}</Badge>
                         {split && tab === 'all' && <Badge>{bugSurface(b, project) === 'web' ? 'Web' : 'App'}</Badge>}
                         {r && <span title={`Last retest ${timeAgo(r.at)}: ${r.note}`}><Badge tone={RETEST_TONE[r.result]}>{RETEST_ROW_LABEL[r.result]}</Badge></span>}
-                        {b.testCaseCode && <span className="font-mono text-caption text-fg-3">{b.testCaseCode}</span>}
+                        {places && <Badge tone={places.tone}>{places.text}</Badge>}
+                        {codes[0] && <span className="font-mono text-caption text-fg-3" title={codes.length > 1 ? codes.join(', ') : undefined}>{codes[0]}{codes.length > 1 ? ` +${codes.length - 1}` : ''}</span>}
                         <span className="ml-auto text-caption text-fg-3">{timeAgo(b.createdAt)}</span>
                       </div>
                     </button>
@@ -124,6 +156,8 @@ export function BugsView({ project }: { project: Project }) {
         {editing && <BugForm project={project} bug={editing === 'new' ? undefined : editing} surface={tab === 'all' ? undefined : tab} onDone={(id) => { setEditing(null); if (id) setSel(id); }} />}
       </Dialog>
       <RetestDialog project={project} bugs={retest ?? []} open={!!retest} onClose={() => setRetest(null)} />
+      <MergeDialog project={project} bugs={merging} onClose={closeMerge}
+        onMerged={(b) => { setMerging(null); setPicking(null); setSel(b.id); invalidate(keys.bugs(project.id)); invalidate(keys.summary(project.id)); }} />
     </div>
   );
 }
@@ -143,7 +177,8 @@ function BugDetail({ project, bug, onEdit, onRetest, retestBlocked }: { project:
   };
   const setStatus = async (status: BugStatus) => { await put(`/projects/${project.id}/bugs/${bug.id}`, { status }).catch((e) => toast.error(e)); refresh(); };
   const remove = async () => {
-    if (!(await confirmDialog({ title: 'Delete this bug?', danger: true, confirmLabel: 'Delete' }))) return;
+    const body = isCommonBug(bug) ? `It is a common bug: all ${bug.places!.length} places go with it. To keep some of them, split them off first.` : undefined;
+    if (!(await confirmDialog({ title: 'Delete this bug?', ...(body ? { body } : {}), danger: true, confirmLabel: 'Delete' }))) return;
     await del(`/projects/${project.id}/bugs/${bug.id}`).catch((e) => toast.error(e));
     refresh();
   };
@@ -152,7 +187,7 @@ function BugDetail({ project, bug, onEdit, onRetest, retestBlocked }: { project:
     ['Severity', <Badge key="s" tone={PRIORITY_TONE[bug.severity]}>{bug.severity}</Badge>],
     ['Priority', <Badge key="p" tone={PRIORITY_TONE[bug.priority ?? bug.severity]}>{bug.priority ?? bug.severity}</Badge>],
     ['Reproducibility', bug.reproducibility ?? '—'],
-    ['Test case', bug.testCaseCode ? <span key="t" className="font-mono">{bug.testCaseCode}</span> : '—'],
+    [bugCaseCodes(bug).length > 1 ? 'Test cases' : 'Test case', bugCaseCodes(bug).length ? <span key="t" className="font-mono">{bugCaseCodes(bug).join(', ')}</span> : '—'],
     ['Status', <Badge key="st" tone={STATUS_TONE[bug.status]} className="capitalize">{bug.status}</Badge>],
     ['Reported', timeAgo(bug.createdAt)],
   ];
@@ -166,7 +201,12 @@ function BugDetail({ project, bug, onEdit, onRetest, retestBlocked }: { project:
         <div className="flex items-start gap-3 px-8 py-6 @5xl:col-start-1 @5xl:row-start-1">
           <div className="min-w-0 flex-1">
             <h2 className="text-title leading-snug font-semibold">{bug.title}</h2>
-            {bug.category && <Badge className="mt-1.5" tone="danger">{bug.category}</Badge>}
+            {(bug.category || isCommonBug(bug)) && (
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {isCommonBug(bug) && <Badge tone="accent">{COMMON_BUG} · {plural(bug.places!.length, 'place')}</Badge>}
+                {bug.category && <Badge tone="danger">{bug.category}</Badge>}
+              </div>
+            )}
             {bug.description && <p className="mt-1.5 text-body-s whitespace-pre-wrap text-fg-2">{bug.description}</p>}
             {bug.note && <p className="mt-2 rounded-tag border border-warning/40 bg-warning-soft px-2.5 py-1.5 text-caption whitespace-pre-wrap text-fg"><span className="font-semibold">Note: </span>{bug.note}</p>}
           </div>
@@ -206,10 +246,12 @@ function BugDetail({ project, bug, onEdit, onRetest, retestBlocked }: { project:
             <div className="rounded-tile border border-success/25 bg-success-soft/40 p-3.5"><SectionTitle>Expected</SectionTitle><p className="text-body-s whitespace-pre-wrap">{bug.expected || '—'}</p></div>
             <div className="rounded-tile border border-danger/25 bg-danger-soft/40 p-3.5"><SectionTitle>Actual</SectionTitle><p className="text-body-s whitespace-pre-wrap">{bug.actual || '—'}</p></div>
           </section>
-          {bug.attachments.length > 0 && (
+          <BugPlaces project={project} bug={bug} onChanged={refresh} />
+          {/* A common bug's evidence is shown with its places. */}
+          {bug.attachments.length > 0 && !isCommonBug(bug) && (
             <section className="px-8 py-6">
               <SectionTitle>Evidence</SectionTitle>
-              <EvidenceStrip projectId={project.id} ids={bug.attachments} region={bug.region} skipAnnotated={!!bug.region} />
+              <EvidenceStrip projectId={project.id} ids={bug.attachments} regions={bugRegions(bug)} skipAnnotated={bugRegions(bug).length > 0} />
             </section>
           )}
           <RetestHistory project={project} bug={bug} />
@@ -229,6 +271,8 @@ function BugActions({ bug, filing, jira, clickup, onFile, onStatus, onRetest, re
   onRetest: () => void; retestBlocked?: string;
 }) {
   const go = useApp((s) => s.go);
+  // Places found after the ticket was made: the developers do not see them there.
+  const added = bug.external && isCommonBug(bug) ? bug.places!.length - (bug.external.places ?? 1) : 0;
   const trackers = ([['jira', 'Jira', jira], ['clickup', 'ClickUp', clickup]] as const).filter(([, , on]) => on);
   return (
     <section className="space-y-2 border-t border-line pt-6">
@@ -246,6 +290,7 @@ function BugActions({ bug, filing, jira, clickup, onFile, onStatus, onRetest, re
           <p className="text-caption text-fg-3">Add a Jira or ClickUp token in Settings → Integrations to file bugs from here.</p>
         </>
       )}
+      {added > 0 && <p className="text-caption text-fg-3">{plural(added, 'place')} added since it was filed. Update the ticket in {bug.external!.system === 'jira' ? 'Jira' : 'ClickUp'}.</p>}
       <Button className="w-full" variant="outline" icon={<BugPlay size={14} />} disabled={!!retestBlocked} onClick={onRetest}
  title={retestBlocked ?? 'The developers fixed it? The agent follows the steps again and closes the bug when the fix holds.'}>Retest bug</Button>
       {bug.status !== 'closed'

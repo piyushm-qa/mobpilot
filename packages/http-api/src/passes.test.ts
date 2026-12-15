@@ -134,7 +134,7 @@ describe('bug retest', () => {
 
     expect((await retest(pid, sid, { bugId: sometimes.id, result: 'fixed', attempts: 3, note: 'ok' })).body.error).toMatch(/at least 5 times/);
     // A tooling failure says nothing about the fix: blocked, and the bug stays open.
-    const env = await retest(pid, sid, { bugId: sometimes.id, result: 'still-failing', attempts: 1, note: 'Stopped: device offline' });
+    const env = await retest(pid, sid, { bugId: sometimes.id, result: 'still-failing', attempts: 1, note: 'Stopped: error: device offline' });
     expect(env.body).toMatchObject({ result: 'blocked', status: 'open' });
 
     // A closed bug that still fails goes back to "filed" while it has its Jira ticket.
@@ -267,6 +267,42 @@ describe('regression pass', () => {
     expect(view.summary.cases).toMatchObject({ total: 2, passed: 2, failed: 0, notRun: 0 });
     expect(view.summary.bugs).toMatchObject({ total: 1, stillFailing: 1 });
     expect((await call<PassView[]>('GET', `/projects/${pid}/passes`)).body.map((v) => v.pass.counts.passed)).toEqual([2]);
+  });
+
+  it('hands the cases it blocked out once more at the end, unless a bug or the build is in the way', async () => {
+    const pid = await regressionProject();
+    const pass = (await call<PassView>('POST', `/projects/${pid}/regressions`, { target: 'web' })).body.pass;
+    const sid = pass.sessionId;
+    const [pay, refund] = (await next(pid, sid)).cases!;
+    const record = (code: string, body: object) => call('PATCH', `/projects/${pid}/testcases/by-code/${code}`, { sessionId: sid, ...body });
+    await record(pay!.code, { status: 'blocked', blockedReason: 'environment', actual: 'Rate limited (429)' });
+    await record(refund!.code, { status: 'blocked', blockedReason: 'bug', actual: 'Pay does nothing' });
+
+    const again = (await next(pid, sid)) as Awaited<ReturnType<typeof next>> & { again?: boolean };
+    expect(again).toMatchObject({ kind: 'cases', again: true });
+    expect(again.cases).toEqual([expect.objectContaining({ code: pay!.code, blockedBefore: 'Device, browser or server problem: Rate limited (429)' })]);
+    await record(pay!.code, { status: 'blocked', blockedReason: 'environment', actual: 'Rate limited (429)' });
+    // Once only: still blocked stays blocked.
+    expect((await next(pid, sid)).kind).toBe('done');
+    const blocked = await cases(pid, pass.id, '?result=blocked');
+    expect(blocked.items.map((i) => (i.result as { blockedReason?: string }).blockedReason)).toEqual(['environment', 'bug']);
+  });
+
+  it('"Run blocked again" runs only the blocked cases, without bugs or scripts', async () => {
+    const pid = await regressionProject();
+    await bug(pid, { title: 'Refund twice', surface: 'web' });
+    const none = await call<{ error: string }>('POST', `/projects/${pid}/regressions`, { target: 'web', onlyBlocked: true });
+    expect([none.status, none.body.error]).toEqual([400, 'No test case is blocked in this scope.']);
+    const tc = (await call<{ code: string; title: string; id: string }[]>('GET', `/projects/${pid}/testcases`)).body;
+    const refund = tc.find((c) => c.title === 'Refund in the browser')!;
+    expect((await call<{ blockedReason?: string }>('PUT', `/projects/${pid}/testcases/${refund.id}`, { status: 'blocked', blockedReason: 'sign-in' })).body.blockedReason).toBe('sign-in');
+
+    const { pass } = (await call<PassView>('POST', `/projects/${pid}/regressions`, { target: 'web', onlyBlocked: true })).body;
+    expect(pass).toMatchObject({ bugIds: [], scriptIds: [], scope: { onlyBlocked: true }, counts: { total: 1 } });
+    expect(prompts[0]).toContain('blocked last time');
+    expect((await srv.ctx.store.sessions.get(pid, pass.sessionId)).title).toBe('Run blocked again');
+    const batch = await next(pid, pass.sessionId);
+    expect(batch.cases).toEqual([expect.objectContaining({ code: refund.code, blockedBefore: 'Sign-in needed' })]);
   });
 
   it('refuses an empty scope, and a regeneration while the pass works', async () => {

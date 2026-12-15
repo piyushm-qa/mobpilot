@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, safeStorage, shell } from 'electron';
 import { startServer, type MobPilotServer, type SecretCodec } from '@mobpilot/http-api';
-import { findClaudeBin } from '@mobpilot/doctor';
+import { findClaudeBin, findCodexBin } from '@mobpilot/doctor';
 import { PathGrants, allowPermission, canNavigate, canOpenExternal, canOpenPath, canOpenTrace, canShowItem } from './policy';
 import { electronPdfRenderer } from './pdf';
 import { electronAnnotator } from './annotate';
@@ -83,8 +83,12 @@ async function boot(): Promise<void> {
       mcpRuntimeEnv: nodeEnv,
       // Desktop launches often lack ~/.local/bin or %APPDATA%\npm on PATH: look where installers put it.
       defaultClaudeBin: process.env['MOBPILOT_CLAUDE_BIN'] ?? findClaudeBin() ?? (process.platform === 'win32' ? 'claude.cmd' : 'claude'),
+      // Looked up each time: the Codex app's folder changes with its updates.
+      findCodexBin: () => process.env['MOBPILOT_CODEX_BIN'] ?? findCodexBin(),
       // The QA playbook (repo .claude/skills/qa-playbook, shipped in resources/qa-skills).
       skillsDir: isDev ? resolve(__dirname, '../../../../.claude/skills') : join(process.resourcesPath, 'qa-skills'),
+      // Accounts added in Settings → Agent: one folder each, with its sign-in and conversations.
+      accountsDir: join(app.getPath('userData'), 'agent-accounts'),
     },
   };
   try {

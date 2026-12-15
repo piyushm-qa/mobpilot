@@ -14,15 +14,20 @@ export class AdbError extends Error {
   }
 }
 
-/** Runs `adb <args>` and resolves with raw stdout bytes; rejects with AdbError. */
-export type AdbRunner = (args: string[]) => Promise<Buffer>;
+export interface AdbRunOptions {
+  /** How long the command may take; a minute unless it copies something big. */
+  timeoutMs?: number;
+}
 
-export const execAdbRunner: AdbRunner = (args) =>
+/** Runs `adb <args>` and resolves with raw stdout bytes; rejects with AdbError. */
+export type AdbRunner = (args: string[], opts?: AdbRunOptions) => Promise<Buffer>;
+
+export const execAdbRunner: AdbRunner = (args, opts) =>
   new Promise<Buffer>((resolve, reject) => {
     execFile(
       sdkTool('adb'),
       args,
-      { encoding: 'buffer', maxBuffer: MAX_BUFFER, timeout: 60_000 },
+      { encoding: 'buffer', maxBuffer: MAX_BUFFER, timeout: opts?.timeoutMs ?? 60_000 },
       (err, stdout, stderr) => {
         if (err) {
           const code = err.code ?? null;

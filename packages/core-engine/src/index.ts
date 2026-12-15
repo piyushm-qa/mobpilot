@@ -8,7 +8,8 @@ export {
   walk, findMatches, nodeAtPath, nodeAtPoint, countMatches, rankLocators, a11yFindings,
   inspectNode, compactTree, toWdioSelector, fromWdioSelector,
 } from './locators';
-export { ScreenRecorder, MAX_RECORD_SECONDS } from './recorder';
+export { layoutFromTree } from './layout';
+export { ScreenRecorder, RecorderError, MAX_RECORD_SECONDS } from './recorder';
 export { BadRequestError, assertSerial, assertPackageName, assertAvdName, assertPermissionName, isValidPackageName } from './validate';
 export { parsePermissions, type AppPermission } from './parse/permissions';
 export { IosEngine, DEFAULT_WDA_BUNDLE_ID, modelName, type IosEngineOptions } from './ios/ios-engine';

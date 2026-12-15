@@ -1,10 +1,10 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { AgentDeviceDriver, DeviceEngine, DeviceWatcher, IosEngine, androidSdkRoot, goIosPath, sdkTool, setAndroidSdkRoot, setBundledGoIosDir, setGoIosPath, type PhoneDriverMode } from '@mobpilot/core-engine';
 import { AppiumServer, agentBrowserSpec, agentDeviceSpec, makeJsonCliRunner, type RuntimeEnv } from '@mobpilot/appium-runner';
-import { detectJavaHome, guessAndroidHome } from '@mobpilot/doctor';
+import { claudeStatus, detectJavaHome, guessAndroidHome } from '@mobpilot/doctor';
 import type { ProcessRunner } from '@mobpilot/ai-orchestrator';
 import { Store } from '@mobpilot/store';
 import { closeAllLiveBrowsers, configureLiveBrowsers, playwrightChromiumPath, type WebDriverMode } from '@mobpilot/web-runner';
@@ -18,6 +18,7 @@ import { registerIosRoutes } from './routes/ios';
 import { registerMirrorRoutes } from './routes/mirror';
 import { registerProjectRoutes } from './routes/projects';
 import { registerQaRoutes } from './routes/qa';
+import { registerCaseRoutes } from './routes/cases';
 import { registerRegenerateRoutes } from './routes/regenerate';
 import { registerPassRoutes } from './routes/passes';
 import { recordScriptResults } from './services/passes';
@@ -27,6 +28,13 @@ import { registerSystemRoutes } from './routes/system';
 import { registerWebRoutes } from './routes/web';
 import { registerReportRoutes, type PdfRenderer } from './routes/reports';
 import { AgentManager } from './services/agents';
+import { HarnessService } from './services/harnesses';
+import { AccountService } from './services/accounts';
+import { registerAccountRoutes } from './routes/accounts';
+import { Orchestrator } from './services/orchestrator';
+import { TeamService } from './services/teams';
+import { registerOrchestratorRoutes } from './routes/orchestrator';
+import { registerTeamRoutes } from './routes/teams';
 import { RecordingService } from './services/recordings';
 import { AuditService } from './services/audits';
 import { RunManager } from './services/runs';
@@ -54,8 +62,15 @@ export interface ServerOptions {
     mcpRuntimeCommand: string;
     mcpRuntimeEnv?: Record<string, string>;
     defaultClaudeBin: string;
+    /**
+     * Finds Codex when Settings has no path for it, each time it is needed: the Codex app's folder changes with
+     * its updates. Unset or nothing found: `codex` on PATH.
+     */
+    findCodexBin?: () => string | undefined;
     /** Folder of extra (general QA) skills to give the agent. */
     skillsDir?: string;
+    /** Where accounts added in Settings → Agent keep their sign-ins and conversations; default: next to the workspace. */
+    accountsDir?: string;
   };
   /** The API's own base URL (passed to the MCP server). */
   apiBaseUrl: string;
@@ -69,6 +84,8 @@ export interface ServerOptions {
   pdf?: PdfRenderer;
   /** Draws labelled highlight boxes on bug screenshots (the desktop app passes a Chromium renderer). */
   annotator?: (png: Buffer, regions: BugRegion[]) => Promise<Buffer>;
+  /** The orchestrator's clock for its stuck and waiting checks (tests move it on). */
+  clock?: () => number;
 }
 
 /** Constant-time token check (a plain !== leaks how many leading characters matched). */
@@ -89,7 +106,7 @@ export interface MobPilotServer {
 /** Builds the MobPilot HTTP API (does not listen). */
 export async function createServer(opts: ServerOptions): Promise<MobPilotServer> {
   const app = Fastify({ logger: loggerOptions(opts.logDir), bodyLimit: 60 * 1024 * 1024 });
-  const store = new Store(opts.workspaceRoot);
+  const store = new Store(opts.workspaceRoot, (file) => app.log.warn({ file }, 'A saved file is damaged and was skipped'));
   const settings = new SettingsService(store, opts.secretCodec ?? plainCodec);
   const s0 = await settings.get();
   // iPhones: go-ios from the settings, else the copy in the runtime folder, else PATH.
@@ -102,7 +119,8 @@ export async function createServer(opts: ServerOptions): Promise<MobPilotServer>
   const engine = opts.engine ?? new DeviceEngine(undefined, undefined, new IosEngine({ wdaBundleId: () => wdaBundleId }), { agentDevice, phoneDriver: () => phoneDriver });
   const bus = new EventBus();
   const live = new EventBus();
-  const recordings = new RecordingService(store, engine, live);
+  const recordings = new RecordingService(store, engine, live, join(opts.workspaceRoot, 'recordings.json'));
+  await recordings.recover();
   const audits = new AuditService({ store, engine, live });
 
   // Android SDK: settings override → env → common install locations.
@@ -144,24 +162,56 @@ export async function createServer(opts: ServerOptions): Promise<MobPilotServer>
     return engine.setShowTouches(id, on);
   });
   const agentOpts = opts.agent;
-  const agents = new AgentManager(store, async () => {
+  const agentDir = join(opts.workspaceRoot, 'agent');
+  // The programs and the tool server. Which program and model a session runs on is the session's own (Settings → Agent).
+  const agentConfig = async () => {
     if (!agentOpts) return undefined;
     const s = await settings.get();
     return {
       claudeBin: s.claudeBin?.trim() || agentOpts.defaultClaudeBin,
+      codexBin: s.codexBin?.trim() || agentOpts.findCodexBin?.() || 'codex',
       mcpServerPath: agentOpts.mcpServerPath,
       mcpRuntimeCommand: agentOpts.mcpRuntimeCommand,
       mcpEnv: { ...agentOpts.mcpRuntimeEnv, MOBPILOT_API: opts.apiBaseUrl, MOBPILOT_TOKEN: opts.token },
-      workspaceDir: join(opts.workspaceRoot, 'agent'),
+      workspaceDir: agentDir,
       extraSkillsDir: agentOpts.skillsDir,
-      model: s.agentModel?.trim() || undefined,
     };
-  }, opts.agentRunner);
+  };
+  // Each added account keeps its sign-in and conversations in a folder of its own, out of the agents' reach.
+  const accounts = new AccountService({
+    settings, config: agentConfig, dir: agentOpts?.accountsDir ?? join(dirname(opts.workspaceRoot), 'agent-accounts'), runner: opts.agentRunner, now: opts.clock,
+    // The program cards say whether an account is signed in: a changed list is asked about again.
+    onChange: () => harnesses.forget(),
+  });
+  const harnesses: HarnessService = new HarnessService({ config: agentConfig, claudeStatus: (bin) => claudeStatus(bin), runner: opts.agentRunner, codexCheck: (fresh) => accounts.codexCheck(fresh), claudeCheck: (fresh) => accounts.claudeReady(fresh) });
+  let bins = `${s0.claudeBin ?? ''}\n${s0.codexBin ?? ''}`;
+  settings.onChange((s) => {
+    // A new path in Settings → Agent: ask the programs again.
+    const next = `${s.claudeBin ?? ''}\n${s.codexBin ?? ''}`;
+    if (next !== bins) { bins = next; harnesses.forget(); accounts.forget(); }
+  });
+  const agents = new AgentManager(store, agentConfig, opts.agentRunner, {
+    settings: () => settings.get(),
+    accounts,
+  });
+  // A recording never outlives the agent that started it.
+  agents.setIdleHook((sessionId) => recordings.sessionEnded(sessionId));
+  // Settings → Agent shows how many agents run on each account.
+  accounts.setRunning(() => agents.runningByAccount());
+  // Every agent goes through the orchestrator: limits, one agent per phone or portal, problems, the tree.
+  const orchestrator = new Orchestrator(store, settings, bus, { now: opts.clock });
+  orchestrator.attach(agents);
+  // The tree shows each agent's account by name.
+  orchestrator.setAccountNames((id) => accounts.nameNow(id));
+  await Promise.all([accounts.accounts('claude'), accounts.accounts('codex')]);
+  // Agents cut off when MobPilot last closed are interrupted now; a message carries each one on.
+  await orchestrator.recover();
   const webhooks = new WebhookStore(join(opts.workspaceRoot, 'webhooks.json'));
   const safeFetch = makeSafeFetch();
 
-  const ctx: ServerContext = {
-    engine, store, bus, live, recordings, audits, settings, runtime, appium, runs, agents, webhooks,
+  // `teams` needs the context itself, so it is added right after.
+  const ctx = {
+    engine, store, bus, live, recordings, audits, settings, runtime, appium, runs, agents, harnesses, accounts, agentDir, orchestrator, webhooks,
     checkHostPath: makeHostPathCheck(opts.workspaceRoot, opts.isUserChosenPath),
     safeFetch,
     pdf: opts.pdf,
@@ -180,7 +230,8 @@ export async function createServer(opts: ServerOptions): Promise<MobPilotServer>
         runtimeDir: runtime.runtimeDir,
       };
     },
-  };
+  } as ServerContext;
+  ctx.teams = new TeamService(ctx);
   // A script run started by a regression pass's agent records its case results in that pass.
   runs.onCaseResults = (run, results) => recordScriptResults(ctx, run, results);
 
@@ -188,6 +239,8 @@ export async function createServer(opts: ServerOptions): Promise<MobPilotServer>
     origin: (origin, cb) => cb(null, !origin || LOCAL_ORIGIN.test(origin)),
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
     allowedHeaders: ['content-type', 'x-mobpilot-token'],
+    // The window asks before each request whether it may send it; remembering the answer halves its traffic.
+    maxAge: 600,
   });
 
   // Every API call must carry the per-launch token: the server is reachable by
@@ -225,11 +278,15 @@ export async function createServer(opts: ServerOptions): Promise<MobPilotServer>
   registerMirrorRoutes(app);
   registerProjectRoutes(app, ctx);
   registerQaRoutes(app, ctx);
+  registerCaseRoutes(app, ctx);
   registerRegenerateRoutes(app, ctx);
   registerPassRoutes(app, ctx);
   registerReportRoutes(app, ctx);
   registerWebRoutes(app, ctx);
   registerAgentRoutes(app, ctx);
+  registerAccountRoutes(app, ctx);
+  registerOrchestratorRoutes(app, ctx);
+  registerTeamRoutes(app, ctx);
   registerAuditRoutes(app, ctx);
   registerSpeechRoutes(app, speechTranscriber(localTranscriber(runtime.runtimeDir), groqTranscriber(() => ctx.settings.secret('groqApiKey'), safeFetch)));
   registerInsightRoutes(app, ctx);
@@ -256,7 +313,10 @@ export async function createServer(opts: ServerOptions): Promise<MobPilotServer>
     const watcher = new DeviceWatcher(() => engine.listDevices().catch(() => []), opts.watchIntervalMs ?? 2500);
     const it = watcher.watch();
     ac.signal.addEventListener('abort', () => { void it.return(undefined); });
-    for await (const ev of it) bus.publish(ev as unknown as { type: string; timestamp: string });
+    for await (const ev of it) {
+      bus.publish(ev as unknown as { type: string; timestamp: string });
+      if (ev.type === 'device.connected') void recordings.deviceConnected(ev.deviceId);
+    }
   })();
   const stopDispatcher = new WebhookDispatcher(bus, webhooks, { fetchImpl: safeFetch }).start();
 
@@ -266,6 +326,7 @@ export async function createServer(opts: ServerOptions): Promise<MobPilotServer>
   app.addHook('preClose', async () => {
     closing = true;
     agents.stopAll();
+    await accounts.close();
     closeSseStreams(app.server);
   });
   // close() ends only the connections idle when it starts: a request still being answered (a cancelled question
@@ -276,8 +337,10 @@ export async function createServer(opts: ServerOptions): Promise<MobPilotServer>
   });
   app.addHook('onClose', async () => {
     ac.abort();
+    orchestrator.close();
     stopDispatcher();
-    recordings.stopAll();
+    // Before the phones and browsers are let go: a recording still on is saved first.
+    await recordings.closeAll();
     engine.ios?.stopAll();
     appium.stop();
     await engine.releaseAllAgentDevice().catch(() => undefined);

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile, readdir, rm } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, readdir, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 /** Windows reports these while another handle briefly holds the target (a concurrent rename, a reader, antivirus). */
@@ -24,13 +24,22 @@ export async function renameWithRetry(
   }
 }
 
-/** Atomic JSON write: temp file + rename, so a crash never leaves a half file. */
+/**
+ * Atomic JSON write: temp file + rename, so a crash never leaves a half file. The text is on the disk before the
+ * rename: without that, a power cut leaves the file in place with the right size and only empty bytes in it.
+ */
 export async function writeJson(path: string, value: unknown): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   // Unique per write: two writes in the same millisecond must not share a temp file.
   const tmp = `${path}.${process.pid}.${Date.now()}.${randomBytes(4).toString('hex')}.tmp`;
-  await writeFile(tmp, JSON.stringify(value, null, 2), 'utf8');
   try {
+    const fh = await open(tmp, 'w');
+    try {
+      await fh.writeFile(JSON.stringify(value, null, 2), 'utf8');
+      await fh.sync();
+    } finally {
+      await fh.close();
+    }
     await renameWithRetry(tmp, path);
   } catch (e) {
     await rm(tmp, { force: true }).catch(() => undefined);
@@ -38,35 +47,54 @@ export async function writeJson(path: string, value: unknown): Promise<void> {
   }
 }
 
-export async function readJson<T>(path: string): Promise<T | undefined> {
+/** A missing file is undefined. So is a damaged one (not JSON), after telling `onDamaged`: one bad file must not stop the rest. */
+export async function readJson<T>(path: string, onDamaged?: (path: string) => void): Promise<T | undefined> {
+  let text: string;
   try {
-    return JSON.parse(await readFile(path, 'utf8')) as T;
+    text = await readFile(path, 'utf8');
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw e;
   }
+  return parseJson<T>(text, () => onDamaged?.(path));
 }
 
-/** Reads every *.json in a directory (non-recursive); missing dir → []. */
-export async function readAllJson<T>(dir: string): Promise<T[]> {
-  let names: string[];
+/** The value in a JSON text, or undefined (after telling `onDamaged`) when it is not JSON. */
+export function parseJson<T>(text: string, onDamaged: () => void): T | undefined {
   try {
-    names = await readdir(dir);
+    return JSON.parse(text) as T;
+  } catch {
+    onDamaged();
+    return undefined;
+  }
+}
+
+/** Files read at once. One at a time took seconds for a project's thousands of test cases. */
+const READ_AT_ONCE = 16;
+
+/** The *.json files of a directory (non-recursive), by name; missing dir → []. */
+export async function jsonFiles(dir: string): Promise<string[]> {
+  try {
+    return (await readdir(dir)).filter((n) => n.endsWith('.json'));
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw e;
   }
-  const out: T[] = [];
-  for (const n of names) {
-    if (!n.endsWith('.json')) continue;
-    const v = await readJson<T>(join(dir, n));
-    if (v !== undefined) out.push(v);
-  }
+}
+
+/** Runs `fn` over the list, a few at a time, keeping the order. */
+export async function mapLimited<A, B>(list: A[], fn: (a: A) => Promise<B>, limit = READ_AT_ONCE): Promise<B[]> {
+  const out = new Array<B>(list.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, list.length) }, async () => {
+    while (next < list.length) { const i = next++; out[i] = await fn(list[i]!); }
+  }));
   return out;
 }
 
 export async function removePath(path: string): Promise<void> {
-  await rm(path, { recursive: true, force: true });
+  // Retries: on Windows a file still being written (a stopped agent's last event) fails the delete with ENOTEMPTY or EBUSY.
+  await rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
 
 /** Serialises async operations per key so read-modify-write cycles don't race. */

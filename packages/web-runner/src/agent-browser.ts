@@ -44,6 +44,39 @@ export class AgentBrowserCli {
     return typeof d['targetId'] === 'string' ? d['targetId'] : undefined;
   }
 
+  /** Opens a new tab, blank or at a web page; it becomes the active one. Returns the tab's CDP target id. */
+  async newTab(url?: string): Promise<string | undefined> {
+    if (url !== undefined && !/^https?:\/\//i.test(url)) throw new WebInputError(`Only http and https pages can be opened (got ${url.slice(0, 80)}).`);
+    const d = await this.call(url === undefined ? ['tab', 'new'] : ['tab', 'new', '--', url], 45_000);
+    if (typeof d['targetId'] === 'string') return d['targetId'];
+    return (await this.listTabs()).find((t) => t.active)?.targetId;
+  }
+
+  /**
+   * Brings a tab to the front by its CDP target id; agent-browser's commands act on it from then on. Only ids
+   * MobPilot read from the browser itself are passed, never text from the agent.
+   */
+  async switchTab(targetId: string): Promise<void> {
+    if (!/^[A-Za-z0-9]{8,64}$/.test(targetId)) throw new WebInputError('Not a browser tab id.');
+    await this.call(['tab', targetId]);
+  }
+
+  async closeTab(targetId: string): Promise<void> {
+    if (!/^[A-Za-z0-9]{8,64}$/.test(targetId)) throw new WebInputError('Not a browser tab id.');
+    await this.call(['tab', 'close', targetId]);
+  }
+
+  async listTabs(): Promise<{ targetId: string; url: string; title: string; active: boolean }[]> {
+    const tabs = (await this.call(['tab', 'list']))['tabs'];
+    if (!Array.isArray(tabs)) return [];
+    return tabs.filter((t) => typeof field(t, 'targetId') === 'string').map((t) => ({
+      targetId: field(t, 'targetId') as string,
+      url: String(field(t, 'url') ?? ''),
+      title: String(field(t, 'title') ?? ''),
+      active: field(t, 'active') === true,
+    }));
+  }
+
   async nav(action: 'back' | 'forward' | 'reload'): Promise<void> {
     await this.call([action], 45_000);
   }

@@ -1,4 +1,4 @@
-import { BUG_ACTIONS, type AgentQuestion, type BugDraft, type QuestionAnswer, type QuestionOption } from '@mobpilot/shared';
+import { BUG_ACTIONS, type AgentQuestion, type BugDraft, type CasePlan, type CleanupPlan, type QuestionAnswer, type QuestionOption } from '@mobpilot/shared';
 import { bugReviewText } from './bugs';
 import { newId } from '@mobpilot/store';
 
@@ -10,9 +10,13 @@ interface Pending {
 
 export interface AskInput {
   sessionId: string;
-  kind: 'question' | 'approval' | 'bug';
+  kind: AgentQuestion['kind'];
   question: string;
   bug?: BugDraft;
+  /** The test-case titles to approve. */
+  cases?: CasePlan;
+  /** The cases a clean-up would remove. */
+  cleanup?: CleanupPlan;
   header?: string;
   body?: string;
   options?: QuestionOption[];
@@ -34,6 +38,10 @@ export class QuestionBroker {
   ask(input: AskInput): AgentQuestion {
     const options = input.kind === 'bug'
       ? [{ label: BUG_ACTIONS.save, description: 'Add it to Bugs and keep testing' }, { label: BUG_ACTIONS.discard, description: 'Discard; the agent continues' }, { label: BUG_ACTIONS.stop, description: 'Add it to Bugs and end the session' }]
+      : input.kind === 'cases'
+        ? [{ label: 'Approve', description: 'Write these test cases' }, { label: 'Request changes', description: 'Tell the agent what to change' }]
+      : input.kind === 'cleanup'
+        ? [{ label: 'Approve', description: 'Remove the ticked test cases' }, { label: 'Request changes', description: 'Tell the agent what to change' }]
       : input.kind === 'approval' && (!input.options || input.options.length === 0)
         ? [{ label: 'Approve', description: 'Go ahead with this plan' }, { label: 'Request changes', description: 'Tell the agent what to change' }]
         : input.options ?? [];
@@ -45,6 +53,8 @@ export class QuestionBroker {
       question: input.question,
       body: input.body,
       ...(input.bug ? { bug: input.bug } : {}),
+      ...(input.cases ? { cases: input.cases } : {}),
+      ...(input.cleanup ? { cleanup: input.cleanup } : {}),
       options,
       multiSelect: input.multiSelect ?? false,
       allowFreeText: input.allowFreeText ?? true,
@@ -107,10 +117,45 @@ export class QuestionBroker {
   }
 }
 
+const listed = (items: string[], max = 60): string => items.slice(0, max).map((t) => `\n- ${t}`).join('') + (items.length > max ? `\n… and ${items.length - max} more` : '');
+
+/** What the agent does after the user decided on its list of titles. */
+function casesText(q: AgentQuestion, a: QuestionAnswer): string {
+  const all = q.cases?.cases ?? [];
+  const off = new Set(a.removed ?? []);
+  const kept = all.filter((c) => !off.has(c.id));
+  const out = all.filter((c) => off.has(c.id));
+  const note = a.text?.trim() ? ` Notes: ${a.text.trim()}` : '';
+  if (!(a.approved ?? a.selected.includes('Approve')) || !kept.length) {
+    return `CHANGES REQUESTED by the user: ${a.text?.trim() || '(no details: ask what to change)'}\nChange the list and propose the whole list again with propose_test_cases.`;
+  }
+  const modules = [...new Set(kept.map((c) => c.module))].map((m) => `${m} ${kept.filter((c) => c.module === m).length}`).join(', ');
+  return `APPROVED by the user: write ${kept.length === all.length ? `all ${kept.length}` : `${kept.length} of the ${all.length}`} test cases (${modules}) and save them with save_test_cases, module by module, under these titles (small rewording is fine). get_context lists the ones still to write in casesToWrite.${note}`
+    + (out.length ? `\nThe user took these off: do not write them.${listed(out.map((c) => `${c.module}: ${c.title}`))}` : '');
+}
+
+/** What the agent does after the user decided on its clean-up (the cases are removed by then). */
+function cleanupText(q: AgentQuestion, a: QuestionAnswer): string {
+  const all = q.cleanup?.items ?? [];
+  const off = new Set(a.removed ?? []);
+  const gone = all.filter((i) => !i.kept && !off.has(i.id));
+  if (!(a.approved ?? a.selected.includes('Approve')) || !gone.length) {
+    return `NOT APPROVED by the user${a.text?.trim() ? `: ${a.text.trim()}` : ''}. Nothing was removed.${a.text?.trim() ? ' Change the list and propose it again with propose_cleanup.' : ' Finish with a short summary.'}`;
+  }
+  const stayed = all.filter((i) => i.kept || off.has(i.id));
+  const into = new Map<string, string[]>();
+  for (const i of gone) if (i.into) into.set(i.into.code, [...(into.get(i.into.code) ?? []), i.code]);
+  return `APPROVED by the user: MobPilot removed ${gone.length} test case(s).${a.text?.trim() ? ` Notes: ${a.text.trim()}` : ''}`
+    + (into.size ? `\nNow put what was merged into these cases, with get_test_cases and then save_test_cases (give each case's code):${listed([...into].map(([code, from]) => `${code}, from ${from.join(', ')}`))}` : '')
+    + (stayed.length ? `\nThese stay:${listed(stayed.map((i) => `${i.code}${i.kept ? ` (${i.kept})` : ''}`))}` : '');
+}
+
 /** Renders an answer as the text the agent receives as the tool result. */
 export function answerText(q: AgentQuestion, a: QuestionAnswer | null): string {
   if (q.kind === 'bug') return bugReviewText(a);
   if (a === null) return 'The user did not answer (the session was stopped). Do not continue.';
+  if (q.kind === 'cases') return casesText(q, a);
+  if (q.kind === 'cleanup') return cleanupText(q, a);
   if (q.kind === 'approval') {
     const approved = a.approved ?? a.selected.includes('Approve');
     return approved

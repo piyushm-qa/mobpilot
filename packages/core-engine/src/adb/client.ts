@@ -1,4 +1,4 @@
-import { type AdbRunner, execAdbRunner } from './exec';
+import { type AdbRunOptions, type AdbRunner, execAdbRunner } from './exec';
 import { assertSerial } from '../validate';
 
 /** Validates the serial in `-s <serial> …` argument lists before they reach adb. */
@@ -11,8 +11,8 @@ export class AdbClient {
   constructor(private readonly runner: AdbRunner = execAdbRunner) {}
 
   /** Run `adb <args>`, return stdout as text. */
-  async run(args: string[]): Promise<string> {
-    return (await this.runner(checked(args))).toString('utf8');
+  async run(args: string[], opts?: AdbRunOptions): Promise<string> {
+    return (await this.runner(checked(args), opts)).toString('utf8');
   }
 
   /** Run `adb <args>`, return stdout as raw bytes. */

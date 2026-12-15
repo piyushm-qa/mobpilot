@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, BugPlay, ChevronLeft, ChevronRight, FileDown, ListRestart, Square } from 'lucide-react';
 import {
-  BUG_RETEST_LABEL, passRetest, passScriptRuns,
+  BLOCKED_REASON_LABEL, BUG_RETEST_LABEL, findBug, mergedBugs, passRetest, passScriptRuns,
   type Bug, type PassView, type Project, type TestPass,
 } from '@mobpilot/shared';
 import { download, post } from '../../lib/api';
@@ -21,6 +21,7 @@ const KIND_LABEL: Record<TestPass['kind'], string> = { retest: 'Bug retest', reg
 function scopeLine(p: TestPass): string {
   if (p.kind === 'retest') return plural(p.bugIds.length, 'bug');
   return [
+    p.scope.onlyBlocked ? 'Blocked test cases only' : '',
     p.scope.modules?.length ? `Modules ${p.scope.modules.join(', ')}` : 'All modules',
     p.scope.priorities?.length ? p.scope.priorities.join(', ') : 'all priorities',
     p.scope.target === 'web' ? 'web only' : '',
@@ -223,8 +224,10 @@ function PassDetail({ project, passId, live, onOpenRun }: { project: Project; pa
 /** The pass's bugs with the outcome of their retest in this pass, then the new bugs its session reported. */
 function PassBugs({ project, pass, bugs }: { project: Project; pass: TestPass; bugs: Bug[] }) {
   const go = useApp((s) => s.go);
-  const byId = new Map(bugs.map((x) => [x.id, x]));
-  const fresh = bugs.filter((x) => x.sessionId === pass.sessionId && !pass.bugIds.includes(x.id));
+  // Bugs merged into a common bug since this pass are still listed, with the status that bug has now.
+  const all = [...bugs, ...mergedBugs(bugs)];
+  const byId = new Map(all.map((x) => [x.id, x]));
+  const fresh = all.filter((x) => x.sessionId === pass.sessionId && !pass.bugIds.includes(x.id));
   if (!pass.bugIds.length && !fresh.length) return null;
   const row = (bug: Bug | undefined, id: string, outcome: React.ReactNode, note?: string) => (
     <div key={id} className="flex items-start gap-3 px-4 py-3">
@@ -232,7 +235,7 @@ function PassBugs({ project, pass, bugs }: { project: Project; pass: TestPass; b
         <div className="flex flex-wrap items-center gap-2">
           {bug && <Badge tone={PRIORITY_TONE[bug.severity]}>{bug.severity}</Badge>}
           {outcome}
-          {bug && <span className="text-caption text-fg-3 capitalize">Now {bug.status}</span>}
+          {bug && <span className="text-caption text-fg-3 capitalize">Now {(findBug(bugs, bug.id) ?? bug).status}</span>}
         </div>
         <div className="mt-1 text-body-s">{bug?.title ?? `${id} (deleted)`}</div>
         {note && <p className="mt-1 text-label whitespace-pre-wrap text-fg-2">{note}</p>}
@@ -342,6 +345,7 @@ function CaseRow({ row }: { row: PassCaseRow }) {
           {r?.source === 'script' && <span className="text-caption text-fg-3">· by a script</span>}
         </div>
         {row.excluded && <p className="mt-1 text-label text-fg-2">{row.excluded}</p>}
+        {r?.status === 'blocked' && r.blockedReason && <p className="mt-1 text-label font-medium text-warning">{BLOCKED_REASON_LABEL[r.blockedReason]}</p>}
         {r?.actual && r.status !== 'passed' && <p className="mt-1 text-label whitespace-pre-wrap text-fg-2">{r.actual}</p>}
       </div>
       <div className="flex shrink-0 flex-col items-end gap-1">

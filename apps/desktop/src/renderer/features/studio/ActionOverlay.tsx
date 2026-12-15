@@ -11,13 +11,15 @@ let seq = 0;
  * Draws what the agent (or a script) just did on top of the mirror: a ripple
  * where it tapped, a trail for swipes, a box around the element and a label
  * like `Agent · Tap “Sign in”`. Coordinates are in source pixels of `size`.
+ * `onAction` refreshes the picture at once, so the result of a tap shows while its ripple does.
  */
-export function ActionOverlay({ kind, target, size }: { kind: 'device.action' | 'web.action'; target: string | null; size: { w: number; h: number } | null }) {
+export function ActionOverlay({ kind, target, size, onAction }: { kind: 'device.action' | 'web.action'; target: string | null; size: { w: number; h: number } | null; onAction?: () => void }) {
   const [shown, setShown] = useState<Shown[]>([]);
   useLiveEvents((e) => {
     if (e.type !== kind || e.target !== target || e.source === 'user') return;
     const item = { ...e, key: ++seq };
     setShown((s) => [...s.slice(-3), item]);
+    onAction?.();
     setTimeout(() => setShown((s) => s.filter((x) => x.key !== item.key)), 1500);
   });
   if (!size || !target) return null;

@@ -1,9 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import { createReadStream } from 'node:fs';
 import { z } from 'zod';
-import { DOC_EXTENSIONS, LIMITS, MAX_PROJECT_URLS, projectUrls, type DocKind, type Project, type ProjectUrl } from '@mobpilot/shared';
+import { DOC_EXTENSIONS, DOC_KIND_VALUES, LIMITS, MAX_PROJECT_URLS, projectUrls, projectWebTabs, type DocKind, type Project, type ProjectUrl } from '@mobpilot/shared';
 import { closeLiveBrowser } from '@mobpilot/web-runner';
 import type { ServerContext } from '../context';
+import { forgetPortals } from '../services/web-portals';
 import { HttpError, parse } from '../util';
 import { checkDocxArchive, detectDocType, downloadHeaders, maxBase64Length, withTimeout } from '../security/uploads';
 
@@ -26,7 +27,7 @@ const ProjectBody = z.object({
   agentInstructions: z.string().max(LIMITS.agentInstructions).default(''),
 });
 
-const DOC_KINDS = ['sow', 'prd', 'spec', 'test-plan', 'credentials', 'other'] as const;
+const DOC_KINDS = DOC_KIND_VALUES;
 const MAX_DOC_BYTES = LIMITS.docBytes;
 
 /** Text extraction for formats Claude's Read tool can't open directly. */
@@ -49,6 +50,7 @@ function guessKind(name: string): DocKind {
   const n = name.toLowerCase();
   if (/\bsow\b|statement.of.work/.test(n)) return 'sow';
   if (/prd|requirement|brd|frd/.test(n)) return 'prd';
+  if (/release.?notes?|changelog|change.?log|what'?s.?new/.test(n)) return 'release-notes';
   if (/test.?plan|test.?case/.test(n)) return 'test-plan';
   if (/spec|design|api/.test(n)) return 'spec';
   return 'other';
@@ -110,11 +112,16 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ServerContext):
       if ('appPackage' in sent && !patch.appPackage) patch.appPackage = undefined;
       if ('iosBundleId' in sent && !patch.iosBundleId) patch.iosBundleId = undefined;
     }
-    return store.updateProject(req.params.id, patch);
+    const updated = await store.updateProject(req.params.id, patch);
+    // The browser keeps one tab per project URL: a changed list starts it afresh with the new tabs.
+    const tabs = (p: typeof current) => JSON.stringify(projectWebTabs(p));
+    if (tabs(updated) !== tabs(current)) { await closeLiveBrowser(req.params.id); forgetPortals(req.params.id); }
+    return updated;
   });
 
   app.delete<{ Params: { id: string } }>('/api/v1/projects/:id', async (req) => {
     await closeLiveBrowser(req.params.id);
+    forgetPortals(req.params.id);
     await store.deleteProject(req.params.id);
     return { deleted: true };
   });

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
-import type { Bug } from '@mobpilot/shared';
+import { isCommonBug, placeLabel, type Bug, type Project } from '@mobpilot/shared';
 
 export interface Attachment {
   path: string;
@@ -21,13 +21,26 @@ export class IntegrationError extends Error {
   }
 }
 
+type Where = Pick<Project, 'platform' | 'startUrl' | 'webUrls'>;
+
+/** The places of a common bug as a numbered list. */
+function placesMarkdown(bug: Bug, project?: Where): string[] {
+  if (!isCommonBug(bug)) return [];
+  const lines = bug.places!.map((x, i) => {
+    const extra = [x.testCaseCode, x.external ? `also filed as ${x.external.id}` : ''].filter(Boolean).join(', ');
+    return `${i + 1}. ${placeLabel(x, project)}${x.note ? `: ${x.note.replace(/\s*\n\s*/g, ' ')}` : ''}${extra ? ` (${extra})` : ''}`;
+  });
+  return [`### Found in ${bug.places!.length} places`, 'The same problem in each of these places. Fixed only when every place is fixed.', ...lines, ''];
+}
+
 /** Markdown body shared by both trackers. */
-export function bugMarkdown(bug: Bug): string {
+export function bugMarkdown(bug: Bug, project?: Where): string {
   return [
     `**Severity:** ${bug.severity} · **Priority:** ${bug.priority ?? bug.severity}${bug.reproducibility ? ` · **Reproducibility:** ${bug.reproducibility}` : ''}${bug.testCaseCode ? ` · **Test case:** ${bug.testCaseCode}` : ''}`,
     ...(bug.preconditions ? ['', `### Preconditions\n${bug.preconditions}`] : []),
     ...(bug.testData ? ['', `### Test data\n${bug.testData}`] : []),
     '',
+    ...placesMarkdown(bug, project),
     '### Steps to reproduce',
     ...bug.steps.map((s, i) => `${i + 1}. ${s.replace(/^\d+[.)]\s*/, '')}`),
     '',
@@ -49,13 +62,14 @@ export async function fileClickUpTask(
   bug: Bug,
   attachments: Attachment[],
   doFetch: Fetch = fetch,
+  project?: Where,
 ): Promise<FiledIssue> {
   const res = await doFetch(`https://api.clickup.com/api/v2/list/${encodeURIComponent(cfg.listId)}/task`, {
     method: 'POST',
     headers: { Authorization: cfg.token, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       name: bug.title,
-      markdown_description: bugMarkdown(bug),
+      markdown_description: bugMarkdown(bug, project),
       priority: CLICKUP_PRIORITY[bug.priority ?? bug.severity],
       tags: ['mobpilot', 'bug'],
     }),
@@ -93,6 +107,7 @@ export async function fileJiraIssue(
   bug: Bug,
   attachments: Attachment[],
   doFetch: Fetch = fetch,
+  project?: Where,
 ): Promise<FiledIssue> {
   const base = cfg.baseUrl.replace(/\/+$/, '');
   const auth = `Basic ${Buffer.from(`${cfg.email}:${cfg.token}`).toString('base64')}`;
@@ -104,7 +119,7 @@ export async function fileJiraIssue(
         project: { key: cfg.projectKey },
         issuetype: { name: cfg.issueType || 'Bug' },
         summary: bug.title.slice(0, 250),
-        description: adf(bugMarkdown(bug)),
+        description: adf(bugMarkdown(bug, project)),
         labels: ['mobpilot'],
         ...(withPriority ? { priority: { name: JIRA_PRIORITY[bug.priority ?? bug.severity] } } : {}),
       },

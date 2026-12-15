@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { CheckCircle2, Copy, Download, ExternalLink } from 'lucide-react';
 import type { DoctorCheck } from '@mobpilot/shared';
 import { useDoctor } from '../../lib/data';
-import { Badge, Button, Card, toast } from '../../ui';
+import { Button, Card, StatusDot, toast } from '../../ui';
 
 type OS = 'win32' | 'darwin' | 'linux';
 interface Tool {
@@ -81,11 +81,11 @@ export function InstallGuide() {
   const list = showAll ? TOOLS : missing;
 
   return (
-    <Card className="mt-6 p-5">
+    <Card className="mt-5 p-5">
       <div className="mb-1 flex items-center gap-2">
         <Download size={15} className="text-accent" />
         <h3 className="text-body-s font-semibold">Downloads & install guide</h3>
-        <Badge tone="neutral">{osName(os)}</Badge>
+        <span className="text-caption text-fg-3">for {osName(os)}</span>
         <div className="flex-1" />
         <button type="button" className="text-caption text-fg-3 hover:text-fg-2" onClick={() => setShowAll(!showAll)}>{showAll ? 'Only show missing' : 'Show all tools'}</button>
       </div>
@@ -93,19 +93,24 @@ export function InstallGuide() {
         {missing.length === 0 ? 'Everything is installed. Nice.' : `${missing.length} tool${missing.length > 1 ? 's' : ''} to install. After installing, press Re-check above.`}
       </p>
       {list.length === 0 && <div className="flex items-center gap-2 text-body-s text-success"><CheckCircle2 size={15} />All tools are ready.</div>}
-      <div className="space-y-3">
+      {/* Two columns in a wide Settings pane; one in the setup wizard. */}
+      <div className="grid items-start gap-3 @5xl:grid-cols-2">
         {list.map((t) => {
           const s = status(t);
           const links = [...(t.links.all ?? []), ...(t.links[os] ?? [])];
           const cmd = t.commands?.[os];
           const after = t.after?.[os] ?? t.after?.all;
           return (
-            <div key={t.id} className="rounded-card border border-line bg-surface-2 p-4">
+            <div key={t.id} className="rounded-card border border-line bg-surface-2 p-3.5">
               <div className="flex items-center gap-2">
                 <span className="text-body-s font-semibold">{t.name}</span>
                 {t.optional && <span className="text-caption text-fg-3">optional</span>}
                 <div className="flex-1" />
-                {s === 'ok' ? <Badge tone="success">installed</Badge> : s === 'error' ? <Badge tone="danger">missing</Badge> : s ? <Badge tone="warning">check</Badge> : null}
+                {s && (
+                  <span className="flex items-center gap-1.5 text-caption text-fg-2">
+                    <StatusDot tone={s === 'ok' ? 'success' : s === 'error' ? 'danger' : 'warning'} />{s === 'ok' ? 'Installed' : s === 'error' ? 'Missing' : 'Not set up'}
+                  </span>
+                )}
               </div>
               <p className="mt-0.5 text-label text-fg-3">{t.why}</p>
               {links.length > 0 && (

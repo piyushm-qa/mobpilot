@@ -2,6 +2,11 @@
 
 Status: **proposed, awaiting approval** · Related: [ARCHITECTURE_V2.md](ARCHITECTURE_V2.md), [SECURITY_ARCHITECTURE.md](SECURITY_ARCHITECTURE.md)
 
+> **Built in V1 (2026-12):** the orchestrator part of this design, with today's agents instead of new roles:
+> agent limits, device and portal locks, problem detection, the Settings → Orchestrator tree, and team runs
+> (a lead plus one agent per portal or phone, with hand-offs). The specialist roles below are still proposals.
+> See [ARCHITECTURE.md §4.5](ARCHITECTURE.md).
+
 ## 1. Today (V1)
 
 - **One agent.** A headless Claude Code process per session ([session.ts](../packages/ai-orchestrator/src/session.ts)),

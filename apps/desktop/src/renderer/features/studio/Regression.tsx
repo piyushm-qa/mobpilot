@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { BugPlay, FileBarChart, ListRestart } from 'lucide-react';
-import { PRIORITIES, canTestOnWeb, type Bug, type PassView, type Priority, type Project, type Script, type TestCase } from '@mobpilot/shared';
+import { PRIORITIES, bugCaseCodes, canTestOnWeb, type Bug, type PassView, type Priority, type Project, type Script, type TestCase } from '@mobpilot/shared';
 import { keys, useActivePass, usePass } from '../../lib/data';
 import { invalidate } from '../../lib/query';
 import { plural } from '../../lib/format';
@@ -46,7 +46,7 @@ export function regressionPlan(choice: RegressionChoice, cases: TestCase[], bugs
   const codes = new Set(inScope.map((c) => c.code));
   const runnable = new Set(ready.map((c) => c.code));
   const openBugs = bugs.filter((b) => b.status !== 'closed'
-    && (!narrowM || (!!b.testCaseCode && codes.has(b.testCaseCode)))
+    && (!narrowM || bugCaseCodes(b).some((code) => codes.has(code)))
     && (!narrowP || !offP.has(b.severity))).length;
   const scriptsInScope = scripts.filter((s) => (!narrowM && !narrowP) || s.covers.some((c) => runnable.has(c))).length;
   const bugsRun = choice.retestBugs ? openBugs : 0;

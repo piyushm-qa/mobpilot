@@ -22,7 +22,10 @@ function install(platform) {
   rmSync(join(root, 'node_modules'), { recursive: true, force: true });
   // Cross-target installs fetch the target's prebuilt binaries (@esbuild/win32-x64,
   // @img/sharp-win32-x64); their postinstall checks would run them on this host.
-  const flags = platform === process.platform ? '' : ` --os=${platform} --cpu=x64 --ignore-scripts`;
+  // Linux packages marked "libc": ["glibc"] (@agent-browser/cli-linux-x64-gnu, @img/sharp-linux-x64)
+  // are skipped unless the target's libc is named: Windows has none.
+  const libc = platform === 'linux' ? ' --libc=glibc' : '';
+  const flags = platform === process.platform ? '' : ` --os=${platform} --cpu=x64${libc} --ignore-scripts`;
   execSync(`npm install --no-workspaces --omit=dev --no-audit --no-fund --no-package-lock${flags}`, { cwd: root, stdio: 'inherit' });
   writeFileSync(marker, stamp(platform));
 }
@@ -128,6 +131,14 @@ if (cmd === 'install') {
 } else if (cmd === 'prepare') {
   install(target);
   prune();
+  // agent-browser (the default web driver) runs its platform package's binary; a release without it can't test websites.
+  const browserBin = target === 'win32'
+    ? join(root, 'node_modules', '@agent-browser', 'cli-win32-x64-msvc', 'bin', 'agent-browser.exe')
+    : join(root, 'node_modules', '@agent-browser', `cli-${target}-x64-gnu`, 'bin', 'agent-browser');
+  if (!existsSync(browserBin)) {
+    console.error(`[runtime] missing ${browserBin}: the ${target} agent-browser binary was not installed`);
+    process.exit(1);
+  }
   // Release builds are x64 (see the --cpu flag above).
   await goIos(target, target === process.platform ? process.arch : 'x64');
 } else {

@@ -8,6 +8,11 @@ const post = vi.fn(async (..._a: unknown[]) => ({ delivered: true }));
 vi.mock('../../lib/api', () => ({ post: (...a: unknown[]) => post(...a), get: vi.fn(), subscribe: vi.fn() }));
 let sessions: SessionRow[] = [];
 vi.mock('../../lib/data', () => ({
+  // The agent model picker reads the settings.
+  useSettings: () => ({ data: {} }),
+  // Both programs as the server reports them: Claude Code ready, Codex not installed.
+  useAgentHarnesses: () => ({ data: { claude: { ready: true, detail: 'Ready' }, codex: { ready: false, detail: 'Codex not found.', models: [] } } }),
+  isOlderApi: () => false,
   keys: { sessions: (id: string) => `p/${id}/ss` },
   useSessions: () => ({ data: sessions, loading: false, error: undefined }),
 }));

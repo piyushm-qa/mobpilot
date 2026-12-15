@@ -1,12 +1,14 @@
 import { Fragment, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, Columns3, Download, Filter, Globe, Grid3x3, LayoutList, ListChecks, ListTree, Plus, RefreshCw, Smartphone, Sparkles, Search, Tags, Trash2, X } from 'lucide-react';
-import { CASE_BASES, CASE_BASIS_LABEL, CASE_PLATFORMS, CASE_PLATFORM_LABEL, LIMITS, TEST_CASE_TYPES, casePlatform, isScopeDoc, modulePlatforms, onPlatformTab, splitsMobileAndWeb, testCaseCoverage, type CaseBasis, type CasePlatform, type Priority, type Project, type TestCase, type TestCaseStatus, type TestCaseType } from '@mobpilot/shared';
+import { ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, Columns3, Download, Filter, Globe, Grid3x3, LayoutList, ListChecks, ListTree, ListX, Plus, RefreshCw, Smartphone, Sparkles, Search, Tags, Trash2, X } from 'lucide-react';
+import { BLOCKED_REASONS, BLOCKED_REASON_LABEL, CASE_BASES, CASE_BASIS_LABEL, CASE_PLATFORMS, CASE_PLATFORM_LABEL, LIMITS, TEST_CASE_TYPES, casePlatform, isScopeDoc, modulePlatforms, onPlatformTab, splitsMobileAndWeb, testCaseCoverage, type BlockedReason, type CaseBasis, type CasePlatform, type Priority, type Project, type TestCase, type TestCaseStatus, type TestCaseType } from '@mobpilot/shared';
 import { del, download, post, put } from '../../lib/api';
 import { keys, useDocs, useGeneration, useRegeneration, useTestCases } from '../../lib/data';
 import { invalidate } from '../../lib/query';
 import { cx, timeAgo } from '../../lib/format';
 import { first, rules, useValidation } from '../../lib/validate';
 import { AgentConsole } from './AgentConsole';
+import { BlockedStrip } from './Blocked';
+import { CleanUpDialog, CleanUpReview } from './CleanUp';
 import { GenerateDialog, GenerationBanner, RegenerateDialog, RegenerationBanner, RegenerationReview } from './Regenerate';
 import { WaitingForAnswer } from './WaitingForAnswer';
 import { Badge, Button, Dialog, EmptyState, ErrorNote, Field, FieldError, IconButton, Input, PageHeader, Select, Skeleton, Tabs, Textarea, confirmDialog, toast, type Tone } from '../../ui';
@@ -171,6 +173,7 @@ export function TestCasesView({ project }: { project: Project }) {
   const [open, setOpen] = useState<TestCase | 'new' | null>(null);
   const [exporting, setExporting] = useState(false);
   const [regenOpen, setRegenOpen] = useState(false);
+  const [cleanUpOpen, setCleanUpOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const regen = useRegeneration(project.id, 4000).data ?? null;
   // During a regeneration, mark the new cases it wrote.
@@ -264,7 +267,7 @@ export function TestCasesView({ project }: { project: Project }) {
           {marks.get(c.id) && <Badge tone="success">{marks.get(c.id)}</Badge>}
           {!show('basis') && c.basis && c.basis !== 'sow' && <span className="shrink-0" title={CASE_BASES.find((b) => b.value === c.basis)?.hint}><Badge tone={BASIS_TONE[c.basis]}>{BASIS_SHORT[c.basis]}</Badge></span>}
         </div>
-        {c.status !== 'passed' && c.actual && <div className="line-clamp-1 text-caption text-fg-3">{c.actual}</div>}
+        {c.status !== 'passed' && (c.actual || c.blockedReason) && <div className="line-clamp-1 text-caption text-fg-3">{[c.status === 'blocked' && c.blockedReason ? BLOCKED_REASON_LABEL[c.blockedReason] : '', c.actual].filter(Boolean).join(': ')}</div>}
       </td>
       {show('module') && (
         <td className="py-2.5 pr-3">
@@ -322,10 +325,12 @@ export function TestCasesView({ project }: { project: Project }) {
           <Button icon={<Download size={14} />} disabled={!everything.length || exporting} loading={exporting} onClick={() => void exportCsv()}>Export CSV</Button>
           <Button icon={<Grid3x3 size={14} />} disabled={!all.length} onClick={() => setCoverageOpen(true)}>Coverage</Button>
           <Button icon={<RefreshCw size={14} />} disabled={!everything.length || !!regen || !!generation} onClick={() => setRegenOpen(true)}
- title={regen ? 'A regeneration is in progress or waiting for your review' : 'Delete the test cases and write a new set from the current documents and app'}>Regenerate</Button>
+ title={regen ? 'A regeneration or clean-up is in progress or waiting for your review' : 'Delete the test cases and write a new set from the current documents and app'}>Regenerate</Button>
+          <Button icon={<ListX size={14} />} disabled={!everything.length || !!regen || !!generation} onClick={() => setCleanUpOpen(true)}
+ title={regen ? 'A regeneration or clean-up is in progress or waiting for your review' : 'Merge the test cases that repeat each other and remove the ones nobody needs'}>Clean up</Button>
           {scopeDocs.length > 0 && (
             <Button variant="primary" icon={<Sparkles size={14} />} disabled={!!generation || !!regen} onClick={() => setGenerateOpen(true)}
- title={generation ? 'Test cases are being generated' : regen ? 'Finish the regeneration first' : `Write test cases from ${scopeDocs.map((d) => d.name).join(', ')}`}>
+ title={generation ? 'Test cases are being generated' : regen ? `Finish the ${regen.regeneration.kind === 'cleanup' ? 'clean-up' : 'regeneration'} first` : `Write test cases from ${scopeDocs.map((d) => d.name).join(', ')}`}>
               Generate test cases
             </Button>
           )}
@@ -334,7 +339,7 @@ export function TestCasesView({ project }: { project: Project }) {
       {generation && <GenerationBanner project={project} view={generation} />}
       {regen && <RegenerationBanner project={project} view={regen} onReview={() => setReviewOpen(true)} />}
       <WaitingForAnswer project={project} session={generation?.session ?? regen?.session ?? null}
-        work={generation ? 'Writing test cases' : 'Regenerating test cases'} />
+        work={generation ? 'Writing test cases' : regen?.regeneration.kind === 'cleanup' ? 'The clean-up' : 'Regenerating test cases'} />
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-6 py-2.5">
         {split && everything.length > 0 && (
           <Tabs<PlatformTab> value={tab} onChange={setTab} className="mr-1 rounded-control border border-line p-0.5" items={[
@@ -405,6 +410,8 @@ export function TestCasesView({ project }: { project: Project }) {
           )}
         </Popover>
       </div>
+      <BlockedStrip project={project} cases={everything}
+        disabled={generation ? 'Test cases are being generated' : regen?.session.live ? 'The test cases are being changed right now' : undefined} />
       {split && guessed > 0 && (
         <div className="flex items-center gap-2 border-b border-line bg-warning/5 px-6 py-1.5 text-caption text-fg-2">
           <span>{guessed} module{guessed === 1 ? '' : 's'} sorted into Mobile or Web by a guess.</span>
@@ -496,7 +503,10 @@ export function TestCasesView({ project }: { project: Project }) {
       <ModulesDialog project={project} cases={everything} platforms={platforms} open={modulesOpen} onClose={() => setModulesOpen(false)} />
       <GenerateDialog project={project} docs={scopeDocs} existing={everything.length} open={generateOpen} onClose={() => setGenerateOpen(false)} platform={split && tab !== 'all' ? tab : undefined} />
       <RegenerateDialog project={project} cases={everything} open={regenOpen} onClose={() => setRegenOpen(false)} />
-      {regen && regen.regeneration.state === 'review' && <RegenerationReview key={regen.regeneration.id} project={project} view={regen} open={reviewOpen} onClose={() => setReviewOpen(false)} />}
+      <CleanUpDialog project={project} cases={everything} open={cleanUpOpen} onClose={() => setCleanUpOpen(false)} />
+      {regen && regen.regeneration.state === 'review' && (regen.regeneration.kind === 'cleanup'
+        ? <CleanUpReview key={regen.regeneration.id} project={project} view={regen} blocked={everything.filter((c) => c.status === 'blocked').length} open={reviewOpen} onClose={() => setReviewOpen(false)} />
+        : <RegenerationReview key={regen.regeneration.id} project={project} view={regen} open={reviewOpen} onClose={() => setReviewOpen(false)} />)}
       <Dialog open={!!open} onClose={() => setOpen(null)} width={1160} title={open === 'new' ? 'New test case' : open ? `${open.code} · ${open.title}` : ''}>
         {open && <TestCaseForm project={project} tc={open === 'new' ? undefined : open} onDone={() => setOpen(null)} />}
       </Dialog>
@@ -655,7 +665,7 @@ function TestCaseForm({ project, tc, onDone }: { project: Project; tc?: TestCase
     preconditions: tc?.preconditions ?? '', testData: tc?.testData ?? '', steps: tc?.steps.length ? tc.steps : [''], expected: tc?.expected ?? '',
     status: tc?.status ?? 'pending', actual: tc?.actual ?? '',
     submodule: tc?.submodule ?? '', role: tc?.role ?? '', platform: (tc?.platform ?? '') as CasePlatform | '', phase: tc?.phase ?? '', release: tc?.release ?? '',
-    sowRef: tc?.sowRef ?? '', basis: (tc?.basis ?? '') as CaseBasis | '', notes: tc?.notes ?? '',
+    sowRef: tc?.sowRef ?? '', basis: (tc?.basis ?? '') as CaseBasis | '', notes: tc?.notes ?? '', blockedReason: (tc?.blockedReason ?? '') as BlockedReason | '',
   }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -679,11 +689,12 @@ function TestCaseForm({ project, tc, onDone }: { project: Project; tc?: TestCase
     setBusy(true); setError(null);
     try {
       const steps = d.steps.map((s) => s.trim()).filter(Boolean);
+      const { blockedReason, ...fields } = d;
       if (tc) {
         // Empty text clears a field; null platform / requirement goes back to none (the module's platform).
-        await put(`/projects/${project.id}/testcases/${tc.id}`, { ...d, steps, actual: d.actual || undefined, platform: d.platform || null, basis: d.basis || null });
+        await put(`/projects/${project.id}/testcases/${tc.id}`, { ...fields, steps, actual: d.actual || undefined, platform: d.platform || null, basis: d.basis || null, ...(d.status === 'blocked' ? { blockedReason: blockedReason || null } : {}) });
       } else {
-        const { platform, basis, ...rest } = d;
+        const { platform, basis, ...rest } = fields;
         const body = Object.fromEntries(Object.entries({ ...rest, steps, actual: d.actual || undefined }).filter(([, x]) => x !== '' && x !== undefined));
         await post(`/projects/${project.id}/testcases`, { cases: [{ ...body, ...(platform ? { platform } : {}), ...(basis ? { basis } : {}) }] });
       }
@@ -730,6 +741,13 @@ function TestCaseForm({ project, tc, onDone }: { project: Project; tc?: TestCase
         </div>
       </div>
       <Field label="Expected result" required error={v.err('expected')}><Textarea rows={3} value={d.expected} onChange={(e) => set('expected', e.target.value)} placeholder='Error "Invalid email or password" is shown under the form' /></Field>
+      {tc && d.status === 'blocked' && (
+        <Field label="Why it is blocked" hint="A failed test case is one the app stopped. Blocked is for anything else in the way.">
+          <Select value={d.blockedReason} onChange={(e) => set('blockedReason', e.target.value as BlockedReason | '')}>
+            <option value="">No reason given</option>{BLOCKED_REASONS.map((x) => <option key={x} value={x}>{BLOCKED_REASON_LABEL[x]}</option>)}
+          </Select>
+        </Field>
+      )}
       {tc && <Field label="Actual result" required={d.status === 'failed'} error={v.err('actual')}><Textarea rows={2} value={d.actual} onChange={(e) => set('actual', e.target.value)} /></Field>}
       <Field label="Comments" required={d.basis === 'clarification'} error={v.err('notes')} hint={d.basis === 'clarification' ? 'The question for the PM/BA: the case can pass or fail only once it is answered.' : 'Constraints, evidence or anything a tester should know.'}>
         <Textarea rows={2} value={d.notes} onChange={(e) => set('notes', e.target.value)} placeholder={d.basis === 'clarification' ? 'What is the approved time for a payment to show on both surfaces?' : ''} />

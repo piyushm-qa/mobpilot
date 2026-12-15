@@ -1,8 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
-  LIMITS, PRIORITIES, bugSurface, canTestOnWeb, casePlatform, modulePlatforms, orderPassCases,
-  type Bug, type PassItem, type PassScope, type Priority, type Project,
+  APP_SURFACE, LIMITS, PRIORITIES, bugCaseCodes, bugSurface, bugTeamSurfaces, canTestOnWeb, casePlatform, caseSurface, modulePlatforms, orderPassCases, sessionSurfaceKey, surfaceName,
+  type Bug, type PassItem, type PassScope, type Priority, type Project, type Script,
 } from '@mobpilot/shared';
 import type { ServerContext } from '../context';
 import { Highlight } from '../services/bugs';
@@ -31,6 +31,13 @@ function passTarget(project: Project, body: { deviceId?: string; target?: 'app' 
   return { deviceId: body.deviceId };
 }
 
+/** Whether an item of `surface` is in the share of the member for `member` (web items no portal claims go to every web member). */
+const inShare = (surface: string | undefined, member: string): boolean => surface === member || (surface === 'web' && member !== APP_SURFACE);
+
+/** A script's surface in a team pass: the phone for Appium, else its portal when it is in the run. */
+const passScriptSurface = (s: Pick<Script, 'framework' | 'portal'>, team: string[]): string =>
+  s.framework === 'appium-wdio' ? APP_SURFACE : s.portal && team.includes(s.portal) ? s.portal : 'web';
+
 /**
  * Bug retests and regression passes. Each one is a pass record (what it set out to check, and what it found)
  * worked through by one agent session; see services/passes.
@@ -47,9 +54,12 @@ export function registerPassRoutes(app: FastifyInstance, ctx: ServerContext): vo
       deviceId: z.string().max(200).optional(),
       target: z.enum(['app', 'web']).optional(),
       notes: z.string().max(4000).optional(),
+      /** One agent per surface (portal keys, "app" for the phone), each retesting the bugs on its surface. */
+      team: z.object({ surfaces: z.array(z.string().min(1).max(80)).min(2).max(11) }).optional(),
     }), req.body);
     const pid = req.params.pid;
     const project = await store.getProject(pid);
+    if (b.team) ctx.teams.validateSurfaces(project, b.team.surfaces, b.deviceId);
     const where = passTarget(project, b);
     const reach = sessionReach(project, where);
     return store.lock.run(startLock(pid), async () => {
@@ -78,6 +88,10 @@ export function registerPassRoutes(app: FastifyInstance, ctx: ServerContext): vo
         deviceId: where.deviceId, notes: b.notes,
         title: bugs.length === 1 ? `Retest: ${bugs[0]!.title}`.slice(0, 100) : `Retest ${bugs.length} bugs`,
         bugIds: bugs.map((x) => x.id), scriptIds: [], items: [], goal: retestGoal(bugs, b.notes),
+        ...(b.team ? { team: { surfaces: b.team.surfaces, goalFor: (surface: string) => {
+          const share = bugs.filter((x) => bugTeamSurfaces(x, project).some((s) => inShare(s, surface)));
+          return share.length ? retestGoal(share, b.notes) : `None of the bugs is on ${surfaceName(project, surface)}: call get_bugs to confirm, answer your teammates' hand-offs (get_handoffs), then stop.`;
+        } } } : {}),
       });
       return passView(ctx, pass);
     });
@@ -93,11 +107,19 @@ export function registerPassRoutes(app: FastifyInstance, ctx: ServerContext): vo
       deviceId: z.string().max(200).optional(),
       target: z.enum(['app', 'web']).optional(),
       notes: z.string().max(4000).optional(),
+      /** "Run blocked again": only the cases that are blocked now, without bugs or scripts. */
+      onlyBlocked: z.boolean().optional(),
+      /** One agent per surface (portal keys, "app" for the phone), each running its own share of the pass. */
+      team: z.object({ surfaces: z.array(z.string().min(1).max(80)).min(2).max(11) }).optional(),
     }), req.body);
     const pid = req.params.pid;
     const project = await store.getProject(pid);
+    if (b.team) ctx.teams.validateSurfaces(project, b.team.surfaces, b.deviceId);
     const where = passTarget(project, b);
     const reach = sessionReach(project, where);
+    const retestBugs = b.retestBugs && !b.onlyBlocked;
+    const runScripts = b.runScripts && !b.onlyBlocked;
+    const team = b.team ? [...new Set(b.team.surfaces)] : undefined;
     return store.lock.run(startLock(pid), async () => {
       const [cases, bugs, scripts] = await Promise.all([store.testCases.list(pid), store.bugs.list(pid), store.scripts.list(pid)]);
       const allModules = new Set(cases.map((c) => c.module));
@@ -105,22 +127,25 @@ export function registerPassRoutes(app: FastifyInstance, ctx: ServerContext): vo
       const modules = b.modules?.length && [...allModules].some((m) => !b.modules!.includes(m)) ? [...new Set(b.modules)] : undefined;
       const priorities: Priority[] | undefined = b.priorities?.length && PRIORITIES.some((p) => !b.priorities!.includes(p)) ? [...new Set(b.priorities)] : undefined;
       const platforms = modulePlatforms(project, cases);
-      const items: PassItem[] = orderPassCases(cases, { modules, priorities }).map((c) => {
+      const items: PassItem[] = orderPassCases(b.onlyBlocked ? cases.filter((c) => c.status === 'blocked') : cases, { modules, priorities }).map((c) => {
         const platform = casePlatform(c, platforms);
+        // A team pass: the surface whose agent runs the case; one left out of the run is not run.
+        const surface = team ? caseSurface(c, project) : undefined;
+        const offTeam = surface && surface !== 'web' && !team!.includes(surface) ? `Its surface (${surfaceName(project, surface)}) is not in this run` : undefined;
         const excluded = c.status === 'draft' ? 'Draft: not finished yet'
           : c.basis === 'clarification' ? 'Waiting for clarification from the PM/BA'
-            : unreachableReason(platform, reach);
-        return { code: c.code, title: c.title, module: c.module, priority: c.priority, platform, baseline: c.status, ...(excluded ? { excluded } : {}) };
+            : unreachableReason(platform, reach) ?? offTeam;
+        return { code: c.code, title: c.title, module: c.module, priority: c.priority, platform, baseline: c.status, ...(surface ? { surface } : {}), ...(excluded ? { excluded } : {}) };
       });
       const inScope = new Set(items.map((i) => i.code));
       const runnable = new Set(items.filter((i) => !i.excluded).map((i) => i.code));
-      const bugIds = b.retestBugs
+      const bugIds = retestBugs
         ? bugs.filter((x) => x.status !== 'closed' && canReach(bugSurface(x, project), reach)
           // With some modules picked, only the bugs of their cases (a bug's module is free text, its case code is not).
-          && (!modules || (!!x.testCaseCode && inScope.has(x.testCaseCode)))
+          && (!modules || bugCaseCodes(x).some((code) => inScope.has(code)))
           && (!priorities || priorities.includes(x.severity))).sort(bugOrder).map((x) => x.id)
         : [];
-      const scriptIds = b.runScripts
+      const scriptIds = runScripts
         ? scripts.filter((s) => frameworkReachable(s.framework, reach) && (!modules && !priorities ? true : s.covers.some((c) => runnable.has(c))))
           .sort((x, y) => x.name.localeCompare(y.name)).map((s) => s.id)
         : [];
@@ -128,17 +153,27 @@ export function registerPassRoutes(app: FastifyInstance, ctx: ServerContext): vo
         const reasons = [...new Set(items.map((i) => i.excluded).filter(Boolean))];
         throw new HttpError(400, items.length
           ? `Nothing in this scope can run in this session. ${items.length} case${items.length === 1 ? '' : 's'} left out: ${reasons.join('; ')}.`
-          : 'There is nothing to run in this scope: no test cases, open bugs or automation scripts.');
+          : b.onlyBlocked ? 'No test case is blocked in this scope.' : 'There is nothing to run in this scope: no test cases, open bugs or automation scripts.');
       }
       const scope: PassScope = {
         ...(modules ? { modules } : {}), ...(priorities ? { priorities } : {}),
-        retestBugs: b.retestBugs, runScripts: b.runScripts, ...(where.target ? { target: where.target } : {}),
+        retestBugs, runScripts, ...(b.onlyBlocked ? { onlyBlocked: true } : {}), ...(where.target ? { target: where.target } : {}),
       };
       const pass = await startPass(ctx, project, {
         kind: 'regression', scope, deviceId: where.deviceId, notes: b.notes,
-        title: modules ? `Regression: ${modules.join(', ')}`.slice(0, 100) : 'Regression testing',
+        title: b.onlyBlocked ? 'Run blocked again' : modules ? `Regression: ${modules.join(', ')}`.slice(0, 100) : 'Regression testing',
         bugIds, scriptIds, items,
-        goal: regressionGoal({ bugs: bugIds.length, scripts: scriptIds.length, cases: runnable.size, excluded: items.length - runnable.size, modules, priorities, notes: b.notes }),
+        goal: regressionGoal({ bugs: bugIds.length, scripts: scriptIds.length, cases: runnable.size, excluded: items.length - runnable.size, modules, priorities, notes: b.notes, onlyBlocked: b.onlyBlocked }),
+        ...(team ? { team: { surfaces: team, goalFor: (surface: string) => {
+          const byId = new Map(bugs.map((x) => [x.id, x]));
+          const byScript = new Map(scripts.map((x) => [x.id, x]));
+          return regressionGoal({
+            bugs: bugIds.filter((id) => bugTeamSurfaces(byId.get(id)!, project).some((s) => inShare(s, surface))).length,
+            scripts: scriptIds.filter((id) => inShare(passScriptSurface(byScript.get(id)!, team), surface)).length,
+            cases: items.filter((i) => !i.excluded && inShare(i.surface, surface)).length,
+            excluded: items.length - runnable.size, modules, priorities, notes: b.notes, onlyBlocked: b.onlyBlocked,
+          });
+        } } } : {}),
       });
       return passView(ctx, pass);
     });
@@ -183,10 +218,14 @@ export function registerPassRoutes(app: FastifyInstance, ctx: ServerContext): vo
     if (!pid) throw new HttpError(400, 'projectId required');
     const [project, all] = await Promise.all([store.getProject(pid), store.bugs.list(pid)]);
     const ids = req.query.ids?.split(',').map((s) => s.trim()).filter(Boolean);
-    const { pass } = req.query.sessionId && !ids?.length && !req.query.status ? await sessionPass(ctx, pid, req.query.sessionId) : {};
+    const { pass, session } = req.query.sessionId && !ids?.length && !req.query.status ? await sessionPass(ctx, pid, req.query.sessionId) : {};
     const byId = new Map(all.map((b) => [b.id, b]));
+    // A team pass member retests the bugs on its own surface (web bugs no portal claims go to every web member).
+    const mine = session?.role === 'member' && session.surface ? sessionSurfaceKey(session.surface) : undefined;
+    const onMine = (s: string): boolean => !mine || s === mine || (mine !== APP_SURFACE && s === 'web');
+    const ours = (b: Bug) => bugTeamSurfaces(b, project).some(onMine);
     const list = ids?.length ? ids.map((id) => byId.get(id)).filter((b): b is Bug => !!b)
-      : pass ? pass.bugIds.map((id) => byId.get(id)).filter((b): b is Bug => !!b)
+      : pass ? pass.bugIds.map((id) => byId.get(id)).filter((b): b is Bug => !!b && ours(b))
         : req.query.status === 'all' ? all : all.filter((b) => b.status !== 'closed');
     const offset = Math.max(0, Math.floor(Number(req.query.offset) || 0));
     const notFound = ids?.filter((id) => !byId.has(id)) ?? [];
@@ -194,7 +233,7 @@ export function registerPassRoutes(app: FastifyInstance, ctx: ServerContext): vo
       total: list.length,
       offset,
       ...(notFound.length ? { notFound } : {}),
-      bugs: list.slice(offset, offset + 30).map((b) => agentBug(b, project)),
+      bugs: list.slice(offset, offset + 30).map((b) => agentBug(b, project, pass ? { pass, mine: onMine } : {})),
     };
   });
 
@@ -204,10 +243,13 @@ export function registerPassRoutes(app: FastifyInstance, ctx: ServerContext): vo
       projectId: z.string(),
       sessionId: z.string(),
       bugId: z.string().max(80),
+      /** A common bug: the place that was retested. */
+      placeId: z.string().max(80).optional(),
       result: z.enum(['fixed', 'still-failing', 'blocked']),
       note: z.string().trim().min(1).max(LIMITS.longText),
       attempts: z.number().int().min(0).max(100),
       deviceId: z.string().max(200).optional(),
+      tab: z.string().max(80).optional(),
       highlights: z.array(Highlight).max(5).optional(),
     }), req.body);
     ctx.agents.bind(b.sessionId, b.projectId);

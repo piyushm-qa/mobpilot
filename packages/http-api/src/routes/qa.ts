@@ -2,53 +2,25 @@ import type { FastifyInstance } from 'fastify';
 import { createReadStream } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
-import { BUG_CATEGORIES, CASE_BASIS_LABEL, CASE_PLATFORM_LABEL, LIMITS, TESTCASE_OPTIONAL_TEXT, TEST_CASE_TYPES, casePlatform, hasCompanionWeb, invalidatesResult, isEnvironmentError, modulePlatforms, type BugCategory, type CasePlatform, type ProjectModule, type Run, type TestCase } from '@mobpilot/shared';
+import { BLOCKED_REASONS, BUG_CATEGORIES, CASE_BASIS_LABEL, CASE_PLATFORM_LABEL, LIMITS, bugCaseCodes, casePlatform, hasCompanionWeb, isEnvironmentError, modulePlatforms, resolveWebTab, type BlockedReason, type BugCategory, type ProjectModule, type Run } from '@mobpilot/shared';
 import { exportAppiumProject } from '@mobpilot/appium-runner';
 import { exportPlaywrightProject } from '@mobpilot/web-runner';
 import { fileClickUpTask, fileJiraIssue } from '@mobpilot/integrations';
 import { newId, now } from '@mobpilot/store';
 import { ENV_BUG_REJECTION, createBug } from '../services/bugs';
+import { mergeBugs, splitBug } from '../services/common-bugs';
+import { blockedNotice } from '../services/blocked';
+import { TestCaseInput, dropEmpty, saveCases } from '../services/testcases';
 import { recordCaseResult } from '../services/passes';
 import type { ServerContext } from '../context';
 import { sendSse } from '../sse';
 import { HttpError, parse } from '../util';
 
 const PRIORITY = z.enum(['Critical', 'High', 'Medium', 'Low']);
-const TC_TYPE = z.enum(TEST_CASE_TYPES);
 const CASE_PLATFORM = z.enum(['app', 'web', 'both']);
-
-export const TestCaseInput = z.object({
-  code: z.string().trim().regex(/^TC_[A-Z0-9]+_\d{2,4}$/, 'format TC_<MODULE>_<NNN>').optional(),
-  title: z.string().trim().min(1).max(LIMITS.title),
-  module: z.string().trim().max(60).optional(),
-  type: TC_TYPE.default('Functional'),
-  priority: PRIORITY.default('Medium'),
-  preconditions: z.string().max(LIMITS.longText).default(''),
-  testData: z.string().max(LIMITS.longText).optional(),
-  steps: z.array(z.string().max(LIMITS.step)).min(1).max(LIMITS.steps),
-  expected: z.string().trim().min(1).max(LIMITS.longText),
-  /** No default: on an update a missing status means "keep it" (see the batch route). New cases start pending. */
-  status: z.enum(['draft', 'pending', 'passed', 'failed', 'blocked']).optional(),
-  actual: z.string().max(LIMITS.longText).optional(),
-  /** About the module, not the case: recorded on the project the first time (see `recordModules`). */
-  moduleName: z.string().trim().max(80).optional(),
-  /** Recorded as the module's platform the first time; kept on the case only when it differs from its module. */
-  platform: CASE_PLATFORM.optional(),
-  submodule: z.string().trim().max(80).optional(),
-  role: z.string().trim().max(60).optional(),
-  phase: z.string().trim().max(40).optional(),
-  release: z.string().trim().max(40).optional(),
-  sowRef: z.string().trim().max(120).optional(),
-  basis: z.enum(['sow', 'recommendation', 'clarification']).optional(),
-  notes: z.string().max(LIMITS.longText).optional(),
-});
-
-/** Empty optional text clears the field instead of storing "". */
-function dropEmpty<T extends Partial<TestCase>>(c: T): T {
-  const out = { ...c };
-  for (const k of TESTCASE_OPTIONAL_TEXT) if (out[k] === '') delete out[k];
-  return out;
-}
+const BLOCKED = z.enum(BLOCKED_REASONS as [BlockedReason, ...BlockedReason[]]);
+const BLOCKED_WITHOUT_REASON = 'Say why it is blocked with blockedReason: "bug" (a reported bug stands in the way), "sign-in", "data", "environment" (device, browser, server, a 429), "not-in-build" or "question" (waiting for an answer). '
+  + 'If you did not try it, leave it pending. If the app itself stopped you, it is failed, with a bug.';
 
 // Same codes test cases use (up to 60 characters). Starting with a letter or digit keeps keys like __proto__ out.
 const MODULE_CODE = z.string().regex(/^[A-Za-z0-9][\w .&-]{0,59}$/, 'a module code such as WFAUTH');
@@ -56,27 +28,9 @@ export const ModulesInput = z.object({
   modules: z.record(MODULE_CODE, z.object({
     name: z.string().trim().max(80).optional(),
     platform: z.enum(['app', 'web', 'both']).nullable().optional(),
+    portal: z.string().trim().max(80).nullable().optional(),
   })).refine((m) => Object.keys(m).length <= 300, 'at most 300 modules'),
 });
-
-/**
- * Names and platforms the agent gave while saving cases. Only fills what is still unset, so a name
- * or platform the user chose is never overwritten by a later batch.
- */
-export function recordModules(current: Record<string, ProjectModule> | undefined, given: { module: string; moduleName?: string; platform?: CasePlatform }[]): Record<string, ProjectModule> | null {
-  const next: Record<string, ProjectModule> = { ...(current ?? {}) };
-  let changed = false;
-  for (const g of given) {
-    const cur = next[g.module] ?? {};
-    const name = cur.name || g.moduleName || undefined;
-    const platform = cur.platform ?? g.platform;
-    if (name !== cur.name || platform !== cur.platform) {
-      next[g.module] = { ...(name ? { name } : {}), ...(platform ? { platform } : {}) };
-      changed = true;
-    }
-  }
-  return changed ? next : null;
-}
 
 export const BugInput = z.object({
   title: z.string().trim().min(1).max(LIMITS.title),
@@ -112,14 +66,6 @@ export const ScriptInput = z.object({
   sessionId: z.string().optional(),
 });
 
-/** Allocates the next TC code for a module given existing cases. */
-export function nextCode(existing: TestCase[], module: string): string {
-  const mod = (module || 'GEN').toUpperCase().replace(/[^A-Z0-9]/g, '') || 'GEN';
-  const re = new RegExp(`^TC_${mod}_(\\d+)$`);
-  const max = existing.reduce((m, c) => Math.max(m, Number(re.exec(c.code)?.[1] ?? 0)), 0);
-  return `TC_${mod}_${String(max + 1).padStart(3, '0')}`;
-}
-
 /** Test-case CSV columns, in the order QA reviews and test-management imports use. */
 export const CSV_HEADER = 'Code,Title,Module,Module name,Submodule,Role,Platform,Phase,Release,SOW Reference,Requirement Classification,Type,Priority,Preconditions,Test Data,Steps,Expected,Status,Actual,Bug ID,Comments';
 
@@ -134,50 +80,24 @@ export function registerQaRoutes(app: FastifyInstance, ctx: ServerContext): void
   /** Batch create (agent `save_test_cases` and manual add). Duplicate codes update in place. */
   app.post<{ Params: { pid: string } }>('/api/v1/projects/:pid/testcases', async (req) => {
     const { cases, sessionId } = parse(z.object({ cases: z.array(TestCaseInput).min(1).max(100), sessionId: z.string().optional() }), req.body);
-    const project = await store.getProject(req.params.pid);
-    const existing = await store.testCases.list(req.params.pid);
-    const out: TestCase[] = [];
-    const moduleOf = (c: { module?: string }): string => c.module || project.module || 'GEN';
-    // Module names and platforms first, so each case can tell whether its own platform differs from its module's.
-    const modules = recordModules(project.modules, cases.filter((c) => c.moduleName || c.platform).map((c) => ({ module: moduleOf(c), moduleName: c.moduleName, platform: c.platform })));
-    if (modules) await store.updateProject(req.params.pid, { modules });
-    const moduleSet = modules ?? project.modules;
-    for (const { moduleName: _n, platform, ...raw } of cases) {
-      const c = dropEmpty(raw);
-      const module = moduleOf(c);
-      const own = moduleSet?.[module]?.platform ?? (project.platform === 'web' ? 'web' : undefined);
-      // A case keeps a platform only when it runs somewhere else than its module (a global or cross-surface case).
-      const casePlatformField = platform && platform !== own ? { platform } : {};
-      const dup = c.code ? existing.find((e) => e.code === c.code) : undefined;
-      if (dup) {
-        out.push(await store.testCases.update(req.params.pid, dup.id, (cur) => {
-          const { platform: _old, ...base } = cur;
-          const next: TestCase = { ...base, ...(platform ? casePlatformField : cur.platform ? { platform: cur.platform } : {}), ...c, code: cur.code, module };
-          // New steps or expectations: the earlier pass/fail was for the old case, so it has to be run again.
-          if (!c.status && invalidatesResult(cur, next)) return { ...next, status: 'pending', actual: c.actual };
-          return { ...next, status: c.status ?? cur.status };
-        }));
-        continue;
-      }
-      const ts = now();
-      const tc: TestCase = { ...c, ...casePlatformField, status: c.status ?? 'pending', id: newId('tc'), projectId: req.params.pid, sessionId, module, code: c.code ?? nextCode(existing, module), createdAt: ts, updatedAt: ts };
-      existing.push(tc);
-      out.push(await store.testCases.put(tc));
-    }
-    ctx.bus.publish({ type: 'testcases.changed', timestamp: now(), projectId: req.params.pid });
-    return out;
+    return saveCases(ctx, req.params.pid, cases, sessionId);
   });
 
   app.put<{ Params: { pid: string; id: string } }>('/api/v1/projects/:pid/testcases/:id', async (req) => {
     // Here `platform` is the case's own platform; null goes back to the module's. A null requirement clears it.
-    const { moduleName: _n, platform, basis, ...patch } = parse(TestCaseInput.partial().extend({
+    const { moduleName: _n, platform, basis, blockedReason, ...patch } = parse(TestCaseInput.partial().extend({
       platform: CASE_PLATFORM.nullable().optional(), basis: z.enum(['sow', 'recommendation', 'clarification']).nullable().optional(),
+      blockedReason: BLOCKED.nullable().optional(),
     }), req.body);
     return store.testCases.update(req.params.pid, req.params.id, (c) => {
-      const { platform: curPlatform, basis: curBasis, ...rest } = c;
+      const { platform: curPlatform, basis: curBasis, blockedReason: curReason, ...rest } = c;
+      const reason = blockedReason === undefined ? curReason : blockedReason ?? undefined;
       const own = platform === undefined ? curPlatform : platform ?? undefined;
       const b = basis === undefined ? curBasis : basis ?? undefined;
-      return dropEmpty({ ...rest, ...(own ? { platform: own } : {}), ...(b ? { basis: b } : {}), ...patch, code: c.code });
+      return dropEmpty({
+        ...rest, ...(own ? { platform: own } : {}), ...(b ? { basis: b } : {}), ...(reason && (patch.status ?? c.status) === 'blocked' ? { blockedReason: reason } : {}),
+        ...patch, code: c.code,
+      });
     });
   });
 
@@ -190,7 +110,8 @@ export function registerQaRoutes(app: FastifyInstance, ctx: ServerContext): void
       const cur = next[code] ?? {};
       const name = m.name === undefined ? cur.name : m.name || undefined;
       const platform = m.platform === undefined ? cur.platform : m.platform ?? undefined;
-      if (name || platform) next[code] = { ...(name ? { name } : {}), ...(platform ? { platform } : {}) };
+      const portal = m.portal === undefined ? cur.portal : m.portal ? resolveWebTab(project, m.portal)?.key : undefined;
+      if (name || platform || portal) next[code] = { ...(name ? { name } : {}), ...(platform ? { platform } : {}), ...(portal ? { portal } : {}) };
       else delete next[code];
     }
     const saved = await store.updateProject(req.params.pid, { modules: next });
@@ -200,21 +121,31 @@ export function registerQaRoutes(app: FastifyInstance, ctx: ServerContext): void
 
   /** Update by code (agent `update_test_case`). */
   app.patch<{ Params: { pid: string; code: string } }>('/api/v1/projects/:pid/testcases/by-code/:code', async (req) => {
-    const { sessionId, ...patch } = parse(z.object({
+    const { sessionId, blockedReason, ...patch } = parse(z.object({
       status: z.enum(['draft', 'pending', 'passed', 'failed', 'blocked']).optional(),
       actual: z.string().max(LIMITS.longText).optional(),
+      /** Why it is blocked: the agent always says. */
+      blockedReason: BLOCKED.optional(),
       /** The agent session recording it: a regression pass keeps its own copy of the result. */
       sessionId: z.string().max(80).optional(),
     }), req.body);
     const tc = (await store.testCases.list(req.params.pid)).find((c) => c.code === req.params.code);
     if (!tc) throw new HttpError(404, `test case ${req.params.code} not found`);
-    const status = patch.status === 'failed' && isEnvironmentError(patch.actual) ? 'blocked' : patch.status;
-    const updated = await store.testCases.update(req.params.pid, tc.id, (c) => ({ ...c, ...patch, ...(status ? { status } : {}) }));
+    // What the agent calls a failure is sometimes its own setup: that says nothing about the app.
+    const setup = patch.status === 'failed' && isEnvironmentError(patch.actual);
+    const status = setup ? 'blocked' : patch.status;
+    const reason: BlockedReason | undefined = status !== 'blocked' ? undefined : setup ? 'environment' : blockedReason;
+    if (status === 'blocked' && sessionId && !reason) throw new HttpError(422, BLOCKED_WITHOUT_REASON);
+    const updated = await store.testCases.update(req.params.pid, tc.id, ({ blockedReason: was, ...c }) => {
+      const why = status ? reason : was;
+      return { ...c, ...patch, ...(status ? { status } : {}), ...(why ? { blockedReason: why } : {}) };
+    });
     if (status === 'passed' || status === 'failed' || status === 'blocked') {
-      await recordCaseResult(ctx, req.params.pid, sessionId, { code: tc.code, status, ...(patch.actual ? { actual: patch.actual } : {}), source: 'agent' });
+      await recordCaseResult(ctx, req.params.pid, sessionId, { code: tc.code, status, ...(reason ? { blockedReason: reason } : {}), ...(patch.actual ? { actual: patch.actual } : {}), source: 'agent' });
     }
     ctx.bus.publish({ type: 'testcases.changed', timestamp: now(), projectId: req.params.pid });
-    return updated;
+    const notice = blockedNotice(sessionId, { code: tc.code, status, reason }, setup);
+    return { ...updated, ...(notice ? { notice } : {}) };
   });
 
   app.delete<{ Params: { pid: string; id: string } }>('/api/v1/projects/:pid/testcases/:id', async (req) => {
@@ -227,7 +158,7 @@ export function registerQaRoutes(app: FastifyInstance, ctx: ServerContext): void
     const platforms = modulePlatforms(project, rows);
     // Bug ID: the tracker key once filed (Jira/ClickUp), else MobPilot's id.
     const bugIds = new Map<string, string[]>();
-    for (const b of bugs) if (b.testCaseCode) bugIds.set(b.testCaseCode, [...(bugIds.get(b.testCaseCode) ?? []), b.external?.id ?? b.id]);
+    for (const b of bugs) for (const code of bugCaseCodes(b)) bugIds.set(code, [...(bugIds.get(code) ?? []), b.external?.id ?? b.id]);
     // Quote every cell, and stop spreadsheet apps from running a cell as a formula: test-case text
     // often contains text copied from the app under test, so a leading = + - @ (or tab/CR) becomes
     // plain text with an apostrophe in front.
@@ -273,12 +204,26 @@ export function registerQaRoutes(app: FastifyInstance, ctx: ServerContext): void
     return { deleted: true };
   });
 
+  /** Merges bugs that are one problem into one common bug, with each of them as a place of it. */
+  app.post<{ Params: { pid: string } }>('/api/v1/projects/:pid/bugs/merge', async (req) => {
+    const b = parse(z.object({ bugIds: z.array(z.string().max(80)).min(2).max(100), title: z.string().trim().min(1).max(LIMITS.title).optional() }), req.body);
+    return mergeBugs(ctx, req.params.pid, b.bugIds, { title: b.title });
+  });
+
+  /** Undoes a merge: every place but the first (or just the one given) is a bug of its own again. */
+  app.post<{ Params: { pid: string; id: string } }>('/api/v1/projects/:pid/bugs/:id/split', async (req) => {
+    const { placeId } = parse(z.object({ placeId: z.string().max(80).optional() }), req.body ?? {});
+    return splitBug(ctx, req.params.pid, req.params.id, placeId);
+  });
+
   app.post<{ Params: { pid: string; id: string } }>('/api/v1/projects/:pid/bugs/:id/file', async (req) => {
     const { system } = parse(z.object({ system: z.enum(['clickup', 'jira']) }), req.body);
-    const bug = await store.bugs.get(req.params.pid, req.params.id);
+    const [bug, project] = await Promise.all([store.bugs.get(req.params.pid, req.params.id), store.getProject(req.params.pid)]);
     const settings = await ctx.settings.get();
     const attachments = [];
-    for (const id of bug.attachments) {
+    // A common bug: its own evidence, then the first picture of every other place.
+    const evidence = [...bug.attachments, ...(bug.places ?? []).slice(1).map((x) => x.attachments[0])].filter((x): x is string => !!x);
+    for (const id of [...new Set(evidence)].slice(0, 40)) {
       const a = await store.artifacts.find(req.params.pid, id);
       if (a) attachments.push({ path: store.artifactPath(a), mime: a.mime });
     }
@@ -286,13 +231,13 @@ export function registerQaRoutes(app: FastifyInstance, ctx: ServerContext): void
     if (system === 'clickup') {
       const token = await ctx.settings.secret('clickupToken');
       if (!token || !settings.clickup?.listId) throw new HttpError(400, 'Configure ClickUp in Settings → Integrations first.');
-      filed = await fileClickUpTask({ token, listId: settings.clickup.listId }, bug, attachments, ctx.safeFetch);
+      filed = await fileClickUpTask({ token, listId: settings.clickup.listId }, bug, attachments, ctx.safeFetch, project);
     } else {
       const token = await ctx.settings.secret('jiraToken');
       if (!token || !settings.jira?.baseUrl) throw new HttpError(400, 'Configure Jira in Settings → Integrations first.');
-      filed = await fileJiraIssue({ ...settings.jira, token }, bug, attachments, ctx.safeFetch);
+      filed = await fileJiraIssue({ ...settings.jira, token }, bug, attachments, ctx.safeFetch, project);
     }
-    const saved = await store.bugs.update(req.params.pid, bug.id, (c) => ({ ...c, status: 'filed', external: { system, ...filed } }));
+    const saved = await store.bugs.update(req.params.pid, bug.id, (c) => ({ ...c, status: 'filed', external: { system, ...filed, ...(bug.places?.length ? { places: bug.places.length } : {}) } }));
     ctx.bus.publish({ type: 'bug.updated', timestamp: now(), projectId: saved.projectId, bugId: saved.id, title: saved.title, status: saved.status });
     return saved;
   });

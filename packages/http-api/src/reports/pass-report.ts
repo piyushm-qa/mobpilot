@@ -1,4 +1,4 @@
-import { appIds, BUG_RETEST_LABEL, latestPassResults, passRetest, passScriptRuns, projectUrls, redactSecrets, type Artifact, type Bug, type PassCaseResult, type PassItem, type Project, type Run, type Script, type TestPass } from '@mobpilot/shared';
+import { appIds, BUG_RETEST_LABEL, findBug, latestPassResults, mergedBugs, passRetest, passScriptRuns, projectUrls, redactSecrets, type Artifact, type Bug, type PassCaseResult, type PassItem, type Project, type Run, type Script, type TestPass } from '@mobpilot/shared';
 import type { ServerContext } from '../context';
 import { esc, fmtDate, isHighlighted, orderBugs, type ImageSource } from './bug-report';
 
@@ -72,9 +72,14 @@ export async function renderPassReportHtml(d: PassReportData, imageSrc: ImageSou
   const { project, pass } = d;
   const regression = pass.kind === 'regression';
   const refs = new Map(orderBugs(d.bugs).map(({ bug, ref }) => [bug.id, ref]));
-  const byId = new Map(d.bugs.map((b) => [b.id, b]));
+  // Bugs merged into a common bug since this pass still count: they are listed under the common bug's id.
+  const merged = mergedBugs(d.bugs);
+  for (const b of merged) { const into = findBug(d.bugs, b.id); if (into) refs.set(b.id, `${refs.get(into.id) ?? into.id} (merged)`); }
+  const all = [...d.bugs, ...merged];
+  const byId = new Map(all.map((b) => [b.id, b]));
+  const statusNow = (b: Bug): string => (findBug(d.bugs, b.id) ?? b).status;
   const passBugs = pass.bugIds.map((id) => byId.get(id)).filter((b): b is Bug => !!b);
-  const newBugs = d.bugs.filter((b) => b.sessionId === pass.sessionId && !pass.bugIds.includes(b.id));
+  const newBugs = all.filter((b) => b.sessionId === pass.sessionId && !pass.bugIds.includes(b.id));
   const run = d.items.filter((i) => !i.excluded);
   const left = d.items.filter((i) => i.excluded);
   const res = (i: PassItem): PassCaseResult | undefined => d.results.get(i.code);
@@ -115,7 +120,7 @@ export async function renderPassReportHtml(d: PassReportData, imageSrc: ImageSou
 <table class="list"><thead><tr><th>Bug ID</th><th>Title</th><th>Severity</th><th>Result</th><th>What the agent saw</th><th>Status now</th></tr></thead><tbody>
 ${retests.map(({ bug, retest }) => `<tr><td class="nowrap">${esc(refs.get(bug.id) ?? bug.id)}</td><td>${esc(r(bug.title))}</td><td>${esc(bug.severity)}</td>
 <td>${retest ? `${pill(BUG_RETEST_LABEL[retest.result], RESULT_TONE[retest.result])}<div class="sub">checked ${retest.attempts} time${retest.attempts === 1 ? '' : 's'}</div>` : pill('Not retested', 'none')}</td>
-<td>${retest ? esc(r(retest.note)) : '<span class="muted">The pass ended before this bug</span>'}</td><td>${esc(bug.status)}</td></tr>`).join('')}
+<td>${retest ? esc(r(retest.note)) : '<span class="muted">The pass ended before this bug</span>'}</td><td>${esc(statusNow(bug))}</td></tr>`).join('')}
 </tbody></table>`);
     const figures: string[] = [];
     for (const { bug, retest } of retests) {
@@ -135,7 +140,7 @@ ${retests.map(({ bug, retest }) => `<tr><td class="nowrap">${esc(refs.get(bug.id
   if (newBugs.length) {
     sections.push(`<h2>New bugs found in this pass</h2>
 <table class="list"><thead><tr><th>Bug ID</th><th>Title</th><th>Severity</th><th>Test case</th><th>Status</th></tr></thead><tbody>
-${newBugs.map((b) => `<tr><td class="nowrap">${esc(refs.get(b.id) ?? b.id)}</td><td>${esc(r(b.title))}</td><td>${esc(b.severity)}</td><td class="nowrap">${esc(b.testCaseCode ?? '—')}</td><td>${esc(b.status)}</td></tr>`).join('')}
+${newBugs.map((b) => `<tr><td class="nowrap">${esc(refs.get(b.id) ?? b.id)}</td><td>${esc(r(b.title))}</td><td>${esc(b.severity)}</td><td class="nowrap">${esc(b.testCaseCode ?? '—')}</td><td>${esc(statusNow(b))}</td></tr>`).join('')}
 </tbody></table>`);
   }
 

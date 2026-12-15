@@ -27,7 +27,7 @@ describe('rate limits', () => {
     expect(body('mobpilot-qa-workflow')).toContain('### Rate limits');
     expect(body('mobpilot-qa-workflow')).toContain('Rate limited (429)');
     expect(body('mobpilot-qa-workflow')).toContain('mcp__mobpilot__get_logs');
-    expect(body('test-case-writer')).toContain('a server rate limit (429)');
+    expect(body('test-case-writer')).toContain('a rate limit (429)');
     expect(body('bug-reporter')).toContain('is a real bug');
   });
 });

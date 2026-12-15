@@ -9,7 +9,7 @@ import { Button, EmptyState, IconButton, Select, Spinner, confirmDialog, toast }
 
 export const DOC_KINDS: { value: DocKind; label: string }[] = [
   { value: 'sow', label: 'SOW' }, { value: 'prd', label: 'PRD / requirements' }, { value: 'spec', label: 'Spec / design' },
-  { value: 'test-plan', label: 'Test plan' }, { value: 'credentials', label: 'Test accounts' }, { value: 'other', label: 'Other' },
+  { value: 'test-plan', label: 'Test plan' }, { value: 'release-notes', label: 'Release notes' }, { value: 'credentials', label: 'Test accounts' }, { value: 'other', label: 'Other' },
 ];
 const ACCEPT = DOC_EXTENSIONS.join(',');
 

@@ -29,13 +29,13 @@ const fileName = (p: string): string => p.split(/[\\/]/).pop() ?? p;
 export function IphoneSection({ save }: { save: (patch: Partial<AppSettings>, msg?: string) => Promise<boolean> }) {
   const s = useSettings().data;
   return (
-    <>
-      <DoctorList groups={['ios']} allNeeded />
-      <div className="mt-6 grid items-start gap-5 @5xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-        <WdaInstallCard />
-        <IphoneSettingsCard s={s} save={save} />
-      </div>
-    </>
+    // Wide: the install form on the left; the checks and the two settings stacked on the right, about as tall.
+    // Narrow: the checks first, then the form, then the settings.
+    <div className="grid items-start gap-4 @5xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+      <div className="@5xl:col-start-2 @5xl:row-start-1"><DoctorList groups={['ios']} allNeeded /></div>
+      <div className="@5xl:col-start-1 @5xl:row-span-2 @5xl:row-start-1"><WdaInstallCard /></div>
+      <div className="@5xl:col-start-2 @5xl:row-start-2"><IphoneSettingsCard s={s} save={save} /></div>
+    </div>
   );
 }
 
@@ -122,12 +122,15 @@ function WdaInstallCard() {
           <p className="text-label text-fg-3">No iPhone is ready. Connect it with a USB cable, unlock it and tap Trust.</p>
         )}
       </Field>
-      <Field label="Development certificate (.p12)" required hint="The certificate with its private key. MobPilot reads it where it is and never copies it.">
-        <FilePick path={p12} label="Choose the certificate" icon={<FileKey2 size={15} />} onChoose={() => void choose('p12')} />
-      </Field>
-      <Field label="Provisioning profile (.mobileprovision)" required hint="A development profile that includes this iPhone’s UDID.">
-        <FilePick path={profilePath} label="Choose the profile" icon={<FileCheck2 size={15} />} onChoose={() => void choose('profile')} />
-      </Field>
+      {/* The two files side by side when the pane is wide. */}
+      <div className="grid items-start gap-4 @5xl:grid-cols-2">
+        <Field label="Development certificate (.p12)" required hint="The certificate with its private key. MobPilot reads it where it is and never copies it.">
+          <FilePick path={p12} label="Choose the certificate" icon={<FileKey2 size={15} />} onChoose={() => void choose('p12')} />
+        </Field>
+        <Field label="Provisioning profile (.mobileprovision)" required hint="A development profile that includes this iPhone’s UDID.">
+          <FilePick path={profilePath} label="Choose the profile" icon={<FileCheck2 size={15} />} onChoose={() => void choose('profile')} />
+        </Field>
+      </div>
       {preview && (
         <div className="rounded-control border border-line bg-surface-2 px-3.5 py-3">
           <div className="text-body-s font-medium">{preview.profile.name}</div>
@@ -145,14 +148,17 @@ function WdaInstallCard() {
         </div>
       )}
       {previewError && <p className="text-label text-danger">{previewError}</p>}
-      <Field label="Certificate password" hint="Sent once with this install. MobPilot never saves it.">
-        <Input type="password" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} className="max-w-sm" />
-      </Field>
-      <div className="flex flex-wrap items-center justify-end gap-3">
-        {busy && <span className="text-caption text-fg-3">Signing and installing. This can take a few minutes.</span>}
-        <Button variant="primary" loading={busy} disabled={!udid || !p12 || !profilePath || !!preview?.problem || !!previewError} onClick={() => void install()}>
-          Install WebDriverAgent
-        </Button>
+      {/* The password and the install button on one line: the last step of the form. */}
+      <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
+        <Field label="Certificate password" hint="Sent once with this install. MobPilot never saves it." className="w-full max-w-sm">
+          <Input type="password" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} />
+        </Field>
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-3 pb-6">
+          {busy && <span className="text-caption text-fg-3">Signing and installing. This can take a few minutes.</span>}
+          <Button variant="primary" loading={busy} disabled={!udid || !p12 || !profilePath || !!preview?.problem || !!previewError} onClick={() => void install()}>
+            Install WebDriverAgent
+          </Button>
+        </div>
       </div>
     </Card>
   );
@@ -166,7 +172,7 @@ function IphoneSettingsCard({ s, save }: { s?: AppSettings; save: (patch: Partia
   const dirty = bundle !== (s?.wdaBundleId ?? '') || bin !== (s?.goIosPath ?? '');
   return (
     <Card className="space-y-4 p-5">
-      <h3 className="text-body-s font-semibold">Settings</h3>
+      <h3 className="text-body-s font-semibold">iPhone settings</h3>
       <Field label="WebDriverAgent bundle ID" error={v.err('bundle')}
         hint={`Filled in by the install. Enter it yourself if WebDriverAgent was installed from Xcode. Empty uses ${DEFAULT_WDA}.`}>
         <Input value={bundle} onChange={(e) => setBundle(e.target.value.trim())} placeholder={DEFAULT_WDA} className="font-mono" />

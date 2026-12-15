@@ -55,7 +55,8 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await srv.app.close();
-  await rm(dir, { recursive: true, force: true });
+  // Windows can still hold a file in the folder for a moment (EBUSY): retry, as the other server tests do.
+  await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
 const android = { name: 'Shop', platform: 'android', appPackage: 'com.shop', module: 'login' };
@@ -345,7 +346,7 @@ describe('projects, test cases, scripts', () => {
     expect(bugs[0]).toMatchObject({ category: 'UI', region: { shape: 'rect' }, description: expect.stringContaining('per SOW 4.2') });
     expect(bugs[0].attachments[0]).toBe(q.bug!.annotated);
 
-    const r2 = (await srv.app.inject({ method: 'POST', url: '/api/v1/mcp/bug', headers: H, payload: { ...base, category: 'Functional' } })).json();
+    const r2 = (await srv.app.inject({ method: 'POST', url: '/api/v1/mcp/bug', headers: H, payload: { ...base, category: 'Functional', differs: 'the tester asked for it again' } })).json();
     expect(srv.ctx.agents.questions.get(r2.questionId)!.bug!.region!.shape).toBe('rect'); // boxes for every category now
     await srv.app.inject({ method: 'POST', url: `/api/v1/questions/${r2.questionId}/answer`, headers: H, payload: { selected: ['Not a bug'] } });
     expect((await srv.app.inject({ url: `/api/v1/mcp/ask/${r2.questionId}`, headers: H })).json().text).toMatch(/NOT a bug/);

@@ -138,6 +138,21 @@ describe.skipIf(!enabled)('LiveBrowser with agent-browser', () => {
     expect(b.url()).toBe(base);
   }, 60_000);
 
+  it('finishes the video and says so when the browser is closed while it records', async () => {
+    const other = new LiveBrowser();
+    const video = join(dir, 'closed.webm');
+    let ended = 0;
+    await other.ensure(base);
+    await other.startRecording(video, () => { ended += 1; });
+    await new Promise((r) => setTimeout(r, 700));
+
+    await other.close();
+
+    expect(ended).toBe(1);
+    expect((await stat(video)).size).toBeGreaterThan(0);
+    await expect(other.stopRecording()).rejects.toThrow('No recording in progress');
+  }, 60_000);
+
   it('closes only its own session', async () => {
     await b.close();
     const list = await ab.call(['session', 'list']).catch(() => ({}));

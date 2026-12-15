@@ -85,3 +85,52 @@ describe('Store', () => {
     expect(safeSegment('prj_abc-1')).toBe('prj_abc-1');
   });
 });
+
+describe('lists of many files', () => {
+  const tc = (id: string, title: string, projectId: string) => ({
+    id, projectId, code: id, module: 'GEN', title, type: 'Functional', priority: 'Low', preconditions: '', testData: '', steps: [], expected: '',
+    status: 'pending', createdAt: '2026-12-11T00:00:00.000Z', updatedAt: '2026-12-11T00:00:00.000Z',
+  }) as Parameters<Store['testCases']['put']>[0];
+  const titles = async (pid: string) => (await store.testCases.list(pid)).map((x) => x.title).sort();
+
+  it('should show every change made since the last list', async () => {
+    const p = await store.createProject(input);
+    await Promise.all(Array.from({ length: 40 }, (_, i) => store.testCases.put(tc(`tc_${i}`, `case ${i}`, p.id))));
+    expect(await store.testCases.list(p.id)).toHaveLength(40);
+
+    await store.testCases.update(p.id, 'tc_1', (x) => ({ ...x, title: 'changed' }));
+    await store.testCases.remove(p.id, 'tc_2');
+    await store.testCases.put(tc('tc_new', 'new', p.id));
+    const now = await titles(p.id);
+    expect(now).toHaveLength(40);
+    expect(now).toEqual(expect.arrayContaining(['changed', 'new']));
+    expect(now).not.toEqual(expect.arrayContaining(['case 1']));
+    expect(now).not.toEqual(expect.arrayContaining(['case 2']));
+  });
+
+  it('should drop a file removed from the folder by hand', async () => {
+    const p = await store.createProject(input);
+    await store.testCases.put(tc('tc_1', 'one', p.id));
+    await store.testCases.put(tc('tc_2', 'two', p.id));
+    await store.testCases.list(p.id);
+    await rm(join(store.projectDir(p.id), 'testcases', 'tc_1.json'));
+    expect(await titles(p.id)).toEqual(['two']);
+  });
+
+  it('should give each caller its own objects: changing one never changes what the next list shows', async () => {
+    const p = await store.createProject(input);
+    await store.testCases.put(tc('tc_1', 'one', p.id));
+    const [first] = await store.testCases.list(p.id);
+    first!.title = 'changed by a caller';
+    expect(await titles(p.id)).toEqual(['one']);
+  });
+
+  it('should never keep an old copy of a case written while the list was being read', async () => {
+    const p = await store.createProject(input);
+    await store.testCases.put(tc('tc_1', 'v0', p.id));
+    for (let i = 1; i <= 25; i++) {
+      await Promise.all([store.testCases.list(p.id), store.testCases.put(tc('tc_1', `v${i}`, p.id)), store.testCases.list(p.id)]);
+      expect(await titles(p.id)).toEqual([`v${i}`]);
+    }
+  });
+});

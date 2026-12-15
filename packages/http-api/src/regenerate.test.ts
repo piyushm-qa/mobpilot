@@ -218,9 +218,9 @@ describe('regenerate test cases', () => {
 describe('agent context: test-case coverage', () => {
   it('gives counts per module and type, and lists cases only while the list is small', async () => {
     const { pid } = await setup();
-    const ctx = (await call<{ testCaseCoverage: { module: string; total: number; missing: string[] }[]; testCases: unknown }>('GET', `/mcp/context?projectId=${pid}`)).body;
+    const ctx = (await call<{ testCaseCoverage: { module: string; total: number; byType: Record<string, number> }[]; testCases: unknown }>('GET', `/mcp/context?projectId=${pid}`)).body;
     expect(ctx.testCaseCoverage.map((m) => [m.module, m.total])).toEqual([['CART', 1], ['LOGIN', 2]]);
-    expect(ctx.testCaseCoverage[1]!.missing).toContain('Security');
+    expect(ctx.testCaseCoverage[1]).not.toHaveProperty('missing');
     expect(ctx.testCases).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'TC_LOGIN_001', module: 'LOGIN', type: 'Functional' })]));
 
     const many = Array.from({ length: 100 }, (_, i) => ({ ...base, module: 'BIG', type: 'Boundary', title: `Case ${i}`, steps: ['x'], expected: 'y' }));

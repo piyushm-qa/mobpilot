@@ -40,6 +40,35 @@ describe('AgentBrowserCli', () => {
     expect(calls()).toEqual(['--session mobpilot-web-p1 open -- https://shop.example/cart']);
   });
 
+  it('opens, lists, switches and closes tabs by the ids the browser gave, never by text from the agent', async () => {
+    // Shaped as agent-browser 0.45 answers `tab new` and `tab list`.
+    const { ab, calls } = fake((a) => (a[1] === 'list'
+      ? { tabs: [{ tabId: 't1', targetId: 'CC2980AF0BC5F954', url: 'https://shop.example/', title: 'Shop', active: false }, { tabId: 't2', targetId: '443CF3F4CF429B92', url: 'https://admin.example/', title: 'Admin', active: true }] }
+      : a[1] === 'new' ? { tabId: 't2', targetId: '443CF3F4CF429B92' } : {}));
+    expect(await ab.newTab()).toBe('443CF3F4CF429B92');
+    expect(await ab.newTab('https://admin.example/')).toBe('443CF3F4CF429B92');
+    await expect(ab.newTab('file:///etc/passwd')).rejects.toBeInstanceOf(WebInputError);
+    expect(await ab.listTabs()).toEqual([
+      { targetId: 'CC2980AF0BC5F954', url: 'https://shop.example/', title: 'Shop', active: false },
+      { targetId: '443CF3F4CF429B92', url: 'https://admin.example/', title: 'Admin', active: true },
+    ]);
+    await ab.switchTab('CC2980AF0BC5F954');
+    await ab.closeTab('443CF3F4CF429B92');
+    await expect(ab.switchTab('--session other')).rejects.toBeInstanceOf(WebInputError);
+    expect(calls()).toEqual([
+      '--session mobpilot-web-p1 tab new',
+      '--session mobpilot-web-p1 tab new -- https://admin.example/',
+      '--session mobpilot-web-p1 tab list',
+      '--session mobpilot-web-p1 tab CC2980AF0BC5F954',
+      '--session mobpilot-web-p1 tab close 443CF3F4CF429B92',
+    ]);
+  });
+
+  it('finds the new tab in the list when the browser does not say its id', async () => {
+    const { ab } = fake((a) => (a[1] === 'list' ? { tabs: [{ targetId: 'AAAA1111BBBB', active: false }, { targetId: 'CCCC2222DDDD', active: true }] } : {}));
+    expect(await ab.newTab('https://admin.example/')).toBe('CCCC2222DDDD');
+  });
+
   it('starts Chrome, sets the viewport and returns the DevTools URL', async () => {
     const { ab, calls } = fake((a) => (a[0] === 'get' ? { cdpUrl: 'ws://127.0.0.1:9222/devtools/browser/x' } : {}));
     expect(await ab.start({ width: 1280, height: 800 })).toBe('ws://127.0.0.1:9222/devtools/browser/x');

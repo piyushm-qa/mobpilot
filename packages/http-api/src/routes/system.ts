@@ -3,23 +3,41 @@ import { z } from 'zod';
 import { runChecks, runFix } from '@mobpilot/doctor';
 import { setAndroidSdkRoot } from '@mobpilot/core-engine';
 import { testClickUp, testJira } from '@mobpilot/integrations';
+import { AGENT_HARNESSES, AGENT_IDS, AGENT_MODEL_PATTERN, ORCHESTRATOR_BOUNDS, choiceProblem, type AgentChoice, type AgentHarness, type AgentId } from '@mobpilot/shared';
 import type { ServerContext } from '../context';
-import { parse } from '../util';
+import { HttpError, parse } from '../util';
 import { checkOutboundUrl } from '../security/outbound';
+
+/** A model id or alias (empty = the program's default). It starts with a letter or digit, so it is never read as another CLI flag. */
+const ModelId = z.string().max(100).regex(AGENT_MODEL_PATTERN, 'Enter a model ID like claude-opus-5-5, or an alias like opus');
 
 const SettingsPatch = z.object({
   claudeBin: z.string().max(500).optional(),
+  codexBin: z.string().max(500).optional(),
   androidHome: z.string().max(500).optional(),
   goIosPath: z.string().max(500).optional(),
   // Letters, digits, hyphens and periods, like every bundle ID (empty = Appium's default).
   wdaBundleId: z.string().max(155).regex(/^([A-Za-z0-9][A-Za-z0-9-]*(\.[A-Za-z0-9-]+)*)?$/, 'Enter a bundle ID like com.company.WebDriverAgentRunner.xctrunner').optional(),
-  agentModel: z.string().max(100).optional(),
+  // A model id or alias (empty = the CLI's default). It starts with a letter or digit, so it is never read as another CLI flag.
+  agentModel: ModelId.optional(),
+  // Settings → Agent: the program and model of each agent sent; null puts one back on its default.
+  agents: z.record(
+    z.enum(AGENT_IDS as unknown as [AgentId, ...AgentId[]]),
+    z.object({ harness: z.enum(AGENT_HARNESSES as unknown as [AgentHarness, ...AgentHarness[]]), model: ModelId }).strict().nullable(),
+  ).optional(),
   phoneDriver: z.enum(['agent-device', 'adb']).optional(),
   webDriver: z.enum(['agent-browser', 'playwright']).optional(),
   appiumPort: z.number().int().min(1024).max(65535).optional(),
   onboardingDone: z.boolean().optional(),
   autoSaveBugs: z.boolean().optional(),
   clickup: z.object({ listId: z.string().max(100) }).optional(),
+  // Settings → Orchestrator: agents at once, team-run default, when an agent counts as stuck.
+  orchestrator: z.object({
+    maxAgents: z.number().int().min(ORCHESTRATOR_BOUNDS.maxAgents.min).max(ORCHESTRATOR_BOUNDS.maxAgents.max).optional(),
+    maxPerProject: z.number().int().min(ORCHESTRATOR_BOUNDS.maxPerProject.min).max(ORCHESTRATOR_BOUNDS.maxPerProject.max).optional(),
+    parallelByDefault: z.boolean().optional(),
+    stalledMinutes: z.number().int().min(ORCHESTRATOR_BOUNDS.stalledMinutes.min).max(ORCHESTRATOR_BOUNDS.stalledMinutes.max).optional(),
+  }).strict().optional(),
   jira: z.object({
     // https only: the API token is sent to this address.
     baseUrl: z.string().url().refine((u) => u.startsWith('https://'), 'Jira site must start with https://').or(z.literal('')), email: z.string().max(200),
@@ -42,9 +60,22 @@ export function registerSystemRoutes(app: FastifyInstance, ctx: ServerContext, v
   app.put('/api/v1/settings', async (req) => {
     const patch = parse(SettingsPatch, req.body);
     const cur = await ctx.settings.get();
-    const { clickup, jira, ...rest } = patch;
+    const { clickup, jira, orchestrator, agents, ...rest } = patch;
+    let chosen = cur.agents;
+    if (agents) {
+      chosen = { ...cur.agents };
+      for (const [id, choice] of Object.entries(agents) as [AgentId, AgentChoice | null][]) {
+        if (!choice) { delete chosen[id]; continue; }
+        const problem = choiceProblem(id, choice);
+        if (problem) throw new HttpError(400, problem);
+        chosen[id] = choice;
+      }
+    }
     const next = await ctx.settings.update({
       ...rest,
+      // Partial: the fields not sent keep their values.
+      ...(orchestrator ? { orchestrator: { ...cur.orchestrator, ...orchestrator } } : {}),
+      ...(agents ? { agents: chosen } : {}),
       ...(clickup ? { clickup: { ...clickup, hasToken: cur.clickup?.hasToken ?? false } } : {}),
       ...(jira ? { jira: { ...jira, hasToken: cur.jira?.hasToken ?? false } } : {}),
     });

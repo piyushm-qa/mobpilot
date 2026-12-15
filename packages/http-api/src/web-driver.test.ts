@@ -12,6 +12,7 @@ const report: WebPerfReport = {
 };
 const fakeBrowser = {
   isRunning: () => true, ensure: async () => undefined, url: () => 'https://shop.test/', title: async () => 'Shop', viewport: { width: 1280, height: 800 },
+  activeTabKey: () => 'web-app', openTabs: () => [{ key: 'web-app', url: 'https://shop.test/', active: true }], openTab: async () => undefined,
   driver: () => ({ driver: 'agent-browser' }),
   ariaSnapshot: async () => '- button "Pay" [ref=e3]',
   boundingBox: async () => ({ x: 10, y: 20, width: 100, height: 40 }),

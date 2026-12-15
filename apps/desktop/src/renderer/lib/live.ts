@@ -1,10 +1,10 @@
 import { useEffect, useRef } from 'react';
-import type { ActionEvent } from '@mobpilot/shared';
+import type { ActionEvent, RecordingEvent } from '@mobpilot/shared';
 import { subscribe } from './api';
 
 export type LiveEvent =
   | ActionEvent
-  | { type: 'recording.changed'; timestamp: string; target: string; targetKind: 'device' | 'web'; projectId: string; recording: boolean }
+  | RecordingEvent
   | { type: 'audit.progress'; timestamp: string; projectId: string; step: string; running: boolean; auditId?: string; error?: string };
 
 type Listener = (e: LiveEvent) => void;
