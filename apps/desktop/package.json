@@ -1,6 +1,6 @@
 {
   "name": "mobpilot-desktop",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "private": true,
   "description": "MobPilot — AI QA studio for Android apps and websites. Claude-driven exploration, Appium (WebdriverIO) and Playwright script generation, runs, reports and bug filing.",
   "homepage": "https://github.com/wmt-tushar/mobpilot",
@@ -17,8 +17,10 @@
     "runtime:prepare:linux": "node scripts/runtime.mjs prepare linux",
     "runtime:prepare:win": "node scripts/runtime.mjs prepare win32 && node scripts/whisper.mjs install",
     "package": "npm run release:linux",
-    "release:linux": "npm --prefix ../../packages/mcp-server run build && electron-vite build && npm run runtime:prepare:linux && electron-builder --config electron-builder.yml --linux AppImage deb",
-    "release:win": "npm --prefix ../../packages/mcp-server run build && electron-vite build && npm run runtime:prepare:win && electron-builder --config electron-builder.yml --win --x64",
+    "release:linux": "node scripts/check-sign-in.mjs && npm --prefix ../../packages/mcp-server run build && electron-vite build && npm run runtime:prepare:linux && electron-builder --config electron-builder.yml --linux dir && node scripts/pack-deb.mjs",
+    "release:win": "node scripts/check-sign-in.mjs && npm --prefix ../../packages/mcp-server run build && electron-vite build && npm run runtime:prepare:win && electron-builder --config electron-builder.yml --win --x64",
+    "release:key": "node scripts/release-key.mjs",
+    "release:sign": "node scripts/release-sign.mjs",
     "test:e2e": "playwright test -c e2e/playwright.config.ts"
   },
   "dependencies": {
@@ -39,8 +41,10 @@
     "@mobpilot/doctor": "0.1.0",
     "@mobpilot/http-api": "0.1.0",
     "@mobpilot/integrations": "0.1.0",
+    "@mobpilot/memory": "0.1.0",
     "@mobpilot/shared": "0.1.0",
     "@mobpilot/store": "0.1.0",
+    "@mobpilot/ui": "0.1.0",
     "@mobpilot/web-runner": "0.1.0",
     "@mobpilot/webhooks": "0.1.0",
     "@monaco-editor/react": "^4.6.0",
@@ -52,12 +56,16 @@
     "electron": "44.10.2",
     "electron-builder": "^25.1.0",
     "electron-vite": "^2.3.0",
+    "graphology": "^0.26.0",
+    "graphology-layout-forceatlas2": "^0.10.1",
+    "graphology-types": "^0.24.8",
     "lucide-react": "^0.460.0",
     "monaco-editor": "^0.52.2",
     "react": "^18.3.0",
     "react-dom": "^18.3.0",
     "react-markdown": "^9.1.0",
     "remark-gfm": "^4.0.1",
+    "sigma": "^4.1.1",
     "tailwindcss": "^4.0.0",
     "zustand": "^5.0.0"
   }

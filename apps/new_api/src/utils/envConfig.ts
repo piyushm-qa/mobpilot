@@ -54,6 +54,19 @@ const schema = Joi.object({
   DOCS_USER: optional,
   DOCS_PASSWORD: optional,
   SEED_DEMO_PASSWORD: optional,
+  // open = anyone may sign up (the SaaS website); invite_only = only the admin adds accounts (office setup).
+  SIGNUP_MODE: Joi.string().valid("open", "invite_only").default("open"),
+  // The admin panel and admin sign-in answer only requests made on this computer (no HTTPS yet).
+  ADMIN_LOOPBACK_ONLY: Joi.boolean().truthy("true").falsy("false").default(true),
+  // Ed25519 key (base64 PKCS#8 DER) that signs the desktop app's permit; `npm run keys:permit` makes one.
+  PERMIT_PRIVATE_KEY: optional,
+  // Where uploaded installers are kept (outside the repository); empty = releases are off.
+  RELEASES_DIR: optional,
+  // Comma-separated Ed25519 public keys (base64 SPKI DER) that may sign a release manifest.
+  RELEASE_PUBLIC_KEYS: optional,
+  RELEASE_MAX_MB: Joi.number().integer().min(1).max(2048).default(500),
+  // Page where people download MobPilot; shown in the invite mail (empty = "ask your admin").
+  DOWNLOAD_URL: Joi.string().uri({ scheme: ["http", "https"] }).allow("").default(""),
   AWS_S3_CDN_URL: optional,
   AWS_REGION: optional,
   AWS_ACCESS_KEY_ID: optional,
@@ -107,6 +120,9 @@ if (!isOpenEnv) {
   if (/change-me/i.test(value.JWT_SECRET)) problems.push("JWT_SECRET is still the example value");
   if (!value.MAIL_HOST) problems.push("MAIL_HOST is required");
   if (allowedOrigins.length === 0) problems.push("ALLOWED_ORIGINS is required");
+  if (value.SIGNUP_MODE === "invite_only" && !value.PERMIT_PRIVATE_KEY) {
+    problems.push("PERMIT_PRIVATE_KEY is required for desktop sign-in (npm run keys:permit)");
+  }
   if (value.BULL_BOARD_PASSWORD && String(value.BULL_BOARD_PASSWORD).length < 16) {
     problems.push("BULL_BOARD_PASSWORD must be at least 16 characters");
   }
@@ -146,6 +162,13 @@ const envs = {
   DOCS_USER: value.DOCS_USER as string,
   DOCS_PASSWORD: value.DOCS_PASSWORD as string,
   SEED_DEMO_PASSWORD: value.SEED_DEMO_PASSWORD as string,
+  SIGNUP_MODE: value.SIGNUP_MODE as "open" | "invite_only",
+  ADMIN_LOOPBACK_ONLY: value.ADMIN_LOOPBACK_ONLY as boolean,
+  PERMIT_PRIVATE_KEY: value.PERMIT_PRIVATE_KEY as string,
+  RELEASES_DIR: value.RELEASES_DIR as string,
+  RELEASE_PUBLIC_KEYS: value.RELEASE_PUBLIC_KEYS as string,
+  RELEASE_MAX_MB: value.RELEASE_MAX_MB as number,
+  DOWNLOAD_URL: String(value.DOWNLOAD_URL).replace(/\/+$/, ""),
   AWS_S3_CDN_URL: value.AWS_S3_CDN_URL as string,
   AWS_REGION: value.AWS_REGION as string,
   AWS_ACCESS_KEY_ID: value.AWS_ACCESS_KEY_ID as string,

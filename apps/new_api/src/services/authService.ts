@@ -11,8 +11,10 @@ import { createUserRole } from "../repositories/UserRoleRepository";
 import { findOneRole } from "../repositories/RoleRepository";
 import { identityProvider } from "./identityProvider";
 import { issueAccessToken } from "./memberTokenService";
-import { createSession, findSessionByRefreshToken, RequestMeta, revokeSessions, rotateRefreshToken } from "./sessionService";
+import { ClientInfo, createSession, findSessionByRefreshToken, RequestMeta, revokeSessions, rotateRefreshToken } from "./sessionService";
 import { writePlatformAudit } from "./auditService";
+import { isAdmin, loadAdminPrincipal } from "./adminAccessService";
+import { issuePermit } from "./permitService";
 import { AUTH } from "../utils/authConfig";
 import envs from "../utils/envConfig";
 import { clock } from "../utils/clock";
@@ -36,6 +38,8 @@ export interface UserDto {
   email_verified: boolean;
   last_organization_uuid: string | null;
   created_at: string;
+  /** True while the password is a temporary one: the person must choose their own first. */
+  must_change_password: boolean;
 }
 
 export interface IssuedSession {
@@ -44,6 +48,17 @@ export interface IssuedSession {
   expires_in: number;
   refresh_token: string;
   user: UserDto;
+  /** Signed permit for the desktop app (null for other clients or without a permit key). */
+  permit: string | null;
+}
+
+export interface RefreshedSession {
+  access_token: string;
+  token_type: "Bearer";
+  expires_in: number;
+  refresh_token: string;
+  must_change_password: boolean;
+  permit: string | null;
 }
 
 interface OutgoingMail {
@@ -56,6 +71,7 @@ interface OutgoingMail {
 const USER_ATTRIBUTES = [
   "id", "uuid", "email", "email_normalized", "first_name", "last_name", "time_zone",
   "email_verified_at", "is_active", "is_suspended", "deleted_at", "last_organization_id", "created_at",
+  "desktop_access", "temp_password_expires_at",
 ];
 
 export const normalizeEmail = (email: string) => email.trim().toLowerCase();
@@ -75,7 +91,27 @@ export const toUserDto = (u: any): UserDto => ({
   email_verified: Boolean(u.get("email_verified_at")),
   last_organization_uuid: u.lastOrganization?.get("uuid") ?? null,
   created_at: new Date(u.get("created_at")).toISOString(),
+  must_change_password: Boolean(u.get("temp_password_expires_at")),
 });
+
+/** The permit for a desktop session; other clients get none. */
+const permitFor = (u: any, sessionUuid: string, client: SessionClient): string | null =>
+  client === "desktop"
+    ? issuePermit({
+        userUuid: u.get("uuid"),
+        sessionUuid,
+        email: u.get("email"),
+        name: fullName(u),
+        mustChangePassword: Boolean(u.get("temp_password_expires_at")),
+      })
+    : null;
+
+const ACCOUNT_ERRORS = {
+  suspended: () => createError("Your account is suspended. Contact support.", "ACCOUNT_SUSPENDED", 403),
+  deleted: () => createError("This account is no longer active. Contact support.", "ACCOUNT_DELETED", 403),
+  desktop_access_required: () =>
+    createError("This account can't use the MobPilot app. Ask your admin to turn on access.", "DESKTOP_ACCESS_REQUIRED", 403),
+} as const;
 
 /** Sends after the work is done and does not wait, so every public route answers in the same time. */
 const deliver = (mail: OutgoingMail | null) => {
@@ -87,11 +123,33 @@ const deliver = (mail: OutgoingMail | null) => {
   });
 };
 
-const linkMail = (to: string, subject: string, title: string, message: string, buttonText: string, buttonLink: string): OutgoingMail => ({
+type LinkMailCopy = {
+  title: string;
+  firstName: string;
+  message: string;
+  buttonText: string;
+  buttonLink: string;
+  /** The lavender note under the button. */
+  note?: string;
+  /** shield, key, mail, welcome or bell (src/helpers/templates/images). */
+  illustration: string;
+};
+
+/** A link email in the general template; the template adds "Hi <first name>," above the message. */
+const linkMail = (to: string, subject: string, copy: LinkMailCopy): OutgoingMail => ({
   to,
   subject,
   template: "index",
-  context: { title, subject, message, buttonText, buttonLink },
+  context: {
+    title: copy.title,
+    subject,
+    first_name: copy.firstName,
+    message: copy.message,
+    buttonText: copy.buttonText,
+    buttonLink: copy.buttonLink,
+    note: copy.note ?? "",
+    illustration: copy.illustration,
+  },
 });
 
 const findUserByEmail = (email: string, transaction?: Transaction, lock = false) =>
@@ -147,10 +205,15 @@ const prepareVerification = async (user: any, transaction: Transaction): Promise
   return linkMail(
     user.get("email"),
     "Verify your email for MobPilot",
-    "Verify your email",
-    `Hi ${user.get("first_name")}, confirm your email to finish creating your MobPilot account. The link works once and expires in 24 hours.`,
-    "Verify email",
-    webLink("verify-email", token)
+    {
+      title: "Verify your email",
+      firstName: user.get("first_name"),
+      message: "Confirm your email to finish creating your MobPilot account.",
+      buttonText: "Verify email",
+      buttonLink: webLink("verify-email", token),
+      note: "The link works once and expires in 24 hours. If you didn't create a MobPilot account, you can ignore this email.",
+      illustration: "mail",
+    }
   );
 };
 
@@ -165,6 +228,10 @@ export const signup = async (
   input: { first_name: string; last_name?: string; email: string; password: string },
   meta: RequestMeta
 ): Promise<void> => {
+  // Office setup: only the admin adds accounts. Said before any work, so it reveals nothing.
+  if (envs.SIGNUP_MODE === "invite_only") {
+    throw createError("Sign-up is closed. Ask your admin to add you.", "SIGNUP_NOT_ALLOWED", 403);
+  }
   const mail = await db.sequelize.transaction(async (transaction: Transaction) => {
     const existing = await findUserByEmail(input.email, transaction, true);
     if (existing) {
@@ -181,10 +248,15 @@ export const signup = async (
         return linkMail(
           existing.get("email"),
           "You already have a MobPilot account",
-          "You already have an account",
-          `Hi ${existing.get("first_name")}, someone tried to sign up with this email, but you already have a MobPilot account. Forgot your password? Reset it from the sign-in page.`,
-          "Sign in",
-          webLink("signin")
+          {
+            title: "You already have an account",
+            firstName: existing.get("first_name"),
+            message: "Someone tried to sign up with this email, but you already have a MobPilot account.",
+            buttonText: "Sign in",
+            buttonLink: webLink("signin"),
+            note: "Forgot your password? Reset it from the sign-in page.",
+            illustration: "shield",
+          }
         );
       }
       if (withinCooldown(await latestTokenAt(existing.get("id"), "password_reset", transaction), AUTH.resendCooldownSec)) return null;
@@ -196,10 +268,15 @@ export const signup = async (
       return linkMail(
         existing.get("email"),
         "Finish setting up your MobPilot account",
-        "Finish setting up your account",
-        `Hi ${input.first_name.trim()}, an account was started with this email but never verified. If this is you, set your password to finish. The link works once and expires in 60 minutes.`,
-        "Set your password",
-        webLink("reset-password", token)
+        {
+          title: "Finish setting up your account",
+          firstName: input.first_name.trim(),
+          message: "An account was started with this email but never verified. If this is you, set your password to finish.",
+          buttonText: "Set your password",
+          buttonLink: webLink("reset-password", token),
+          note: "The link works once and expires in 60 minutes.",
+          illustration: "key",
+        }
       );
     }
 
@@ -276,10 +353,15 @@ export const requestPasswordReset = async (email: string, meta: RequestMeta): Pr
     return linkMail(
       user.get("email"),
       "Reset your MobPilot password",
-      "Reset your password",
-      `Hi ${user.get("first_name")}, use the button to set a new password. The link works once and expires in 60 minutes. Resetting signs you out on every device.`,
-      "Set a new password",
-      webLink("reset-password", token)
+      {
+        title: "Reset your password",
+        firstName: user.get("first_name"),
+        message: "Use the button to set a new password.",
+        buttonText: "Set a new password",
+        buttonLink: webLink("reset-password", token),
+        note: "The link works once and expires in 60 minutes. Resetting signs you out on every device. If you didn't ask for this, you can ignore this email.",
+        illustration: "key",
+      }
     );
   });
   deliver(mail);
@@ -296,9 +378,10 @@ export const confirmPasswordReset = async (token: string, password: string, meta
     await identityProvider.setPassword(user.get("id"), password, transaction);
     await identityProvider.clearLockout(user.get("id"), transaction);
     const now = clock.now();
-    // The reset link proves control of the inbox, so it verifies the email too.
+    // The reset link proves control of the inbox, so it verifies the email too, and the person
+    // has now chosen their own password, so a temporary one ends.
     await updateUser(
-      { email_verified_at: user.get("email_verified_at") ?? now, is_verified: true, updated_at: now },
+      { email_verified_at: user.get("email_verified_at") ?? now, is_verified: true, temp_password_expires_at: null, updated_at: now },
       { where: { id: user.get("id") }, transaction }
     );
     await revokeSessions({ userId: user.get("id") }, "password_reset", transaction);
@@ -324,10 +407,19 @@ export const confirmPasswordReset = async (token: string, password: string, meta
  * outcome is returned from the transaction, not thrown inside it.
  */
 export const signin = async (
-  input: { email: string; password: string; client: SessionClient; device_name?: string },
+  input: {
+    email: string;
+    password: string;
+    client: SessionClient;
+    device_name?: string;
+    client_platform?: string;
+    client_version?: string;
+    client_build?: string;
+  },
   meta: RequestMeta
 ): Promise<IssuedSession> => {
   const now = clock.now();
+  const clientInfo: ClientInfo = { platform: input.client_platform, version: input.client_version, build: input.client_build };
   const outcome = await db.sequelize.transaction(async (transaction: Transaction) => {
     const user = await findUserByEmail(input.email, transaction);
     const check = await identityProvider.checkPassword(user?.get("id") ?? null, input.password, now, meta.ip ?? "unknown", transaction);
@@ -357,24 +449,43 @@ export const signin = async (
     // The password was right, so the account's state may be told.
     if (user.get("is_suspended") === true) return { kind: "suspended" as const };
     if (user.get("is_active") !== true) return { kind: "deleted" as const };
-    const { session, refreshToken } = await createSession(user.get("id"), input.client, input.device_name, meta, transaction);
+    if (input.client === "desktop" && user.get("desktop_access") !== true) return { kind: "desktop_access_required" as const };
+    if (input.client === "admin_web" && !isAdmin(await loadAdminPrincipal(user.get("id"), transaction))) {
+      await writePlatformAudit(
+        { actorType: "user", actorUserUuid: user.get("uuid"), action: "admin.login_refused", targetType: "user", targetUuid: user.get("uuid"), ip: meta.ip },
+        transaction
+      );
+      return { kind: "not_admin" as const };
+    }
+    const tempUntil = user.get("temp_password_expires_at") as Date | null;
+    if (tempUntil && tempUntil <= now) return { kind: "temp_expired" as const };
+    const { session, refreshToken } = await createSession(user.get("id"), input.client, input.device_name, meta, transaction, clientInfo);
     await writePlatformAudit(
       {
         actorType: "user",
         actorUserUuid: user.get("uuid"),
-        action: "user.login",
+        action: input.client === "admin_web" ? "admin.login" : "user.login",
         targetType: "session",
         targetUuid: session.get("uuid"),
         ip: meta.ip,
-        details: { client: input.client },
+        details: { client: input.client, ...(input.client_version ? { version: input.client_version } : {}) },
       },
       transaction
     );
     const full = await findOneUser({ where: { id: user.get("id") }, attributes: USER_ATTRIBUTES, include: [withLastOrganization], transaction });
     return { kind: "ok" as const, user: full, session, refreshToken };
   });
-  if (outcome.kind === "suspended") throw createError("Your account is suspended. Contact support.", "ACCOUNT_SUSPENDED", 403);
-  if (outcome.kind === "deleted") throw createError("This account is no longer active. Contact support.", "ACCOUNT_DELETED", 403);
+  if (outcome.kind === "suspended" || outcome.kind === "deleted" || outcome.kind === "desktop_access_required") {
+    throw ACCOUNT_ERRORS[outcome.kind]();
+  }
+  if (outcome.kind === "not_admin") throw createError("This account has no admin access.", "ADMIN_ACCESS_REQUIRED", 403);
+  if (outcome.kind === "temp_expired") {
+    throw createError(
+      "Your temporary password has expired. Ask your admin to send a new one, or reset your password.",
+      "TEMP_PASSWORD_EXPIRED",
+      403
+    );
+  }
   if (outcome.kind !== "ok") {
     throw createError(
       `Email or password is incorrect. After repeated attempts, sign-in is paused for ${AUTH.lockoutDurationMin} minutes; you can reset your password instead.`,
@@ -382,25 +493,125 @@ export const signin = async (
       401
     );
   }
-  const access = issueAccessToken({ userUuid: outcome.user.get("uuid"), sessionUuid: outcome.session.get("uuid") });
+  const sessionUuid = outcome.session.get("uuid");
+  const access = issueAccessToken({ userUuid: outcome.user.get("uuid"), sessionUuid }, input.client === "admin_web" ? "admin" : "member");
   return {
     access_token: access.token,
     token_type: "Bearer",
     expires_in: access.expiresIn,
     refresh_token: outcome.refreshToken,
     user: toUserDto(outcome.user),
+    permit: permitFor(outcome.user, sessionUuid, input.client),
   };
 };
 
-export const refresh = async (
-  presented: string,
-  client: SessionClient,
-  meta: RequestMeta
-): Promise<{ access_token: string; token_type: "Bearer"; expires_in: number; refresh_token: string }> => {
+/**
+ * Rotates the refresh token. A session ended because of the account's state says why
+ * (ACCOUNT_SUSPENDED, ACCOUNT_DELETED, DESKTOP_ACCESS_REQUIRED), so the app can tell the person;
+ * anything else is the same 401.
+ */
+export const refresh = async (presented: string, client: SessionClient, meta: RequestMeta): Promise<RefreshedSession> => {
   const result = await rotateRefreshToken(presented, client, meta);
+  if (result.kind === "suspended" || result.kind === "deleted" || result.kind === "desktop_access_required") {
+    throw ACCOUNT_ERRORS[result.kind]();
+  }
   if (result.kind !== "ok") throw createError("Your session has ended. Sign in again.", "UNAUTHENTICATED", 401);
-  const access = issueAccessToken({ userUuid: result.userUuid, sessionUuid: result.sessionUuid });
-  return { access_token: access.token, token_type: "Bearer", expires_in: access.expiresIn, refresh_token: result.refreshToken };
+  const access = issueAccessToken({ userUuid: result.userUuid, sessionUuid: result.sessionUuid }, client === "admin_web" ? "admin" : "member");
+  let permit: string | null = null;
+  if (client === "desktop") {
+    const user = await findOneUser({ where: { id: result.userId }, attributes: USER_ATTRIBUTES });
+    permit = user ? permitFor(user, result.sessionUuid, client) : null;
+  }
+  return {
+    access_token: access.token,
+    token_type: "Bearer",
+    expires_in: access.expiresIn,
+    refresh_token: result.refreshToken,
+    must_change_password: result.mustChangePassword,
+    permit,
+  };
+};
+
+/**
+ * The signed-in person changes their password (and so ends a temporary one). A wrong current
+ * password is a 400, never a 401, so the app does not take it for an ended session. The person's
+ * other sessions end; this one stays.
+ */
+export const changePassword = async (
+  actor: { id: string; uuid: string; sessionId: string; sessionUuid: string; client: SessionClient },
+  input: { current_password: string; new_password: string },
+  meta: RequestMeta
+): Promise<{ user: UserDto; permit: string | null }> => {
+  const now = clock.now();
+  const outcome = await db.sequelize.transaction(async (transaction: Transaction) => {
+    const user = await findOneUser({
+      where: { id: actor.id, deleted_at: null },
+      attributes: USER_ATTRIBUTES,
+      lock: transaction.LOCK.UPDATE,
+      transaction,
+    });
+    if (!user) return { kind: "gone" as const };
+    const check = await identityProvider.checkPassword(user.get("id"), input.current_password, now, meta.ip ?? "unknown", transaction);
+    if (check.result !== "ok") {
+      await writePlatformAudit(
+        { actorType: "user", actorUserUuid: actor.uuid, action: "user.password_change_failed", targetType: "user", targetUuid: actor.uuid, ip: meta.ip },
+        transaction
+      );
+      return { kind: check.result === "locked" ? ("locked" as const) : ("wrong" as const) };
+    }
+    const issues = checkPassword(input.new_password, user.get("email"));
+    if (input.new_password === input.current_password) {
+      issues.push({ field: "new_password", message: "Choose a password different from your current one" });
+    }
+    if (issues.length) return { kind: "invalid" as const, issues };
+
+    await identityProvider.setPassword(user.get("id"), input.new_password, transaction);
+    await identityProvider.clearLockout(user.get("id"), transaction);
+    // A temporary password came by email, so choosing a new one also proves the inbox.
+    await updateUser(
+      {
+        temp_password_expires_at: null,
+        email_verified_at: user.get("email_verified_at") ?? now,
+        is_verified: true,
+        updated_at: now,
+      },
+      { where: { id: user.get("id") }, transaction }
+    );
+    const ended = await revokeSessions({ userId: user.get("id"), exceptSessionId: actor.sessionId }, "password_changed", transaction);
+    await writePlatformAudit(
+      {
+        actorType: "user",
+        actorUserUuid: actor.uuid,
+        action: "user.password_changed",
+        targetType: "user",
+        targetUuid: actor.uuid,
+        ip: meta.ip,
+        details: { was_temporary: Boolean(user.get("temp_password_expires_at")), other_sessions_ended: ended },
+      },
+      transaction
+    );
+    const full = await findOneUser({ where: { id: user.get("id") }, attributes: USER_ATTRIBUTES, include: [withLastOrganization], transaction });
+    return { kind: "ok" as const, user: full };
+  });
+  if (outcome.kind === "gone") throw createError("Sign in to continue.", "UNAUTHENTICATED", 401);
+  if (outcome.kind === "wrong") throw createError("Your current password is incorrect.", "INVALID_CURRENT_PASSWORD", 400);
+  if (outcome.kind === "locked") {
+    throw createError(
+      `Too many wrong passwords. Try again in ${AUTH.lockoutDurationMin} minutes.`,
+      "INVALID_CURRENT_PASSWORD",
+      400
+    );
+  }
+  if (outcome.kind === "invalid") {
+    throw createError("Check the highlighted fields.", "VALIDATION_FAILED", 400, { errors: outcome.issues });
+  }
+  deliver({
+    to: outcome.user.get("email"),
+    subject: "Your MobPilot password was changed",
+    template: "password-changed",
+    context: { first_name: outcome.user.get("first_name"), last_name: outcome.user.get("last_name") ?? "" },
+  });
+  return { user: toUserDto(outcome.user), permit: permitFor(outcome.user, actor.sessionUuid, actor.client) };
 };
 
 /** Ends the session that owns this refresh token. Unknown tokens are ignored: logout is idempotent. */

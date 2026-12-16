@@ -1,5 +1,5 @@
 import {
-  HELPER_TOOLS, isHandoffOpen, isWorkingStatus, orchestratorSettings, projectWebTabs, sessionSurfaceKey, surfaceName,
+  HELPER_TOOLS, SIGNED_OUT_API_ERROR, isHandoffOpen, isWorkingStatus, orchestratorSettings, projectWebTabs, sessionSurfaceKey, surfaceName,
   type AgentDetails, type AgentIssue, type AgentIssueKind, type AgentNode, type AgentProblemEvent, type Handoff, type HandoffCounts,
   type OrchestratorNode, type OrchestratorProject, type OrchestratorTree, type OrchestratorView, type Project, type Session,
   type SessionStats, type SessionStatus, type StoredEvent, type Team, type TeamNode, type TeamStatus, type TokenUsage,
@@ -122,7 +122,7 @@ interface Tele {
   savedAt: number;
 }
 
-interface Blocked { message: string; kind: 'limit' | 'lock'; holder?: Holder }
+interface Blocked { message: string; kind: 'limit' | 'lock' | 'signed_out'; holder?: Holder }
 
 interface Queued { projectId: string; since: number; blocked?: Blocked }
 
@@ -186,8 +186,16 @@ export class Orchestrator implements AgentGate {
     return orchestratorSettings(await this.settings.get());
   }
 
+  /** False while MobPilot is signed out: nothing starts, not even an agent waiting in the queue. */
+  private isOpen: () => boolean = () => true;
+
+  setOpen(isOpen: () => boolean): void {
+    this.isOpen = isOpen;
+  }
+
   /** Why `session` can't start now, or undefined. Leads don't count against the limits: they only plan and wait. */
   private async blocker(session: Session, project: Project): Promise<Blocked | undefined> {
+    if (!this.isOpen()) return { kind: 'signed_out', message: SIGNED_OUT_API_ERROR };
     if (session.role !== 'lead') {
       const limits = await this.limits();
       const counted = [...this.working].filter(([id, w]) => id !== session.id && !w.lead);

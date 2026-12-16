@@ -39,3 +39,9 @@ apps/desktop/runtime/go-ios/
 **/devimages/
 # Packaged desktop builds (electron-builder output)
 apps/desktop/dist-next/
+
+# Release keys (scripts/release-key.mjs keeps them outside the repo; this is a second guard)
+*.pem
+.mobpilot-release/
+signed-releases.json
+*.sig.json

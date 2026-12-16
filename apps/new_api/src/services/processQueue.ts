@@ -44,6 +44,22 @@ const processQueueOperation = async (
       }
       break;
     }
+    case queueProcessList.SEND_INVITE: {
+      // Required lazily so the queue module does not load the account services at import time.
+      const { handleInviteJob } = require("./inviteService");
+      try {
+        const outcome = await handleInviteJob(data?.data ?? {}, { finalAttempt });
+        await updateSyncLog(queueId, APILogsStatus.SUCCESS, new Date().toISOString(), outcome === "sent" ? null : outcome);
+      } catch (e: any) {
+        if (finalAttempt) {
+          await updateSyncLog(queueId, APILogsStatus.FAIL, new Date().toISOString(), String(e?.message ?? e)).catch(
+            () => undefined
+          );
+        }
+        throw e;
+      }
+      break;
+    }
     case queueProcessList.PROVISION_TENANT: {
       // Required lazily: only the tenant worker consumes this queue.
       const { handleProvisioningJob } = require("./tenantProvisioningService");

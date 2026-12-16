@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { buildTools } from './tools.js';
+import { SIGNED_OUT, buildTools } from './tools.js';
 import type { ApiClient } from './api-client.js';
-import { wrapUntrusted as sharedWrap } from '@mobpilot/shared';
+import { SIGNED_OUT_API_ERROR, wrapUntrusted as sharedWrap } from '@mobpilot/shared';
 import { wrapUntrusted } from './untrusted.js';
 
 function fakeApi(responses: Record<string, unknown>): { api: ApiClient; calls: string[] } {
@@ -248,6 +248,24 @@ describe('MCP tools', () => {
     const out = (await tool.handler({ scriptId: 'scr_1' })).content[0]!.text!;
     expect(out).toContain('Run run_old: PASSED');
     expect(calls.filter((c) => c.startsWith('GET /projects/prj_1/runs/run_old')).length).toBe(2);
+  }, 10_000);
+
+  it('stops waiting at once when MobPilot is signed out, instead of polling for ever', async () => {
+    expect(SIGNED_OUT).toBe(SIGNED_OUT_API_ERROR);
+    const signedOut = () => { throw new Error(`403: ${SIGNED_OUT_API_ERROR}`); };
+    let polls = 0;
+    const ask = fakeApi({ 'POST /mcp/ask': { questionId: 'q_1' }, 'GET /mcp/ask/q_1': () => { polls++; return signedOut(); } });
+    await expect(buildTools(ask.api, scope).find((t) => t.name === 'ask_user')!.handler({ question: 'Scope?' })).rejects.toThrow(/^403: MobPilot is signed out\. Stop here/);
+    expect(polls).toBe(1);
+
+    let runPolls = 0;
+    const run = fakeApi({
+      'GET /projects/prj_1/scripts/scr_1': { framework: 'playwright' },
+      'POST /projects/prj_1/scripts/scr_1/run': { id: 'run_1', scriptId: 'scr_1', status: 'running', tests: [], output: '' },
+      'GET /projects/prj_1/runs/run_1': () => { runPolls++; return signedOut(); },
+    });
+    await expect(buildTools(run.api, { ...scope, platform: 'web' }).find((t) => t.name === 'run_script')!.handler({ scriptId: 'scr_1' })).rejects.toThrow(/signed out/);
+    expect(runPolls).toBe(1);
   }, 10_000);
 
   it('asks for a device when several are connected', async () => {

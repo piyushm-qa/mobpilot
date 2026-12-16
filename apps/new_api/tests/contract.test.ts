@@ -7,19 +7,26 @@ import { makeApp } from "./helpers/api";
 const app = makeApp();
 const spec: any = swaggerSpec;
 const MEMBER_PREFIXES = ["/auth/", "/user/", "/organizations/"];
+const HTTP_METHODS = new Set(["get", "post", "put", "patch", "delete"]);
+/** The HTTP methods of a documented path (a path item may also hold shared `parameters`). */
+const methodsOf = (item: object) => Object.keys(item).filter((k) => HTTP_METHODS.has(k));
+/** The office setup: the desktop app's public routes and the admin panel's own routes. */
+const OFFICE_PREFIXES = ["/app/", "/admin/me", "/admin/releases", "/admin/user-management/"];
 
 /** Routes mounted on a router, as "METHOD /path" with the router's mount prefix. */
 const mountedRoutes = (router: any, prefix: string): string[] =>
   router.stack
     .filter((layer: any) => layer.route)
-    .flatMap((layer: any) => Object.keys(layer.route.methods).map((m) => `${m.toUpperCase()} ${prefix}${layer.route.path}`));
+    .flatMap((layer: any) =>
+      Object.keys(layer.route.methods).map((m) => `${m.toUpperCase()} ${`${prefix}${layer.route.path}`.replace(/(.)\/$/, "$1")}`)
+    );
 
 describe("API docs match the routes", () => {
   it("every documented member path is mounted (an unauthenticated call never gets a route 404)", async () => {
-    const documented = Object.entries(spec.paths).filter(([p]) => MEMBER_PREFIXES.some((x) => p.startsWith(x)));
-    expect(documented.length).toBeGreaterThanOrEqual(17);
+    const documented = Object.entries(spec.paths).filter(([p]) => [...MEMBER_PREFIXES, ...OFFICE_PREFIXES].some((x) => p.startsWith(x)));
+    expect(documented.length).toBeGreaterThanOrEqual(33);
     for (const [path, methods] of documented) {
-      for (const method of Object.keys(methods as object)) {
+      for (const method of methodsOf(methods as object)) {
         const url = `/api${path.replace(/\{[^}]+\}/g, randomUUID())}`;
         const res = await (request(app) as any)[method](url).set("Origin", "http://localhost:5500");
         expect({ route: `${method.toUpperCase()} ${path}`, notMounted: res.status === 404 && res.body.meta?.code === "NOT_FOUND" && res.body.meta?.message === "Not found" }).toEqual({
@@ -35,9 +42,13 @@ describe("API docs match the routes", () => {
       ["/auth", require("../src/routes/auth").default],
       ["/user", require("../src/routes/users").default],
       ["/organizations", require("../src/routes/organizations").default],
+      ["/app", require("../src/routes/app").default],
+      ["/admin/me", require("../src/routes/adminSelf").default],
+      ["/admin/releases", require("../src/routes/adminReleases").default],
+      ["/admin/user-management", require("../src/routes/adminUsers").default],
     ];
     const documented = new Set(
-      Object.entries(spec.paths).flatMap(([p, methods]) => Object.keys(methods as object).map((m) => `${m.toUpperCase()} ${p.replace(/\{([^}]+)\}/g, ":$1")}`))
+      Object.entries(spec.paths).flatMap(([p, methods]) => methodsOf(methods as object).map((m) => `${m.toUpperCase()} ${p.replace(/\{([^}]+)\}/g, ":$1")}`))
     );
     const missing = routers.flatMap(([prefix, router]) => mountedRoutes(router, prefix)).filter((r) => !documented.has(r));
     expect(missing).toEqual([]);

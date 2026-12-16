@@ -14,6 +14,7 @@ import type { SettingsService } from './services/settings';
 import type { RecordingService } from './services/recordings';
 import type { AuditService } from './services/audits';
 import type { HostPathPurpose } from './security/host-paths';
+import type { MemoryService } from './services/memory';
 import type { PdfRenderer } from './routes/reports';
 import type { BugRegion } from '@mobpilot/shared';
 
@@ -40,6 +41,8 @@ export interface ServerContext {
   orchestrator: Orchestrator;
   /** Team runs: a lead and one agent per portal or phone, and their hand-offs. */
   teams: TeamService;
+  /** MobPilot's memory for agents (Settings → Memory): rules, facts, session notes and the sessions' search index. */
+  memory: MemoryService;
   webhooks: WebhookStore;
   doctor: () => Promise<DoctorContext>;
   /** Accepts a host path only inside the workspace or chosen by the user in a dialog (see security/host-paths). */

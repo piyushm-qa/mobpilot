@@ -1,6 +1,8 @@
 import { Request } from "express";
 import { rateLimit, ipKeyGenerator } from "express-rate-limit";
 import generalResponse from "../helpers/generalResponse";
+import { sha256 } from "../helpers/crypto";
+import { ADMIN_REFRESH_COOKIE, REFRESH_COOKIE } from "../utils/authConfig";
 
 interface LimiterOptions {
   /** Requests allowed per window. */
@@ -8,7 +10,17 @@ interface LimiterOptions {
   windowMs: number;
   /** Key requests by the signed-in user instead of the client IP. */
   perUser?: boolean;
+  /** Custom key (for example the email signed in with); falls back to the client IP when it returns nothing. */
+  key?: (req: Request) => string | undefined;
+  /** Count only answers of 400 and above (failed sign-ins). */
+  failuresOnly?: boolean;
 }
+
+/**
+ * The client IP key. express-rate-limit 8.7 maps "::ffff:a.b.c.d" back to the IPv4 address, so
+ * every office PC counts on its own (8.0 put them all in one IPv6 /56 group).
+ */
+export const ipKey = (req: Request) => `ip:${ipKeyGenerator(req.ip ?? "unknown")}`;
 
 /**
  * Rate limiter with the standard envelope: 429 RATE_LIMITED plus Retry-After
@@ -19,16 +31,18 @@ interface LimiterOptions {
  * The client IP comes from `trust proxy` (TRUSTED_PROXIES or TRUST_PROXY_HOPS), never from X-Forwarded-For directly,
  * and IPv6 addresses are grouped by /56 subnet so one host cannot rotate through addresses.
  */
-export const createRateLimiter = ({ max, windowMs, perUser = false }: LimiterOptions) =>
+export const createRateLimiter = ({ max, windowMs, perUser = false, key, failuresOnly = false }: LimiterOptions) =>
   rateLimit({
     windowMs,
     limit: max,
     standardHeaders: "draft-7",
     legacyHeaders: false,
+    skipSuccessfulRequests: failuresOnly,
     keyGenerator: (req: Request) => {
       const userId = (req.user as any)?.id;
       if (perUser && userId) return `user:${userId}`;
-      return `ip:${ipKeyGenerator(req.ip ?? "unknown")}`;
+      const custom = key?.(req);
+      return custom ?? ipKey(req);
     },
     handler: (req, res, _next, options) => {
       const resetTime = (req as any).rateLimit?.resetTime as Date | undefined;
@@ -53,3 +67,43 @@ export const createRateLimiter = ({ max, windowMs, perUser = false }: LimiterOpt
  */
 export const authLimiter = () =>
   createRateLimiter({ max: Number(process.env.AUTH_RATE_LIMIT_MAX || 20), windowMs: 15 * 60 * 1000 });
+
+const authMax = (fallback: number) => Number(process.env.AUTH_RATE_LIMIT_MAX || fallback);
+const FIFTEEN_MIN = 15 * 60 * 1000;
+
+/**
+ * Sign-in: failed attempts per email address (10 per 15 minutes, from any computer), on top of
+ * the per-IP limit and the account lockout. Successful sign-ins do not count.
+ */
+export const signinEmailLimiter = () =>
+  createRateLimiter({
+    max: authMax(10),
+    windowMs: FIFTEEN_MIN,
+    failuresOnly: true,
+    key: (req) => {
+      const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+      return email ? `signin:${sha256(email)}` : undefined;
+    },
+  });
+
+/**
+ * Refresh: per refresh token (30 per 15 minutes, which a well-behaved app never reaches), plus a
+ * generous ceiling per IP, so one office PC with several people still refreshes freely.
+ */
+export const refreshTokenLimiter = () =>
+  createRateLimiter({
+    max: authMax(30),
+    windowMs: FIFTEEN_MIN,
+    key: (req) => {
+      const token =
+        (typeof req.body?.refresh_token === "string" && req.body.refresh_token) ||
+        req.cookies?.[ADMIN_REFRESH_COOKIE] ||
+        req.cookies?.[REFRESH_COOKIE];
+      return token ? `refresh:${sha256(String(token))}` : undefined;
+    },
+  });
+
+export const refreshIpLimiter = () => createRateLimiter({ max: authMax(120), windowMs: FIFTEEN_MIN });
+
+/** Signed-in person changing their password: 10 per 15 minutes per account. */
+export const changePasswordLimiter = () => createRateLimiter({ max: authMax(10), windowMs: FIFTEEN_MIN, perUser: true });

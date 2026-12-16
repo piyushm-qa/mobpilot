@@ -26,37 +26,31 @@ extraResources:
 asarUnpack:
   - "**/node_modules/playwright-core/**"
 
+# Linux: electron-builder only lays out the app (dir); scripts/pack-deb.mjs packs the .deb, on any computer
+# (electron-builder's deb target needs fpm, which Windows lacks) and writes the launcher itself. The .deb is
+# the only Linux package: MobPilot updates itself from it with apt. An AppImage could not.
 linux:
-  target: [AppImage, deb]
+  target: [dir]
   category: Development
   maintainer: Tushar Pankhaniya <mobile@webmobtech.com>
   synopsis: AI QA studio for Android apps and websites
   icon: build/icon.png
-  description: |
-    MobPilot is a desktop QA studio. Claude reads your project documents,
-    asks you clarifying questions, plans the testing, explores your Android
-    app (Appium/UiAutomator2) or website (Playwright), writes test cases,
-    generates WebdriverIO and Playwright Test scripts, runs them, and files
-    bugs with screenshots to ClickUp or Jira.
-  desktop:
-    entry:
-      Name: MobPilot
-      Comment: AI QA studio for Android apps and websites
-      Categories: Development;Utility
+  extraResources:
+    # Run as root through pkexec to install an update (src/main/updater/install.ts).
+    - from: build/linux/mobpilot-update.sh
+      to: linux/mobpilot-update.sh
 
+# Used only when the .deb is built by electron-builder on Linux; scripts/pack-deb.mjs uses the same script.
 deb:
   # chrome-sandbox setuid root on every system; electron-builder's template breaks on Ubuntu 23.10+ (see the script).
   afterInstall: build/linux/after-install.sh
 
+# Windows: the setup only. A portable copy can't update itself, so none is built.
 win:
   target:
     - target: nsis
       arch: [x64]
-    - target: portable
-      arch: [x64]
   icon: build/icon.png
-  signtoolOptions:
-    publisherName: WebMobTech
 
 nsis:
   oneClick: false
@@ -67,5 +61,3 @@ nsis:
   shortcutName: MobPilot
   artifactName: MobPilot-${version}-Setup-${arch}.${ext}
 
-portable:
-  artifactName: MobPilot-${version}-Portable-${arch}.${ext}

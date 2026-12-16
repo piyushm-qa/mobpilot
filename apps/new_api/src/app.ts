@@ -8,11 +8,11 @@ import swaggerUi from "swagger-ui-express";
 import { engine } from "express-handlebars";
 import envs, { allowedOrigins, isOpenEnv, trustedProxies } from "./utils/envConfig";
 import generalResponse, { classifyError } from "./helpers/generalResponse";
-import { initializePassport } from "./helpers/passportInitialize";
 import { RequestUserType } from "./types/users";
 import swaggerSpec, { swaggerUiOptions } from "./utils/swagger";
 import { routes } from "./routes/index";
 import { BULL_BOARD_PATH, bullBoardHandlers } from "./utils/bullBoard";
+import { mountAdminPanel } from "./utils/adminPanel";
 
 declare module "express" {
   interface Request {
@@ -65,7 +65,6 @@ export const createApp = (): Application => {
   const jsonParser = express.json({ limit: "1mb" });
   app.use((req, res, next) => (req.path.includes("/webhook/stripe") ? next() : jsonParser(req, res, next)));
   app.use(express.urlencoded({ extended: true, limit: "1mb" }));
-  app.use(initializePassport().initialize());
 
   app.engine("hbs", engine({ extname: ".hbs", defaultLayout: false }));
   app.set("view engine", "hbs");
@@ -90,6 +89,9 @@ export const createApp = (): Application => {
   // Queue dashboard: outside /api, before the 404 handler, only when its credentials are set.
   const bullBoard = bullBoardHandlers();
   if (bullBoard) app.use(BULL_BOARD_PATH, ...bullBoard);
+
+  // Admin panel and its public pages (apps/admin build), when built.
+  mountAdminPanel(app);
 
   app.use((_req, res) => generalResponse(res, null, "Not found", "error", 404, "NOT_FOUND"));
 

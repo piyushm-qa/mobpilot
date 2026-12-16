@@ -9,6 +9,7 @@ export {
 } from './accounts';
 export { spawnClaude, spawnCodex, type ProcessRunner, type SpawnHandle } from './process';
 export { checkCodex, type CheckOptions, type CodexCheck } from './codex/check';
+export { CONVERSATION_GONE } from './codex/session';
 export { buildRunPrompt, type PromptContext, type TeamPrompt, type TeamSurfaceInfo } from './prompt';
 export { ensureAgentWorkspace } from './workspace';
 export { GUIDES_DIR, MOBPILOT_GUIDE, QA_PLAYBOOK, SKILLS } from './skills';

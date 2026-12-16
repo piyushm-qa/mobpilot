@@ -75,3 +75,51 @@ export function allowPermission(permission: string, details: { mediaTypes?: stri
   const types = details.mediaTypes ?? [];
   return types.length > 0 && types.every((t) => t === 'audio') && typeof details.requestingUrl === 'string' && canNavigate(details.requestingUrl, appUrl);
 }
+
+// ─── The office server's address (signing in) ────────────────────────────────
+
+const PRIVATE_V4 = [/^10\./, /^192\.168\./, /^172\.(1[6-9]|2\d|3[01])\./, /^127\./];
+
+/** A host on this computer or the office network: a private address, a one-word name or a .local name. */
+function isOfficeHost(host: string): boolean {
+  const h = host.toLowerCase();
+  if (h === 'localhost') return true;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(h)) return PRIVATE_V4.some((r) => r.test(h));
+  if (h.startsWith('[')) return h === '[::1]' || /^\[f[cd][0-9a-f]{0,2}:/.test(h) || /^\[fe[89ab][0-9a-f]?:/.test(h);
+  return /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.local)?$/.test(h) && !/^\d+$/.test(h);
+}
+
+/**
+ * The address typed on the sign-in screen, as its origin (`http://192.168.1.20:8790`), or why it can't be used.
+ * https anywhere; plain http only to this computer or the office network, so a password never crosses the
+ * internet unencrypted. Only a scheme, a host and a port: no name, password, path or query.
+ */
+export function serverAddress(input: string): { ok: true; url: string } | { ok: false; problem: string } {
+  const text = input.trim();
+  if (!text) return { ok: false, problem: 'Enter the server address your admin gave you, like http://192.168.1.20:8790' };
+  let u: URL;
+  try {
+    u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `http://${text}`);
+  } catch {
+    return { ok: false, problem: 'This is not an address. It looks like http://192.168.1.20:8790' };
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return { ok: false, problem: 'The address starts with http:// or https://' };
+  if (u.username || u.password || (u.pathname !== '/' && u.pathname !== '') || u.search || u.hash) {
+    return { ok: false, problem: 'Enter only the address and port, like http://192.168.1.20:8790' };
+  }
+  if (u.protocol === 'http:' && !isOfficeHost(u.hostname)) {
+    return { ok: false, problem: 'Plain http works only on the office network. For a server on the internet, use https://' };
+  }
+  return { ok: true, url: u.origin };
+}
+
+/** The office server's own pages (the download page, password reset) may open in the browser. */
+export function isServerPage(url: string, server: string): boolean {
+  if (!server) return false;
+  try {
+    const u = new URL(url);
+    return (u.protocol === 'http:' || u.protocol === 'https:') && u.origin === new URL(server).origin && !u.username && !u.password;
+  } catch {
+    return false;
+  }
+}

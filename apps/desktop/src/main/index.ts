@@ -1,14 +1,23 @@
 import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, safeStorage, shell, type IpcMainInvokeEvent } from 'electron';
 import { startServer, type MobPilotServer, type SecretCodec } from '@mobpilot/http-api';
 import { findClaudeBin, findCodexBin } from '@mobpilot/doctor';
-import { PathGrants, allowPermission, canNavigate, canOpenExternal, canOpenPath, canOpenTrace, canShowItem } from './policy';
+import { PathGrants, allowPermission, canNavigate, canOpenExternal, canOpenPath, canOpenTrace, canShowItem, isServerPage, serverAddress } from './policy';
 import { electronPdfRenderer } from './pdf';
 import { electronAnnotator } from './annotate';
-import { writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { CloudSession, type FormResult } from './cloud-session';
+import { sessionStore, type StoreCodec } from './session-store';
+import { AccessController, type AccessView } from './access-controller';
+import { trustedKeys } from './permit';
+import { Updater, type ApplyResult } from './updater/updater';
+import { aptCommand, detectInstall, runPkexec, startWindowsInstaller, windowsInstallerArgs } from './updater/install';
+import type { ReleaseManifest } from './updater/release';
+import type { UpdateView } from '@mobpilot/shared';
 
 /** `--export-bug-report=<projectId> --out=<file.pdf>`: write the PDF and quit, without opening a window. */
 const cliArg = (name: string): string | undefined =>
@@ -20,6 +29,8 @@ app.setName('MobPilot');
 if (process.env['MOBPILOT_USER_DATA']) app.setPath('userData', resolve(process.env['MOBPILOT_USER_DATA']));
 
 const isDev = !app.isPackaged;
+/** The dev server's page; packaged builds always load their own files. */
+const devUrl = isDev ? process.env['ELECTRON_RENDERER_URL'] : undefined;
 const token = randomBytes(24).toString('hex');
 let server: (MobPilotServer & { url: string }) | null = null;
 let serverError: string | null = null;
@@ -66,7 +77,122 @@ function secretCodec(): SecretCodec {
   };
 }
 
+// ─── Signing in (the office server) ─────────────────────────────────────────
+// Packaged builds always sign in; development only with MOBPILOT_SIGN_IN=1. The server address and the permit's
+// public keys are built in (electron.vite.config.ts); packaging refuses a build without them.
+const signInOn = !isDev || process.env['MOBPILOT_SIGN_IN'] === '1';
+const accountDir = (): string => join(app.getPath('userData'), 'account');
+let serverUrl = '';
+let cloud: CloudSession | null = null;
+/** Tells the window when the state changes (never a token). */
+const sendView = (view: AccessView): void => { if (win && !win.isDestroyed()) win.webContents.send('mobpilot:access', view); };
+/** Without sign-in (development), always open; replaced in startSignIn(). */
+let controller = new AccessController({ cloud: null, api: () => server, server: () => serverUrl, push: pushView });
+let wasSignedIn = false;
+/** The window's view, and an update check right after signing in. */
+function pushView(view: AccessView): void {
+  sendView(view);
+  const signedIn = view.state.kind === 'signed_in';
+  if (signedIn && !wasSignedIn) void updater?.check();
+  wasSignedIn = signedIn;
+}
+
+/** The address chosen on the sign-in screen, else the one built in. */
+async function loadServerUrl(): Promise<string> {
+  try {
+    const saved = JSON.parse(await readFile(join(accountDir(), 'server.json'), 'utf8')) as { url?: unknown };
+    const checked = typeof saved.url === 'string' ? serverAddress(saved.url) : null;
+    if (checked?.ok) return checked.url;
+  } catch { /* none saved */ }
+  const built = serverAddress(__MOBPILOT_SERVER_URL__);
+  return built.ok ? built.url : '';
+}
+
+/** The keychain for the saved sign-in, or null when this computer has none (Linux without a keyring). */
+async function keychain(): Promise<StoreCodec | null> {
+  if (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text') return null;
+  if (!(await safeStorage.isAsyncEncryptionAvailable().catch(() => false))) return null;
+  return {
+    encrypt: (text) => safeStorage.encryptStringAsync(text),
+    decrypt: async (data) => (await safeStorage.decryptStringAsync(data)).result,
+  };
+}
+
+async function startSignIn(): Promise<void> {
+  if (!signInOn) return;
+  serverUrl = await loadServerUrl();
+  const keys = __MOBPILOT_PERMIT_KEYS__.split(/[\s,]+/).filter(Boolean);
+  const codec = await keychain();
+  if (!codec) console.warn('[mobpilot] no keychain: the sign-in is kept until MobPilot closes');
+  cloud = new CloudSession({
+    server: () => serverUrl,
+    publicKeys: keys,
+    store: sessionStore(join(accountDir(), 'session.json'), codec),
+    device: { name: hostname(), platform: process.platform, version: app.getVersion() },
+    onChange: () => controller.update(),
+  });
+  if (cloud.unconfigured) console.warn('[mobpilot] no permit keys built in: nobody can sign in (set MOBPILOT_PERMIT_KEYS when building)');
+  controller = new AccessController({ cloud, api: () => server, server: () => serverUrl, push: pushView, computer: hostname() });
+  await cloud.restore();
+}
+
+// ─── Updates (the office server) ────────────────────────────────────────────
+// Checked at start, after signing in and every hour; downloaded and checked against the release key built in
+// (MOBPILOT_RELEASE_KEYS); installed when the person asks. Checking needs no sign-in, so a copy whose
+// sign-in broke can still get the fix.
+let updater: Updater | null = null;
+/** Windows: the installer to start once MobPilot has closed its local server and helpers. */
+let pendingInstaller: { file: string; args: string[] } | null = null;
+const sendUpdate = (view: UpdateView): void => { if (win && !win.isDestroyed()) win.webContents.send('mobpilot:update', view); };
+
+async function applyUpdate(file: string, manifest: ReleaseManifest): Promise<ApplyResult> {
+  if (process.platform === 'win32') {
+    pendingInstaller = { file, args: windowsInstallerArgs(process.execPath, process.env) };
+    setImmediate(() => app.quit());
+    return { kind: 'quitting' };
+  }
+  const r = await runPkexec(resources('linux', 'mobpilot-update.sh'), file, manifest.sha512, existsSync);
+  if (r.kind === 'done') {
+    app.relaunch();
+    setImmediate(() => app.quit());
+    return { kind: 'quitting' };
+  }
+  if (r.kind === 'refused') return { kind: 'manual', command: aptCommand(file), problem: 'The password prompt was closed. Try again, or install it from a terminal.' };
+  if (r.kind === 'no_pkexec') return { kind: 'manual', command: aptCommand(file), problem: "This computer can't ask for the admin password, so install the update from a terminal." };
+  return { kind: 'failed', message: r.message };
+}
+
+async function startUpdates(): Promise<void> {
+  if (!signInOn) return;
+  const keys = trustedKeys(__MOBPILOT_RELEASE_KEYS__.split(/[\s,]+/).filter(Boolean));
+  if (!keys.length) console.warn('[mobpilot] no release keys built in: updates are off (set MOBPILOT_RELEASE_KEYS when building)');
+  const install = detectInstall({ platform: process.platform, execPath: process.execPath, env: process.env, exists: existsSync, packaged: app.isPackaged });
+  updater = new Updater({
+    server: () => serverUrl, keys, current: app.getVersion(), platform: process.platform, arch: process.arch,
+    kind: install.kind, dir: join(app.getPath('userData'), 'updates'), apply: applyUpdate, onChange: sendUpdate,
+  });
+  await updater.readOutcome();
+}
+
+/**
+ * Checks with the server: now, on wake, on window focus, and every minute a light check that the session still
+ * stands (a refresh when the access token is due, about every 15 minutes). The clock is read every minute.
+ */
+function scheduleChecks(): void {
+  if (updater) {
+    setTimeout(() => { void updater?.check(); }, 5_000);
+    setInterval(() => { void updater?.check(); }, 60 * 60_000);
+  }
+  if (!cloud) return;
+  void cloud.check();
+  setInterval(() => { void controller.tick(); }, 60_000);
+  setInterval(() => { void cloud?.ping(); }, 60_000);
+  powerMonitor.on('resume', () => { void cloud?.check(); });
+}
+
 async function boot(): Promise<void> {
+  await startSignIn();
+  await startUpdates().catch((e: unknown) => console.error('[mobpilot] updates failed to start', e));
   const common = {
     pdf: electronPdfRenderer(app.getPath('temp')),
     annotator: electronAnnotator(app.getPath('temp')),
@@ -90,6 +216,8 @@ async function boot(): Promise<void> {
       // Accounts added in Settings → Agent: one folder each, with its sign-in and conversations.
       accountsDir: join(app.getPath('userData'), 'agent-accounts'),
     },
+    // Signed out or locked: the local API refuses everything and no agent starts.
+    access: { isOpen: () => controller.isOpen() },
   };
   try {
     server = await startServer({ ...common, port: 8686 });
@@ -98,7 +226,8 @@ async function boot(): Promise<void> {
     // Another MobPilot (or anything else) owns 8686 — take any free port.
     server = await startServer({ ...common, port: 0 });
   }
-  console.log(`[mobpilot] API ${server.url} · runtime ${runtimeDir} · mcp ${mcpServerPath}`);
+  console.log(`[mobpilot] API ${server.url} · runtime ${runtimeDir} · mcp ${mcpServerPath}${signInOn ? ` · sign-in ${serverUrl || '(no server address)'}` : ''}`);
+  controller.update();
 }
 
 function createWindow(): void {
@@ -120,12 +249,13 @@ function createWindow(): void {
     },
   });
   win.once('ready-to-show', () => win?.show());
+  // Back at the window: a check with the server, at most once a minute.
+  win.on('focus', () => { void cloud?.checkSoon(); });
   // External links open in the user's browser, never inside the app.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (canOpenExternal(url, server?.url)) void shell.openExternal(url);
+    if (canOpenExternal(url, server?.url) || isServerPage(url, serverUrl)) void shell.openExternal(url);
     return { action: 'deny' };
   });
-  const devUrl = process.env['ELECTRON_RENDERER_URL'];
   // The window only ever shows the app; links never navigate it elsewhere.
   win.webContents.on('will-navigate', (e, url) => { if (!canNavigate(url, devUrl)) e.preventDefault(); });
   win.webContents.session.setPermissionRequestHandler((_wc, permission, cb, details) =>
@@ -170,6 +300,7 @@ ipcMain.on('mobpilot:config', (e) => {
     serverError,
     version: app.getVersion(),
     platform: process.platform,
+    signIn: signInOn,
   };
 });
 ipcMain.handle('mobpilot:choose-dir', async (_e, title: string) => {
@@ -189,9 +320,75 @@ ipcMain.handle('mobpilot:open-path', (_e, p: string) => {
   return shell.openPath(p);
 });
 ipcMain.handle('mobpilot:open-external', (_e, url: string) => {
-  if (canOpenExternal(url, server?.url)) return shell.openExternal(url);
+  if (canOpenExternal(url, server?.url) || isServerPage(url, serverUrl)) return shell.openExternal(url);
   return undefined;
 });
+
+// ─── IPC: signing in. Only the main window's own page may call these; tokens never cross. ───
+const fromApp = (e: IpcMainInvokeEvent): boolean =>
+  !!win && !win.isDestroyed() && e.sender === win.webContents && canNavigate(e.senderFrame?.url ?? '', devUrl);
+const text = (v: unknown, max: number): string | null => (typeof v === 'string' && v.length <= max ? v : null);
+const NOT_ALLOWED: FormResult = { ok: false, message: 'Not allowed.' };
+const NO_SIGN_IN: FormResult = { ok: false, message: 'This build of MobPilot has no sign-in.' };
+
+ipcMain.handle('mobpilot:access:get', (e) => (fromApp(e) ? controller.view() : null));
+ipcMain.handle('mobpilot:access:sign-in', async (e, email: unknown, password: unknown): Promise<FormResult> => {
+  if (!fromApp(e)) return NOT_ALLOWED;
+  if (!cloud) return NO_SIGN_IN;
+  const em = text(email, 320)?.trim();
+  const pw = text(password, 1024);
+  if (!em) return { ok: false, message: 'Enter your email', field: 'email' };
+  if (!pw) return { ok: false, message: 'Enter your password', field: 'password' };
+  if (!serverUrl) return { ok: false, message: 'Set the server address first.' };
+  return cloud.signIn(em, pw);
+});
+ipcMain.handle('mobpilot:access:forgot-password', async (e, email: unknown): Promise<FormResult> => {
+  if (!fromApp(e)) return NOT_ALLOWED;
+  if (!cloud) return NO_SIGN_IN;
+  const em = text(email, 320)?.trim();
+  if (!em) return { ok: false, message: 'Enter your email first', field: 'email' };
+  if (!serverUrl) return { ok: false, message: 'Set the server address first.' };
+  return cloud.forgotPassword(em);
+});
+ipcMain.handle('mobpilot:access:change-password', async (e, current: unknown, next: unknown): Promise<FormResult> => {
+  if (!fromApp(e)) return NOT_ALLOWED;
+  if (!cloud) return NO_SIGN_IN;
+  const cur = text(current, 1024);
+  const nxt = text(next, 1024);
+  if (!cur) return { ok: false, message: 'Enter your current password', field: 'current' };
+  if (!nxt) return { ok: false, message: 'Enter a new password', field: 'next' };
+  return cloud.changePassword(cur, nxt);
+});
+ipcMain.handle('mobpilot:access:sign-out', async (e) => {
+  if (fromApp(e)) await cloud?.signOut();
+});
+ipcMain.handle('mobpilot:access:check', async (e) => {
+  if (!fromApp(e)) return null;
+  await cloud?.check();
+  controller.update();
+  return controller.view();
+});
+ipcMain.handle('mobpilot:access:set-server', async (e, input: unknown): Promise<FormResult> => {
+  if (!fromApp(e)) return NOT_ALLOWED;
+  if (!cloud) return NO_SIGN_IN;
+  const checked = serverAddress(text(input, 300) ?? '');
+  if (!checked.ok) return { ok: false, message: checked.problem };
+  serverUrl = checked.url;
+  await mkdir(accountDir(), { recursive: true });
+  await writeFile(join(accountDir(), 'server.json'), JSON.stringify({ url: serverUrl }));
+  controller.update();
+  void cloud.check();
+  void updater?.check();
+  return { ok: true };
+});
+
+// ─── IPC: updates. The window sees the state and asks to install; it never names a file. ───
+ipcMain.handle('mobpilot:update:get', (e) => (fromApp(e) ? updater?.view() ?? null : null));
+ipcMain.handle('mobpilot:update:check', async (e) => (fromApp(e) && updater ? updater.check() : null));
+ipcMain.handle('mobpilot:update:install', async (e) => (fromApp(e) && updater ? updater.install() : null));
+ipcMain.handle('mobpilot:update:dismiss', (e) => { if (fromApp(e)) updater?.dismissOutcome(); });
+/** What installing would stop: agents, script runs and recordings. */
+ipcMain.handle('mobpilot:update:activity', (e) => (fromApp(e) && server ? server.activity() : { agents: 0, runs: 0, recordings: 0 }));
 ipcMain.handle('mobpilot:open-trace', (_e, tracePath: string) => {
   if (!canOpenTrace(tracePath, workspaceRoot())) return;
   const cli = join(runtimeDir, 'node_modules', '@playwright', 'test', 'cli.js');
@@ -245,6 +442,7 @@ if (exportProject) {
       console.error('[mobpilot] failed to start API', e);
     }
     createWindow();
+    scheduleChecks();
     app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
     // Dev builds: prove the labelled-highlight renderer works inside the running app.
     if (isDev) setTimeout(() => { void annotatorSelfCheck(); }, 5000);
@@ -273,5 +471,12 @@ if (exportProject) {
     closing = true;
     e.preventDefault();
     void server.app.close().finally(() => app.quit());
+  });
+  // The local server and its helpers have stopped: the installer can replace the files now.
+  app.on('will-quit', () => {
+    if (!pendingInstaller) return;
+    const { file, args } = pendingInstaller;
+    pendingInstaller = null;
+    try { startWindowsInstaller(file, args); } catch (err) { console.error('[mobpilot] the update installer did not start', err); }
   });
 }

@@ -1,76 +1,57 @@
 import Joi from "joi";
+import { USER_STATUSES } from "../../services/adminUserService";
 
-export const UserByIdSchema = Joi.object({
-  userId: Joi.number().integer().positive().required().messages({
-    "number.base": "User ID must be a number",
-    "number.integer": "User ID must be an integer",
-    "number.positive": "User ID must be positive",
-    "any.required": "User ID is required",
-  }),
-}).options({ allowUnknown: false });
+/**
+ * Admin panel people (routes/adminUsers.ts). Unknown fields are rejected. Only the first name and
+ * the email are required; the rest may be left empty ("" or null clears a field).
+ */
 
-export const GetUsersQuerySchema = Joi.object({
-  page: Joi.number().integer().min(1).max(10000).optional().default(1),
-  limit: Joi.number().integer().min(1).max(100).optional().default(10),
-  search: Joi.string().trim().max(255).optional().allow("").default(""),
-  sortBy: Joi.string()
-    .valid(
-      "created_at",
-      "updated_at",
-      "first_name",
-      "last_name",
-      "email",
-      "is_active"
-    )
-    .optional()
-    .default("created_at"),
-  sortOrder: Joi.string()
-    .valid("ASC", "DESC", "asc", "desc")
-    .optional()
-    .default("DESC"),
-}).options({ allowUnknown: false });
+const email = Joi.string().trim().min(3).max(254).email({ tlds: { allow: false } }).messages({
+  "string.email": "Enter a valid email address",
+  "string.empty": "Email is required",
+  "any.required": "Email is required",
+});
+const firstName = Joi.string().trim().min(1).max(100).messages({
+  "string.empty": "First name is required",
+  "any.required": "First name is required",
+});
+const optionalText = (max: number) => Joi.string().trim().max(max).allow("", null);
+const phone = Joi.string()
+  .trim()
+  .max(32)
+  .pattern(/^[0-9+()\-.\s]{3,32}$/)
+  .allow("", null)
+  .messages({ "string.pattern.base": "Use digits, spaces and + ( ) - only" });
 
-export const CreateUserSchema = Joi.object({
-  email: Joi.string().email().required().messages({
-    "string.email": "Please provide a valid email address",
-    "any.required": "Email is required",
-  }),
-
-  first_name: Joi.string().min(2).max(100).required().messages({
-    "string.min": "First name must be at least 2 characters long",
-    "string.max": "First name cannot exceed 100 characters",
-    "any.required": "First name is required",
-  }),
-
-  last_name: Joi.string().min(2).max(100).required().messages({
-    "string.min": "Last name must be at least 2 characters long",
-    "string.max": "Last name cannot exceed 100 characters",
-    "any.required": "Last name is required",
-  }),
+export const UserUuidSchema = Joi.object({
+  uuid: Joi.string().guid({ version: ["uuidv4"] }).required().messages({ "string.guid": "Unknown person" }),
 });
 
-export const UpdateUserSchema = Joi.object({
-  first_name: Joi.string().min(2).max(100).required().messages({
-    "string.min": "First name must be at least 2 characters long",
-    "string.max": "First name cannot exceed 100 characters",
-    "any.required": "First name is required",
-  }),
-
-  last_name: Joi.string().min(2).max(100).required().messages({
-    "string.min": "Last name must be at least 2 characters long",
-    "string.max": "Last name cannot exceed 100 characters",
-    "any.required": "Last name is required",
-  }),
+export const ListUsersQuerySchema = Joi.object({
+  page: Joi.number().integer().min(1).max(10000).default(1),
+  limit: Joi.number().integer().min(1).max(100).default(25),
+  search: Joi.string().trim().max(100).allow("").default(""),
+  status: Joi.string().valid(...USER_STATUSES).optional(),
 });
 
-export const UpdateUserStatus = Joi.object({
-  is_active: Joi.boolean().required().messages({
-    "any.required": "Active Status is required",
-  }),
+export const AddUserSchema = Joi.object({
+  first_name: firstName.required(),
+  last_name: optionalText(100),
+  email: email.required(),
+  phone,
+  team: optionalText(80),
+  job_title: optionalText(80),
 });
 
-export const UpdateUserSuspendStatus = Joi.object({
-  is_suspended: Joi.boolean().required().messages({
-    "any.required": "Suspend Status is required",
-  }),
-});
+export const EditUserSchema = Joi.object({
+  first_name: firstName,
+  last_name: optionalText(100),
+  email,
+  phone,
+  team: optionalText(80),
+  job_title: optionalText(80),
+}).min(1);
+
+export const DesktopAccessSchema = Joi.object({ enabled: Joi.boolean().strict().required() });
+
+export const DisabledSchema = Joi.object({ disabled: Joi.boolean().strict().required() });

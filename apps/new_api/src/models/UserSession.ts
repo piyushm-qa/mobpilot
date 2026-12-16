@@ -9,6 +9,9 @@ export type UserSessionAttributes = {
   device_name?: string | null;
   ip?: string | null;
   user_agent?: string | null;
+  client_platform?: string | null;
+  client_version?: string | null;
+  client_build?: string | null;
   created_at?: Date;
   last_seen_at?: Date;
   absolute_expires_at: Date;
@@ -27,6 +30,10 @@ module.exports = (sequelize: Sequelize) => {
       device_name: { type: DataTypes.STRING(100), allowNull: true },
       ip: { type: DataTypes.STRING(64), allowNull: true },
       user_agent: { type: DataTypes.STRING(300), allowNull: true },
+      // What the desktop app reported at sign-in (migration 20261216000001).
+      client_platform: { type: DataTypes.STRING(16), allowNull: true },
+      client_version: { type: DataTypes.STRING(32), allowNull: true },
+      client_build: { type: DataTypes.STRING(32), allowNull: true },
       created_at: { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW },
       last_seen_at: { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW },
       absolute_expires_at: { type: DataTypes.DATE, allowNull: false },

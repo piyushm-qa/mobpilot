@@ -18,6 +18,8 @@ export interface PromptContext {
   depth?: TestDepth;
   /** A team run: this agent is its lead, or the member for one surface. */
   team?: TeamPrompt;
+  /** "What MobPilot remembers": the user's rules, facts and the last sessions, from MobPilot's memory (already sized). */
+  memory?: string;
 }
 
 /** A surface of a team run: a web portal (tab key) or the phone ("app"). */
@@ -222,6 +224,7 @@ export function buildRunPrompt(c: PromptContext): string {
     team?.brief?.trim() ? `\n## The lead's note for you\n${clip(team.brief.trim(), 4_000, 'the rest is in the plan above')}` : '',
     c.scriptId ? `\nScript: ${c.scriptId}${c.runId ? ` · failing run: ${c.runId}` : ''}` : '',
     p.agentInstructions.trim() ? `\n## Project instructions\n${clip(p.agentInstructions.trim(), 12_000, 'the rest is in get_context → project.agentInstructions — read it before acting')}` : '',
+    c.memory?.trim() ? `\n${clip(c.memory.trim(), 10_000, 'search the rest with recall')}` : '',
     c.goal.trim() ? `\n## My request\n${c.goal.trim()}` : '',
     '',
     'Start by reading the mobpilot-qa-workflow section of the MobPilot guide (offset and limit in the guide index) and calling get_context.',

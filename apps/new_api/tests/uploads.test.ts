@@ -166,7 +166,11 @@ describe("limits, errors and route order", () => {
   });
 
   it("the admin route checks the admin session before accepting any file", async () => {
-    const res = await request(app).put("/api/admin/user-management/update-profile-picture/1").set(bearer(token)).attach("profile_picture", await image("png"), "a.png");
+    const res = await request(app)
+      .put("/api/admin/releases/00000000-0000-4000-8000-000000000000/file")
+      .set(bearer(token))
+      .set("Content-Type", "application/octet-stream")
+      .send(await image("png"));
     expect(res.status).toBe(401);
     expect(put).not.toHaveBeenCalled();
   });

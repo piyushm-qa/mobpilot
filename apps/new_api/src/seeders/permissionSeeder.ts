@@ -13,7 +13,7 @@ const crud = (moduleKey: string, label: string) => [
  * Admin-panel permissions, keyed `<module>.<action>` as checkPermissions() expects.
  * Platform-owned reference data: upserted on `key`.
  */
-export const permissions = [...crud("user_management", "Users"), ...crud("role_management", "Roles")];
+export const permissions = [...crud("user_management", "Users"), ...crud("role_management", "Roles"), ...crud("releases", "Releases")];
 
 export const seedPermissions = async (opts: SeedOptions) => {
   const moduleKeys = [...new Set(permissions.map((p) => p.module_key))];

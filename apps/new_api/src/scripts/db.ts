@@ -9,6 +9,8 @@
  *   migrate:status                                applied/pending per schema
  *   seed | seed:tenant --org=... | seed:tenants | seed:all | seed:verify
  *   tenant:provision --org=...                    (re)create an organization schema now
+ *   admin:create [--email= --first-name= --last-name= --promote]   the admin panel's super admin
+ *   keys:permit [--env=.env] [--force]            make the desktop permit key and write it into the env file
  *
  * Migrations connect as the schema owner (MIGRATION_DATABASE_URL); seeders connect as the app role
  * (DATABASE_URL), the same role the API uses.
@@ -221,6 +223,30 @@ const commands: Record<string, () => Promise<number | void>> = {
       return seedTenants();
     }),
   "seed:verify": () => withModels(verifySeeds),
+  "admin:create": () => {
+    const { createSuperAdmin } = require("./adminCreate");
+    return createSuperAdmin((name: string) => (name === "promote" ? (args.includes("--promote") ? "" : undefined) : flag(name)), log);
+  },
+  "keys:permit": async () => {
+    const { generateKeyPairSync } = require("crypto");
+    const file = path.resolve(flag("env") ?? ".env");
+    const current = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+    const line = current.split(/\r?\n/).find((l: string) => l.startsWith("PERMIT_PRIVATE_KEY="));
+    if (line && line.length > "PERMIT_PRIVATE_KEY=".length && !args.includes("--force")) {
+      log(`${file} already has a PERMIT_PRIVATE_KEY. Run with --force to replace it (every desktop app must then get the new public key).`);
+      return 1;
+    }
+    const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+    const priv = privateKey.export({ format: "der", type: "pkcs8" }).toString("base64");
+    const pub = publicKey.export({ format: "der", type: "spki" }).toString("base64");
+    const next = line
+      ? current.replace(/^PERMIT_PRIVATE_KEY=.*$/m, `PERMIT_PRIVATE_KEY=${priv}`)
+      : `${current}${current && !current.endsWith("\n") ? "\n" : ""}PERMIT_PRIVATE_KEY=${priv}\n`;
+    fs.writeFileSync(file, next, { mode: 0o600 });
+    // The private key is written to the file only; the public key is not secret.
+    log(`Wrote PERMIT_PRIVATE_KEY to ${file}.`);
+    log(`Public key for the desktop build (MOBPILOT_PERMIT_KEYS): ${pub}`);
+  },
   "tenant:provision": async () => {
     const org = await findOrganization(flag("org"));
     return withModels(async () => {

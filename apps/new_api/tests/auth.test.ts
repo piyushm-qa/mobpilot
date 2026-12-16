@@ -3,10 +3,10 @@ import jwt from "jsonwebtoken";
 import { db } from "../src/models";
 import { clock } from "../src/utils/clock";
 import { identityProvider } from "../src/services/identityProvider";
-import { generateAccessToken } from "../src/services/jwtService";
+import { issueAccessToken } from "../src/services/memberTokenService";
 import {
   PASSWORD, WEB, bearer, expectEnvelope, expectSession, expectUser, login, mailsTo, makeApp, refreshCookie,
-  settle, signup, signupAndVerify, tokenFrom, uniqueEmail, waitForMail,
+  settle, signup, signupAndVerify, tokenFrom, uniqueEmail, verifiedUser, waitForMail,
 } from "./helpers/api";
 
 const app = makeApp();
@@ -180,8 +180,9 @@ describe("POST /api/auth/signin", () => {
 
   it("returns the refresh token in the body only for the desktop client", async () => {
     const email = await signupAndVerify(app);
+    await db.User.update({ desktop_access: true }, { where: { email_normalized: email } });
     const res = await request(app).post("/api/auth/signin").send({ email, password: PASSWORD, client: "desktop", device_name: "Test PC" });
-    const data = expectSession(expectEnvelope(res, 200), true);
+    const data = expectSession(expectEnvelope(res, 200), true, true);
     expect(data.refresh_token).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(refreshCookie(res)).toBeUndefined();
   });
@@ -260,7 +261,7 @@ describe("GET /api/user/self (member authentication)", () => {
     const claims = jwt.decode(accessToken) as any;
     const unsigned = jwt.sign({ ...claims }, "", { algorithm: "none" as any });
     const otherSecret = jwt.sign({ ...claims }, "another-secret-that-is-long-enough-0123456789");
-    const admin = generateAccessToken({ id: 1, email, first_name: "A", last_name: "B", is_verified: true } as any).access_token;
+    const admin = issueAccessToken({ userUuid: claims.sub, sessionUuid: claims.sid }, "admin").token;
     for (const token of [unsigned, otherSecret, admin]) {
       expectEnvelope(await request(app).get("/api/user/self").set(bearer(token)), 401, "UNAUTHENTICATED");
     }
@@ -269,7 +270,7 @@ describe("GET /api/user/self (member authentication)", () => {
   it("rejects a member token on admin routes", async () => {
     const email = await signupAndVerify(app);
     const { accessToken } = await login(app, email);
-    expectEnvelope(await request(app).get("/api/admin/user-management/all").set(bearer(accessToken)), 401, "UNAUTHENTICATED");
+    expectEnvelope(await request(app).get("/api/admin/user-management/users").set(bearer(accessToken)), 401, "UNAUTHENTICATED");
   });
 
   it("rejects an expired access token (15 minutes)", async () => {
@@ -320,6 +321,7 @@ describe("refresh token rotation and sign-out", () => {
 
   it("the desktop channel uses the body and cannot be refreshed through the cookie", async () => {
     const email = await signupAndVerify(app);
+    await db.User.update({ desktop_access: true }, { where: { email_normalized: email } });
     const signin = await request(app).post("/api/auth/signin").send({ email, password: PASSWORD, client: "desktop" });
     const token = signin.body.data.refresh_token;
     const viaBody = await request(app).post("/api/auth/refresh-token").send({ refresh_token: token });
@@ -472,5 +474,132 @@ describe("platform behaviour", () => {
     expect(text).not.toMatch(/mp_rt|#token=/);
     const actions = rows.map((r: any) => r.get("action"));
     expect(actions).toEqual(expect.arrayContaining(["user.signup", "user.email_verified", "user.login"]));
+  });
+});
+
+describe("office setup: desktop access, the permit, sign-up off and lost refresh answers", () => {
+  const desktopUser = async () => {
+    const email = await signupAndVerify(app);
+    await db.User.update({ desktop_access: true }, { where: { email_normalized: email } });
+    return email;
+  };
+  const desktopSignin = (email: string, password = PASSWORD) =>
+    request(app).post("/api/auth/signin").send({ email, password, client: "desktop", device_name: "QA-PC-07", client_platform: "linux", client_version: "4.1.0" });
+  const desktopRefresh = (token: string) => request(app).post("/api/auth/refresh-token").send({ client: "desktop", refresh_token: token });
+
+  it("the desktop app needs desktop access, told only after the right password; the website does not", async () => {
+    const email = await signupAndVerify(app);
+    expectEnvelope(await desktopSignin(email, "wrong password here"), 401, "INVALID_CREDENTIALS");
+    expectEnvelope(await desktopSignin(email), 403, "DESKTOP_ACCESS_REQUIRED");
+    expectEnvelope(await request(app).post("/api/auth/signin").send({ email, password: PASSWORD }), 200);
+  });
+
+  it("records the app's platform and version on the session", async () => {
+    const email = await desktopUser();
+    const data = expectEnvelope(await desktopSignin(email), 200);
+    const session = await db.UserSession.findOne({ where: { uuid: jwt.decode(data.access_token, { json: true })!.sid } });
+    expect(session!.get("client_platform")).toBe("linux");
+    expect(session!.get("client_version")).toBe("4.1.0");
+    expect(session!.get("device_name")).toBe("QA-PC-07");
+  });
+
+  it("signs a permit for the desktop app only, verifiable with the public key", async () => {
+    const envs = require("../src/utils/envConfig").default;
+    const permits = require("../src/services/permitService");
+    const { generateKeyPairSync, verify } = require("crypto");
+    const pair = generateKeyPairSync("ed25519");
+    const saved = envs.PERMIT_PRIVATE_KEY;
+    envs.PERMIT_PRIVATE_KEY = pair.privateKey.export({ format: "der", type: "pkcs8" }).toString("base64");
+    permits.resetPermitKeyForTests();
+    try {
+      const email = await desktopUser();
+      const data = expectSession(expectEnvelope(await desktopSignin(email), 200), true, true);
+      const [body, signature] = data.permit.split(".");
+      expect(verify(null, Buffer.from(body), pair.publicKey, Buffer.from(signature, "base64url"))).toBe(true);
+      const payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
+      const claims = jwt.decode(data.access_token, { json: true })!;
+      expect(payload).toMatchObject({ v: 1, typ: "mobpilot-permit", sub: claims.sub, sid: claims.sid, email, must_change_password: false });
+      expect(payload.offline_until - payload.iat).toBe(7 * 86_400_000);
+      expect(permits.permitPublicKey()).toBe(pair.publicKey.export({ format: "der", type: "spki" }).toString("base64"));
+      // The permit is not a credential: it opens no API route.
+      expectEnvelope(await request(app).get("/api/user/self").set(bearer(data.permit)), 401, "UNAUTHENTICATED");
+      // The website gets no permit.
+      const web = expectEnvelope(await request(app).post("/api/auth/signin").send({ email, password: PASSWORD }), 200);
+      expect(web.permit).toBeUndefined();
+      const refreshed = expectEnvelope(await desktopRefresh(data.refresh_token), 200);
+      expect(typeof refreshed.permit).toBe("string");
+      expect(refreshed.must_change_password).toBe(false);
+    } finally {
+      envs.PERMIT_PRIVATE_KEY = saved;
+      permits.resetPermitKeyForTests();
+    }
+  });
+
+  it("a permit key that is not Ed25519 stops the server at start-up without printing it", () => {
+    const envs = require("../src/utils/envConfig").default;
+    const permits = require("../src/services/permitService");
+    const { generateKeyPairSync } = require("crypto");
+    const saved = envs.PERMIT_PRIVATE_KEY;
+    const rsa = generateKeyPairSync("rsa", { modulusLength: 1024 }).privateKey.export({ format: "der", type: "pkcs8" }).toString("base64");
+    try {
+      for (const value of [rsa, "bm90IGEga2V5"]) {
+        envs.PERMIT_PRIVATE_KEY = value;
+        permits.resetPermitKeyForTests();
+        let message = "";
+        try {
+          permits.assertPermitKey();
+        } catch (error: any) {
+          message = error.message;
+        }
+        expect(message).toMatch(/PERMIT_PRIVATE_KEY/);
+        expect(message).not.toContain(value);
+      }
+    } finally {
+      envs.PERMIT_PRIVATE_KEY = saved;
+      permits.resetPermitKeyForTests();
+    }
+  });
+
+  it("SIGNUP_MODE=invite_only closes sign-up with SIGNUP_NOT_ALLOWED and sends nothing", async () => {
+    const envs = require("../src/utils/envConfig").default;
+    envs.SIGNUP_MODE = "invite_only";
+    try {
+      const email = uniqueEmail("closed");
+      expectEnvelope(await signup(app, email), 403, "SIGNUP_NOT_ALLOWED");
+      await settle();
+      expect(mailsTo(email)).toHaveLength(0);
+      expect(await db.User.count({ where: { email_normalized: email } })).toBe(0);
+    } finally {
+      envs.SIGNUP_MODE = "open";
+    }
+  });
+
+  it("a desktop refresh whose answer was lost can be repeated within 60 s, and only the newest token works", async () => {
+    const email = await desktopUser();
+    const first = expectEnvelope(await desktopSignin(email), 200).refresh_token;
+    const lost = expectEnvelope(await desktopRefresh(first), 200).refresh_token;
+    clock.advance(30_000);
+    const recovered = expectEnvelope(await desktopRefresh(first), 200).refresh_token;
+    expect(recovered).not.toBe(lost);
+    expectEnvelope(await desktopRefresh(lost), 401, "UNAUTHENTICATED");
+    const next = expectEnvelope(await desktopRefresh(recovered), 200).refresh_token;
+    // Once the newer token was used, the old one is reuse: the whole session ends.
+    expectEnvelope(await desktopRefresh(first), 401, "UNAUTHENTICATED");
+    expectEnvelope(await desktopRefresh(next), 401, "UNAUTHENTICATED");
+  });
+
+  it("after 60 s, repeating a used desktop token is treated as theft", async () => {
+    const email = await desktopUser();
+    const first = expectEnvelope(await desktopSignin(email), 200).refresh_token;
+    const second = expectEnvelope(await desktopRefresh(first), 200).refresh_token;
+    clock.advance(61_000);
+    expectEnvelope(await desktopRefresh(first), 401, "UNAUTHENTICATED");
+    expectEnvelope(await desktopRefresh(second), 401, "UNAUTHENTICATED");
+  });
+
+  it("the change-password route answers 401 without a session and checks the body", async () => {
+    expectEnvelope(await request(app).post("/api/auth/change-password").send({ current_password: "a", new_password: "b" }), 401, "UNAUTHENTICATED");
+    const { accessToken } = await verifiedUser(app);
+    expectEnvelope(await request(app).post("/api/auth/change-password").set(bearer(accessToken)).send({ new_password: "only one" }), 400, "VALIDATION_FAILED");
   });
 });

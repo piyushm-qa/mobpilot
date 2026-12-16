@@ -86,6 +86,24 @@ describe('parseAgentEvent: the context window', () => {
     expect(parseAgentEvent(j({ type: 'result', is_error: false, result: 'ok' }))[0]).not.toHaveProperty('contextWindow');
   });
 
+  it('gives the reason of a failed start, as Claude Code 2.1.335 says it, instead of "error_during_execution"', () => {
+    const id = '11111111-2222-4333-8444-555555555555';
+    const line = {
+      type: 'result', subtype: 'error_during_execution', duration_ms: 0, duration_api_ms: 0, is_error: true, num_turns: 0, stop_reason: null,
+      session_id: id, total_cost_usd: 0, permission_denials: [], errors: [`No conversation found with session ID: ${id}`],
+      startup_failure_reason: 'resume_target_not_found', result_index: 0,
+    };
+    expect(parseAgentEvent(j(line))).toEqual([{ kind: 'result', isError: true, summary: `No conversation found with session ID: ${id}`, costUsd: 0, durationMs: 0 }]);
+    // Worded another way, the reason still says the conversation is gone.
+    const { errors: _e, ...noErrors } = line;
+    expect(parseAgentEvent(j(noErrors))[0]).toMatchObject({ isError: true, summary: expect.stringMatching(/no conversation found/i) });
+    // Any other failed start shows its own words; a reply's own text still wins.
+    expect(parseAgentEvent(j({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['Model not available', 'try another'] }))[0])
+      .toMatchObject({ summary: 'Model not available\ntry another' });
+    expect(parseAgentEvent(j({ type: 'result', subtype: 'error_during_execution', is_error: true }))[0]).toMatchObject({ summary: 'error_during_execution' });
+    expect(parseAgentEvent(j({ type: 'result', is_error: false, result: 'fin', errors: ['ignored'] }))[0]).toMatchObject({ summary: 'fin' });
+  });
+
   it('marks a turn that failed because the conversation is too long, as Claude Code 2.1 says it', () => {
     const said = 'Prompt is too long · the request is ~1050000 tokens (limit 1000000) but this conversation is only ~2923 tokens';
     expect(parseAgentEvent(j({ type: 'result', subtype: 'success', is_error: true, result: said }))).toEqual([{ kind: 'result', isError: true, tooLong: true, summary: said, costUsd: undefined, durationMs: undefined }]);

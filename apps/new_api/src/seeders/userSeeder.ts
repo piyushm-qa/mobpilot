@@ -26,6 +26,8 @@ export const seedUsers = async (opts: SeedOptions): Promise<SeedResult> => {
     db.User,
     demoUsers.map(({ role_key: _role, ...u }) => ({
       ...u,
+      // Demo accounts may sign in to the desktop app too (MOBPILOT_SIGN_IN=1 in development).
+      desktop_access: true,
       email_normalized: u.email.toLowerCase(),
       password: passwordHash,
       is_active: true,

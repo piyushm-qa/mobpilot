@@ -91,8 +91,11 @@ paths:
       description: >
         Web clients receive the refresh token as an httpOnly cookie `mp_rt` (Path=/api/auth);
         body-channel clients receive it in the body: desktop (the desktop app) and web_bff (the
-        website's Next.js server, which holds it for the browser). Wrong password, unknown email and
-        a paused sign-in all answer 401 INVALID_CREDENTIALS.
+        website's Next.js server, which holds it for the browser). The admin panel (admin_web,
+        this PC only) gets its own cookie `mp_admin_rt` (SameSite=Strict) and an admin token.
+        Wrong password, unknown email and a paused sign-in all answer 401 INVALID_CREDENTIALS; the
+        account's state is told only after the right password. The desktop client also gets
+        `permit`, a signed statement it keeps for offline use.
       requestBody:
         required: true
         content:
@@ -104,8 +107,11 @@ paths:
               properties:
                 email: { type: string, format: email }
                 password: { type: string }
-                client: { type: string, enum: [web, desktop, web_bff], default: web }
+                client: { type: string, enum: [web, desktop, web_bff, admin_web], default: web }
                 device_name: { type: string, maxLength: 100 }
+                client_platform: { type: string, enum: [win32, linux, darwin], description: "Desktop app only" }
+                client_version: { type: string, pattern: '^\d{1,9}(\.\d{1,9}){0,3}$', description: "Desktop app only" }
+                client_build: { type: string, maxLength: 32, description: "Desktop app only" }
       responses:
         "200":
           description: Signed in
@@ -118,7 +124,13 @@ paths:
                     properties:
                       data: { $ref: "#/components/schemas/MemberSession" }
         "401": { description: INVALID_CREDENTIALS, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
-        "403": { description: "ACCOUNT_SUSPENDED or ACCOUNT_DELETED (only after the right password)" }
+        "403":
+          description: >
+            Only after the right password: ACCOUNT_SUSPENDED, ACCOUNT_DELETED,
+            DESKTOP_ACCESS_REQUIRED (desktop client, the admin has not given access),
+            TEMP_PASSWORD_EXPIRED (the emailed temporary password is older than 7 days),
+            ADMIN_ACCESS_REQUIRED (admin_web without an admin role)
+        "404": { description: "admin_web from another computer (the admin panel is this PC only)" }
         "429": { $ref: "#/components/responses/RateLimited" }
 
   /auth/refresh-token:
@@ -128,7 +140,11 @@ paths:
       description: >
         Web: send the `mp_rt` cookie from an allowed Origin (403 ORIGIN_NOT_ALLOWED otherwise).
         Desktop and web_bff: send `refresh_token` and `client` in the body (client defaults to
-        desktop; the session pins it). Reusing a rotated token ends the session.
+        desktop; the session pins it). Admin panel: send `client: admin_web` and the
+        `mp_admin_rt` cookie. Reusing a rotated token ends the session, except that the desktop
+        app may send the same token again within 60 seconds while its successor is unused (a lost
+        answer) and gets a new pair. The desktop client also gets `must_change_password` and a
+        new `permit`.
       requestBody:
         content:
           application/json:
@@ -145,7 +161,8 @@ paths:
                     properties:
                       data: { $ref: "#/components/schemas/AccessToken" }
         "401": { description: UNAUTHENTICATED }
-        "403": { description: ORIGIN_NOT_ALLOWED }
+        "403": { description: "ORIGIN_NOT_ALLOWED, or why the session ended: ACCOUNT_SUSPENDED, ACCOUNT_DELETED, DESKTOP_ACCESS_REQUIRED" }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /auth/logout:
     post:
@@ -169,6 +186,47 @@ paths:
         "200": { $ref: "#/components/responses/Ok" }
         "401": { description: UNAUTHENTICATED }
 
+  /auth/change-password:
+    post:
+      tags: [Account Authentication]
+      summary: Choose a new password (ends a temporary one)
+      description: >
+        Works while the password is a temporary one (every other member route answers 403
+        PASSWORD_CHANGE_REQUIRED until then). A wrong current password is 400
+        INVALID_CURRENT_PASSWORD, never 401. The new password follows the policy; the person's
+        other sessions end and a "password changed" mail goes out. 10 per 15 minutes per account.
+      security:
+        - Authorization: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string }
+                new_password: { type: string, minLength: 8 }
+      responses:
+        "200":
+          description: Changed. The desktop client also gets a new `permit`.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ResponseWrapper"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          user: { $ref: "#/components/schemas/Account" }
+                          permit: { type: string, nullable: true }
+        "400": { description: "INVALID_CURRENT_PASSWORD or VALIDATION_FAILED" }
+        "401": { description: UNAUTHENTICATED }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
 components:
   schemas:
     LinkTokenBody:
@@ -188,7 +246,7 @@ components:
       additionalProperties: false
       properties:
         refresh_token: { type: string, description: "Body-channel clients (desktop, web_bff) only" }
-        client: { type: string, enum: [desktop, web_bff], default: desktop, description: "Only with refresh_token" }
+        client: { type: string, enum: [desktop, web_bff, admin_web], default: desktop, description: "With refresh_token (desktop, web_bff), or alone (admin_web, which sends its cookie)" }
     AccessToken:
       type: object
       required: [access_token, token_type, expires_in]
@@ -206,7 +264,7 @@ components:
             user: { $ref: "#/components/schemas/Account" }
     Account:
       type: object
-      required: [uuid, email, first_name, last_name, name, time_zone, email_verified, last_organization_uuid, created_at]
+      required: [uuid, email, first_name, last_name, name, time_zone, email_verified, last_organization_uuid, created_at, must_change_password]
       properties:
         uuid: { type: string, format: uuid }
         email: { type: string }
@@ -217,6 +275,7 @@ components:
         email_verified: { type: boolean }
         last_organization_uuid: { type: string, format: uuid, nullable: true }
         created_at: { type: string, format: date-time }
+        must_change_password: { type: boolean, description: "True while the password is a temporary one from the admin" }
   responses:
     Accepted:
       description: Accepted (same answer whether or not the account exists)

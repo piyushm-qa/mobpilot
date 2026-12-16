@@ -56,7 +56,7 @@ const webButton = () => screen.queryByRole('button', { name: /start testing on w
 afterEach(() => {
   cleanup(); post.mockReset(); post.mockImplementation(async () => ({ id: 'ses_1' })); get.mockReset(); get.mockImplementation(async () => ({}));
   cases = []; bugs = []; scripts = []; items = []; session = undefined; usage = undefined; devicePlatform = undefined; sessionRows = []; status = 'running';
-  useApp.setState({ deviceId: null, sessionId: null }); useStudio.setState({ surface: 'app' });
+  useApp.setState({ deviceId: null, sessionId: null, restoredSessionId: null }); useStudio.setState({ surface: 'app' });
 });
 
 describe('Studio → conversation tool rows', () => {
@@ -227,6 +227,32 @@ describe('Studio → a stop no account could carry on from', () => {
     show({ role: 'lead', parentId: 'team_1' });
     expect(screen.getByRole('button', { name: 'Move the whole run' })).toBeTruthy();
     expect(carryOn()).toBeNull();
+  });
+});
+
+describe('Studio → the session from last time', () => {
+  it('opens it again while it exists', () => {
+    sessionRows = [{ id: 'ses_1', projectId: 'prj_1', mode: 'chat', title: 'Checkout', status: 'done', live: false, createdAt: '', updatedAt: '' }];
+    session = { id: 'ses_1', projectId: 'prj_1', mode: 'chat', title: 'Checkout', status: 'done', live: false };
+    status = 'done';
+    useApp.setState({ sessionId: 'ses_1', restoredSessionId: 'ses_1' });
+    render(<AgentPanel project={base} />);
+    expect(useApp.getState().sessionId).toBe('ses_1');
+  });
+
+  it('shows the new-session form when it was deleted since', async () => {
+    sessionRows = [{ id: 'ses_2', projectId: 'prj_1', mode: 'chat', title: 'Login', status: 'done', live: false, createdAt: '', updatedAt: '' }];
+    useApp.setState({ sessionId: 'ses_gone', restoredSessionId: 'ses_gone' });
+    render(<AgentPanel project={base} />);
+    await waitFor(() => expect(useApp.getState().sessionId).toBeNull());
+  });
+
+  it('never closes a session just started that the list does not have yet', () => {
+    sessionRows = [];
+    session = { id: 'ses_new', projectId: 'prj_1', mode: 'chat', title: 'New', status: 'running', live: true };
+    useApp.setState({ sessionId: 'ses_new', restoredSessionId: null });
+    render(<AgentPanel project={base} />);
+    expect(useApp.getState().sessionId).toBe('ses_new');
   });
 });
 

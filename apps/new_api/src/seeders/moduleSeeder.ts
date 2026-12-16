@@ -21,6 +21,13 @@ export const modules: Partial<ModuleAttributes>[] = [
     module_order: 2,
     is_active: true,
   },
+  {
+    key: "releases",
+    name: "Releases",
+    description: "Desktop app installers and the updates people see",
+    module_order: 3,
+    is_active: true,
+  },
 ];
 
 export const seedModules = (opts: SeedOptions) => upsertByKey<ModuleAttributes>(db.Module, modules, "key", opts);

@@ -12,6 +12,7 @@
     "@mobpilot/core-engine": "0.1.0",
     "@mobpilot/doctor": "0.1.0",
     "@mobpilot/integrations": "0.1.0",
+    "@mobpilot/memory": "0.1.0",
     "@mobpilot/shared": "0.1.0",
     "@mobpilot/store": "0.1.0",
     "@mobpilot/web-runner": "0.1.0",

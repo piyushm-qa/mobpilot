@@ -1,6 +1,13 @@
 import { NextFunction, Request, Response } from "express";
 import generalResponse from "../helpers/generalResponse";
-import { allowedOrigins } from "../utils/envConfig";
+import envs, { allowedOrigins } from "../utils/envConfig";
+
+/**
+ * This server's own pages on this PC (the admin panel at http://localhost:<PORT>/admin). Only a
+ * page this server itself serves can have one of these origins, and the admin cookie exists only
+ * in a browser on this PC, so they need no entry in ALLOWED_ORIGINS.
+ */
+const ownOrigins = () => ["localhost", "127.0.0.1", "[::1]"].map((host) => `http://${host}:${envs.PORT}`);
 
 /**
  * CSRF guard for the routes that read the refresh cookie (refresh-token, logout).
@@ -15,7 +22,7 @@ export const requireAllowedOriginForCookie = (req: Request, res: Response, next:
   const usesBody = typeof req.body?.refresh_token === "string" && req.body.refresh_token.length > 0;
   if (usesBody) return next();
   const origin = req.headers.origin;
-  if (!origin || !allowedOrigins.includes(origin)) {
+  if (!origin || !(allowedOrigins.includes(origin) || ownOrigins().includes(origin))) {
     return generalResponse(res, null, "This origin is not allowed.", "error", 403, "ORIGIN_NOT_ALLOWED");
   }
   return next();

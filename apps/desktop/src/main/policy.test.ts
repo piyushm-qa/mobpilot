@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { describe, expect, it } from 'vitest';
-import { PathGrants, canNavigate, canOpenExternal, canOpenPath, canOpenTrace, canShowItem } from './policy';
+import { PathGrants, canNavigate, canOpenExternal, canOpenPath, canOpenTrace, canShowItem, isServerPage, serverAddress } from './policy';
 
 const ws = join(tmpdir(), 'MobPilot', 'workspace');
 const doc = join(ws, 'projects', 'prj_1', 'docs', 'files', 'doc_1-SOW.pdf');
@@ -62,5 +62,38 @@ describe('allowPermission', () => {
     expect(allowPermission('geolocation', { requestingUrl: `${app}/` }, app)).toBe(false);
     expect(allowPermission('display-capture', { requestingUrl: `${app}/` }, app)).toBe(false);
     expect(allowPermission('fullscreen', {}, app)).toBe(true);
+  });
+});
+
+describe('serverAddress', () => {
+  const ok = (input: string) => serverAddress(input);
+  it('accepts the office server on the office network over http, and anything over https', () => {
+    expect(ok('http://192.168.1.20:8790')).toEqual({ ok: true, url: 'http://192.168.1.20:8790' });
+    expect(ok(' 192.168.1.20:8790 ')).toEqual({ ok: true, url: 'http://192.168.1.20:8790' });
+    expect(ok('http://192.168.1.20:8790/')).toEqual({ ok: true, url: 'http://192.168.1.20:8790' });
+    for (const host of ['10.0.0.5', '172.16.4.2', '172.31.255.1', '127.0.0.1', 'localhost', 'qa-server', 'qa-server.local', '[::1]', '[fd12:3456::1]', '[fe80::1]']) {
+      expect([host, ok(`http://${host}:8790`).ok]).toEqual([host, true]);
+    }
+    expect(ok('https://mobpilot.example.com')).toEqual({ ok: true, url: 'https://mobpilot.example.com' });
+  });
+
+  it('refuses plain http to the internet, and anything but an address and port', () => {
+    for (const bad of ['http://mobpilot.example.com', 'http://8.8.8.8:8790', 'http://172.32.0.1', 'http://[2001:db8::1]', 'http://12345']) {
+      expect([bad, ok(bad)]).toEqual([bad, { ok: false, problem: expect.stringContaining('https://') }]);
+    }
+    for (const bad of ['', 'ftp://192.168.1.20', 'http://user:pw@192.168.1.20', 'http://192.168.1.20/admin', 'http://192.168.1.20/?x=1', 'http://192.168.1.20/#a', 'http://']) {
+      expect([bad, ok(bad).ok]).toEqual([bad, false]);
+    }
+  });
+});
+
+describe('isServerPage', () => {
+  it("opens only the office server's own pages", () => {
+    expect(isServerPage('http://192.168.1.20:8790/download', 'http://192.168.1.20:8790')).toBe(true);
+    expect(isServerPage('http://192.168.1.20:8791/download', 'http://192.168.1.20:8790')).toBe(false);
+    expect(isServerPage('http://evil.example/download', 'http://192.168.1.20:8790')).toBe(false);
+    expect(isServerPage('http://x@192.168.1.20:8790/', 'http://192.168.1.20:8790')).toBe(false);
+    expect(isServerPage('file:///C:/x', 'http://192.168.1.20:8790')).toBe(false);
+    expect(isServerPage('http://192.168.1.20:8790/download', '')).toBe(false);
   });
 });

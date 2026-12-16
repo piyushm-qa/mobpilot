@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import generalResponse, { fail } from "@/helpers/generalResponse";
 import {
+  changePassword as changePasswordService,
   confirmPasswordReset,
   logoutAll as logoutAllService,
   logoutByRefreshToken,
@@ -13,8 +14,9 @@ import {
 } from "@/services/authService";
 import { RequestMeta } from "@/services/sessionService";
 import { BODY_CHANNEL_CLIENTS, SessionClient } from "@/helpers/constants";
-import { AUTH, REFRESH_COOKIE, REFRESH_COOKIE_PATH } from "@/utils/authConfig";
+import { ADMIN_REFRESH_COOKIE, AUTH, REFRESH_COOKIE, REFRESH_COOKIE_PATH } from "@/utils/authConfig";
 import envs from "@/utils/envConfig";
+import { isLocalRequest } from "@/middlewares/localOnly";
 
 const meta = (req: Request): RequestMeta => ({ ip: req.ip, userAgent: req.headers["user-agent"] });
 
@@ -32,6 +34,21 @@ const setRefreshCookie = (res: Response, token: string) =>
 const clearRefreshCookie = (res: Response) =>
   res.clearCookie(REFRESH_COOKIE, { httpOnly: true, secure: envs.COOKIE_SECURE, sameSite: "lax", path: REFRESH_COOKIE_PATH });
 
+/** The admin panel's own cookie: Strict, so no other site's page can make the browser send it. */
+const setAdminRefreshCookie = (res: Response, token: string) =>
+  res.cookie(ADMIN_REFRESH_COOKIE, token, {
+    httpOnly: true,
+    secure: envs.COOKIE_SECURE,
+    sameSite: "strict",
+    path: REFRESH_COOKIE_PATH,
+    maxAge: AUTH.adminAbsoluteHours * 3_600_000,
+  });
+
+const clearAdminRefreshCookie = (res: Response) =>
+  res.clearCookie(ADMIN_REFRESH_COOKIE, { httpOnly: true, secure: envs.COOKIE_SECURE, sameSite: "strict", path: REFRESH_COOKIE_PATH });
+
+const notFound = (res: Response) => generalResponse(res, null, "Not found", "error", 404, "NOT_FOUND");
+
 const usesBodyChannel = (client: unknown): boolean => (BODY_CHANNEL_CLIENTS as readonly unknown[]).includes(client);
 
 /**
@@ -39,6 +56,8 @@ const usesBodyChannel = (client: unknown): boolean => (BODY_CHANNEL_CLIENTS as r
  * client (desktop when omitted); web sends the cookie. The session pins the channel.
  */
 const presentedRefreshToken = (req: Request): { token?: string; client: SessionClient } => {
+  // The admin panel names its client and always uses its own cookie, never the body.
+  if (req.body?.client === "admin_web") return { token: req.cookies?.[ADMIN_REFRESH_COOKIE], client: "admin_web" };
   if (typeof req.body?.refresh_token === "string" && req.body.refresh_token) {
     return { token: req.body.refresh_token, client: req.body.client ?? "desktop" };
   }
@@ -93,8 +112,16 @@ export const resetPassword = async (req: Request, res: Response) => {
 
 export const signin = async (req: Request, res: Response) => {
   try {
+    // Admin sign-in exists only on this PC (middlewares/localOnly.ts).
+    if (req.body.client === "admin_web" && !isLocalRequest(req)) return notFound(res);
     const session = await signinService(req.body, meta(req));
-    const { refresh_token, ...rest } = session;
+    // Only the desktop app gets the permit; other clients keep their answer as it was.
+    const { refresh_token, permit, ...base } = session;
+    const rest = req.body.client === "desktop" ? { ...base, permit } : base;
+    if (req.body.client === "admin_web") {
+      setAdminRefreshCookie(res, refresh_token);
+      return generalResponse(res, rest, "Signed in", "success", 200);
+    }
     if (usesBodyChannel(req.body.client)) {
       return generalResponse(res, { ...rest, refresh_token }, "Signed in", "success", 200);
     }
@@ -108,14 +135,22 @@ export const signin = async (req: Request, res: Response) => {
 export const refreshToken = async (req: Request, res: Response) => {
   const { token, client } = presentedRefreshToken(req);
   try {
+    if (client === "admin_web" && !isLocalRequest(req)) return notFound(res);
     if (!token) return generalResponse(res, null, "Your session has ended. Sign in again.", "error", 401, "UNAUTHENTICATED");
     const result = await refresh(token, client, meta(req));
-    const { refresh_token, ...rest } = result;
+    // must_change_password and the permit are for the desktop app; other answers stay as they were.
+    const { refresh_token, permit, must_change_password, ...base } = result;
+    const rest = client === "desktop" ? { ...base, must_change_password, permit } : base;
     if (usesBodyChannel(client)) return generalResponse(res, { ...rest, refresh_token }, "", "success", 200);
+    if (client === "admin_web") {
+      setAdminRefreshCookie(res, refresh_token);
+      return generalResponse(res, rest, "", "success", 200);
+    }
     setRefreshCookie(res, refresh_token);
     return generalResponse(res, rest, "", "success", 200);
   } catch (error) {
     if (client === "web") clearRefreshCookie(res);
+    if (client === "admin_web") clearAdminRefreshCookie(res);
     return fail(res, error);
   }
 };
@@ -126,6 +161,7 @@ export const logout = async (req: Request, res: Response) => {
   try {
     if (token) await logoutByRefreshToken(token, meta(req));
     if (client === "web") clearRefreshCookie(res);
+    if (client === "admin_web") clearAdminRefreshCookie(res);
     return generalResponse(res, { ok: true }, "Signed out", "success", 200);
   } catch (error) {
     return fail(res, error);
@@ -138,6 +174,22 @@ export const logoutAll = async (req: Request, res: Response) => {
     const sessions = await logoutAllService({ id: user.id, uuid: user.uuid }, meta(req));
     clearRefreshCookie(res);
     return generalResponse(res, { ok: true, sessions }, "Signed out on every device", "success", 200);
+  } catch (error) {
+    return fail(res, error);
+  }
+};
+
+/** The signed-in person chooses a new password; a temporary one ends here. */
+export const changePassword = async (req: Request, res: Response) => {
+  try {
+    const user = req.user as any;
+    const result = await changePasswordService(
+      { id: user.id, uuid: user.uuid, sessionId: user.session_id, sessionUuid: user.session_uuid, client: user.session_client },
+      req.body,
+      meta(req)
+    );
+    const data = user.session_client === "desktop" ? result : { user: result.user };
+    return generalResponse(res, data, "Your password is changed.", "success", 200);
   } catch (error) {
     return fail(res, error);
   }

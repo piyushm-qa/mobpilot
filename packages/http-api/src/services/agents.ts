@@ -1,6 +1,6 @@
 import { stat } from 'node:fs/promises';
 import { PC_ACCOUNT_ID, agentChoice, agentModelById, choiceProblem, hasCompanionWeb, isInsightsReview, isWorkingStatus, modelHarness, sessionAgentId, sessionChoice, sessionSurfaceKey, type AgentAccount, type AgentChoice, type AgentHarness, type AgentId, type AppSettings, type AgentEvent, type DevicePlatform, type AgentQuestion, type HandoverSide, type HandoverWhy, type QuestionAnswer, type Session, type SessionMode, type SessionStatus, type SessionSurface, type StoredEvent, type TestDepth } from '@mobpilot/shared';
-import { bringConversation, buildRunPrompt, startAgent, type AccountRun, type AgentConfig, type AgentSession, type ProcessRunner } from '@mobpilot/ai-orchestrator';
+import { CONVERSATION_GONE, bringConversation, buildRunPrompt, startAgent, type AccountRun, type AgentConfig, type AgentSession, type ProcessRunner } from '@mobpilot/ai-orchestrator';
 import { isUdid } from '@mobpilot/core-engine';
 import { NotFoundError, now, type Store } from '@mobpilot/store';
 import { Hub } from './hub';
@@ -26,7 +26,38 @@ interface Live {
   aside?: Aside;
   /** The last message was already sent again once, after the conversation was shrunk to fit. */
   shrunk?: boolean;
+  /** Started to carry on an existing conversation (--resume, thread/resume), and whether the program opened it. */
+  resumed?: boolean;
+  opened?: boolean;
 }
+
+/**
+ * MobPilot's memory, as the agent manager uses it (services/memory.ts): it sees every saved event, adds "What MobPilot
+ * remembers" to opening briefs and "Memory updates" to messages that carry a conversation on, and writes a note when a
+ * session's agent stops working. Each call returns at once and never throws.
+ */
+export interface AgentMemory {
+  onEvent(session: Pick<Session, 'id' | 'projectId'>, ev: StoredEvent): void;
+  /** The memory section of an opening brief ('' when there is nothing, or memory is off). */
+  brief(session: Session): string;
+  /** What changed in memory since this session last heard from it ('' when nothing did). */
+  updates(session: Session): string;
+  ended(session: Session): void;
+  /** The session was deleted: its text leaves the search index. */
+  sessionDeleted?(projectId: string, sessionId: string): void;
+}
+
+/** "## Memory updates … ## My message\n<text>": a message carried on with what changed in memory. */
+const MESSAGE_MARK = '\n\n## My message\n';
+const withUpdates = (updates: string, text: string): string => (updates ? `${updates}${MESSAGE_MARK}${text}` : text);
+/** The user's own message inside one sent with memory updates. */
+const withoutUpdates = (sent: string): string => {
+  const at = sent.startsWith('## Memory updates') ? sent.indexOf(MESSAGE_MARK) : -1;
+  return at >= 0 ? sent.slice(at + MESSAGE_MARK.length) : sent;
+};
+/** The program no longer has the conversation it was asked to carry on: its saved transcript is gone. */
+const conversationGone = (ev: AgentEvent): boolean =>
+  (ev.kind === 'result' && ev.isError && /no conversation found/i.test(ev.summary)) || (ev.kind === 'error' && ev.message === CONVERSATION_GONE);
 
 /**
  * A turn MobPilot asks for itself: the old model's hand-over note, or shrinking a conversation that no longer fits its
@@ -172,6 +203,7 @@ export class AgentManager {
   private readonly queuedPrompts = new Map<string, string>();
   private gate: AgentGate = OPEN_GATE;
   private onIdle: (sessionId: string) => void = () => undefined;
+  private memory?: AgentMemory;
   /** Builds a session's brief again when it never got to send it (queued, then MobPilot restarted). */
   private briefOf?: (session: Session) => Promise<string | undefined>;
   /** Context windows the programs reported, by program and model: a hand-over sizes its summary by them. */
@@ -198,6 +230,23 @@ export class AgentManager {
     this.onIdle = fn;
   }
 
+  /** MobPilot's memory: briefs, updates, the search index and session notes. Unset: agents run without memory. */
+  setMemory(memory: AgentMemory): void {
+    this.memory = memory;
+  }
+
+  /** "What MobPilot remembers" for a session's opening brief. */
+  private memoryBrief(session: Session): string {
+    try { return this.memory?.brief(session) ?? ''; } catch { return ''; }
+  }
+
+  /** A message that carries a conversation on, with what changed in memory since the agent last heard from it. */
+  private carried(session: Session, text: string): string {
+    let updates = '';
+    try { updates = this.memory?.updates(session) ?? ''; } catch { /* the message goes as it is */ }
+    return withUpdates(updates, text);
+  }
+
   /** How to build a session's brief again (the team service adds team runs' context). */
   setBriefBuilder(fn: (session: Session) => Promise<string | undefined>): void {
     this.briefOf = fn;
@@ -214,6 +263,7 @@ export class AgentManager {
     const stored = await this.store.appendEvent(projectId, sessionId, ev);
     this.hub.publish(sessionId, stored);
     this.gate.onEvent({ id: sessionId, projectId }, stored);
+    try { this.memory?.onEvent({ id: sessionId, projectId }, stored); } catch { /* memory never stops a session */ }
     return stored;
   }
 
@@ -236,6 +286,9 @@ export class AgentManager {
     if (!next) return;
     await this.emit(projectId, sessionId, { kind: 'status', status });
     this.gate.onStatus(next);
+    if (!isWorkingStatus(status) && status !== 'queued') {
+      try { this.memory?.ended(next); } catch { /* the note is only a help */ }
+    }
   }
 
   private async onQuestion(q: AgentQuestion, answer?: QuestionAnswer): Promise<void> {
@@ -329,7 +382,10 @@ export class AgentManager {
       throw e;
     }
     this.sessionProject.set(session.id, input.projectId);
-    const prompt = input.prompt ?? buildRunPrompt({ project, docs: agentDocs(this.store, docs), mode: input.mode, goal: input.goal, deviceId: input.deviceId, devicePlatform: devicePlatformOf(input.deviceId), scriptId: input.scriptId, runId: input.runId, target: input.target, depth: input.depth });
+    const memory = this.memoryBrief(session);
+    const prompt = input.prompt
+      ? (memory ? `${input.prompt}\n\n${memory}` : input.prompt)
+      : buildRunPrompt({ project, docs: agentDocs(this.store, docs), mode: input.mode, goal: input.goal, deviceId: input.deviceId, devicePlatform: devicePlatformOf(input.deviceId), scriptId: input.scriptId, runId: input.runId, target: input.target, depth: input.depth, memory });
     await this.emit(input.projectId, session.id, { kind: 'user', text: input.goal.trim() || `Start ${TITLES[input.mode].toLowerCase()}` });
     if (verdict === 'queue') {
       this.queuedPrompts.set(session.id, prompt);
@@ -378,13 +434,14 @@ export class AgentManager {
   /** The opening brief of a session that never sent it, from the session and its first message (the goal). */
   private async rebuildBrief(session: Session): Promise<string> {
     const custom = await this.briefOf?.(session).catch(() => undefined);
-    if (custom) return custom;
+    const memory = this.memoryBrief(session);
+    if (custom) return memory ? `${custom}\n\n${memory}` : custom;
     const [project, docs, events] = await Promise.all([
       this.store.getProject(session.projectId), this.store.docs.list(session.projectId), this.store.readEvents(session.projectId, session.id),
     ]);
     const first = events.find((e): e is StoredEvent & { kind: 'user' } => e.kind === 'user');
     const goal = first && !/^Start [a-z &]+$/.test(first.text) ? first.text : '';
-    return buildRunPrompt({ project, docs: agentDocs(this.store, docs), mode: session.mode, goal, deviceId: session.deviceId, devicePlatform: devicePlatformOf(session.deviceId), target: session.target, depth: session.depth });
+    return buildRunPrompt({ project, docs: agentDocs(this.store, docs), mode: session.mode, goal, deviceId: session.deviceId, devicePlatform: devicePlatformOf(session.deviceId), target: session.target, depth: session.depth, memory });
   }
 
   /**
@@ -449,6 +506,7 @@ export class AgentManager {
     this.live.set(session.id, {
       agent, projectId: session.projectId, harness: choice.harness, model: choice.model,
       accountId: on.id, prompt, opening: o.opening ?? false, tried: o.tried ?? [],
+      ...(resume ? { resumed: true } : {}),
     });
     const pumping = this.pump(session.projectId, session.id, agent);
     this.pumps.add(pumping);
@@ -473,6 +531,12 @@ export class AgentManager {
         const live = this.live.get(sessionId);
         const mine = live?.agent === agent ? live : undefined;
         if (ev.kind === 'result' && ev.contextWindow && mine) this.windows.set(`${mine.harness}:${mine.model}`, ev.contextWindow);
+        if (ev.kind === 'init' && mine) mine.opened = true;
+        // Asked to carry on a conversation its program no longer has (its saved transcript was deleted): it carries on
+        // in a new conversation from MobPilot's own record, as when one grows too long.
+        if (mine?.resumed && !mine.opened && conversationGone(ev)) {
+          if (await this.restore(projectId, sessionId, agent)) return;
+        }
         if (ev.kind === 'usage') {
           // Settings → Agent shows it live; it is never part of the conversation.
           if (mine) this.choices.accounts?.noteUsage(mine.accountId, ev.usage);
@@ -670,7 +734,7 @@ export class AgentManager {
             live.agent.stop();
             await this.setStatus(projectId, sessionId, 'running');
             starting = true;
-            await this.spawn(session, text, next, session.claudeSessionId);
+            await this.spawn(session, this.carried(session, text), next, session.claudeSessionId);
             return;
           }
         }
@@ -680,13 +744,13 @@ export class AgentManager {
         live.tried = [];
         // A new message may be shrunk for once more.
         live.shrunk = false;
-        live.agent.reply(text);
+        live.agent.reply(this.carried(session, text));
         return;
       }
       const config = await this.config();
       if (!config) throw unavailable('The agent is not configured');
       // A session that never got going (no conversation to resume) starts again from its brief.
-      const prompt = session.claudeSessionId ? text : `${await this.rebuildBrief(session)}\n\n## Also from me\n${text}`;
+      const prompt = session.claudeSessionId ? this.carried(session, text) : `${await this.rebuildBrief(session)}\n\n## Also from me\n${text}`;
       await this.setStatus(projectId, sessionId, 'running');
       starting = true;
       await this.spawn(session, prompt, config, session.claudeSessionId, { opening: !session.claudeSessionId });
@@ -759,6 +823,26 @@ export class AgentManager {
     const side: HandoverSide = { harness: live.harness, model: live.model };
     try {
       await this.moveConversation(session, side, 'too-long', { config, from: side, ...(live.opening ? {} : { latest: live.prompt }) });
+    } catch (e) {
+      this.questions.cancelSession(sessionId);
+      await this.failed(projectId, sessionId, e as Error);
+      this.gate.onEnd(projectId, sessionId);
+    }
+    return true;
+  }
+
+  /**
+   * The program no longer has the conversation it was asked to carry on: a new conversation on the same program and
+   * model takes over, from the opening brief, memory and MobPilot's summary of the session. False when it can't.
+   */
+  private async restore(projectId: string, sessionId: string, agent: AgentSession): Promise<boolean> {
+    const live = this.live.get(sessionId);
+    const [session, config] = await Promise.all([this.store.sessions.find(projectId, sessionId), this.config()]);
+    if (!live || live.agent !== agent || !session || session.status === 'stopped' || !config) return false;
+    const side: HandoverSide = { harness: live.harness, model: live.model };
+    const latest = withoutUpdates(live.prompt);
+    try {
+      await this.moveConversation(session, side, 'gone', { config, from: side, ...(live.opening ? {} : { latest }) });
     } catch (e) {
       this.questions.cancelSession(sessionId);
       await this.failed(projectId, sessionId, e as Error);
@@ -859,11 +943,26 @@ export class AgentManager {
   async delete(projectId: string, sessionId: string): Promise<void> {
     await this.stop(projectId, sessionId).catch(() => {});
     await this.store.deleteSession(projectId, sessionId);
+    try { this.memory?.sessionDeleted?.(projectId, sessionId); } catch { /* the index catches up later */ }
   }
 
   stopAll(): void {
     for (const [id, l] of this.live) { this.questions.cancelSession(id); l.agent.stop(); }
     this.live.clear();
+  }
+
+  /** Agents with a live process now. */
+  get liveCount(): number {
+    return this.live.size;
+  }
+
+  /**
+   * Stops every agent as its Stop button does (MobPilot signs out): each is saved as stopped before its process
+   * ends, so a message carries it on after signing in again.
+   */
+  async stopEvery(): Promise<void> {
+    await Promise.all([...this.live].map(([sessionId, l]) => this.stop(l.projectId, sessionId).catch(() => undefined)));
+    await this.settled();
   }
 
   /**

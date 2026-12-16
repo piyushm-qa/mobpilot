@@ -1,10 +1,8 @@
-import path from "path";
-import * as fs from "fs";
-import * as handlebars from "handlebars";
 import { createTransport, Transporter } from "nodemailer";
 import envs from "../utils/envConfig";
 import { queueListEnum, queueProcessList } from "./queue";
 import { redirectMail } from "./mailRedirect";
+import { renderEmail } from "./emailRender";
 
 // One SMTP transport per process, created on first use (no credentials needed at import time).
 let transporter: Transporter | null = null;
@@ -22,18 +20,6 @@ const getTransporter = (): Transporter => {
   return transporter;
 };
 
-const templateCache = new Map<string, handlebars.TemplateDelegate>();
-const loadTemplate = (templateName?: string) => {
-  const name = templateName || "index";
-  let template = templateCache.get(name);
-  if (!template) {
-    const source = fs.readFileSync(path.join(__dirname, `/templates/${name}.hbs`), "utf-8");
-    template = handlebars.compile(source);
-    templateCache.set(name, template);
-  }
-  return template;
-};
-
 /**
  * Renders a template and sends it. Waits for the SMTP server and throws on failure, so the queue
  * consumer marks the job failed and retries it instead of reporting success too early.
@@ -46,7 +32,7 @@ export const sendMail = async (
   attachment?: any,
   templateName?: string
 ) => {
-  const htmlToSend = loadTemplate(templateName)({ ...context });
+  const { html: htmlToSend, attachments: images } = renderEmail(templateName, context);
   // MAIL_REDIRECT_TO (testing): every email goes to that one inbox; the real recipients stay in
   // the subject and the X-Original-* headers (src/helpers/mailRedirect.ts).
   const routed = redirectMail({ to: email, cc, subject }, envs.MAIL_REDIRECT_TO);
@@ -57,7 +43,8 @@ export const sendMail = async (
     cc: routed.cc,
     headers: routed.headers,
     html: htmlToSend,
-    attachments: attachment ? attachment : undefined,
+    // The logo and illustrations travel with the email (cid:), followed by any file the caller attached.
+    attachments: [...images, ...(Array.isArray(attachment) ? attachment : attachment ? [attachment] : [])],
   });
   console.log("Email sent: " + info.messageId + (envs.MAIL_REDIRECT_TO ? " (redirected to the test inbox)" : ""));
   return true;

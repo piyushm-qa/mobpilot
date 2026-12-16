@@ -8,7 +8,11 @@ jest.mock("../src/helpers/sendEmail", () => {
     queueMail: jest.fn(async (email: string, subject: string, context: any, _cc?: string, _a?: any, templateName?: string) => {
       mailbox.push({ to: email, subject, context, templateName });
     }),
-    sendMail: jest.fn(async () => true),
+    // The worker's direct send (invite mails with a temporary password) is recorded too.
+    sendMail: jest.fn(async (email: string, subject: string, context: any, _cc?: string, _a?: any, templateName?: string) => {
+      mailbox.push({ to: email, subject, context, templateName });
+      return true;
+    }),
   };
 });
 

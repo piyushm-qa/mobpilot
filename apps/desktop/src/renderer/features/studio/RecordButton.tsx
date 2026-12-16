@@ -17,6 +17,7 @@ const ENDED: Record<RecordingEnd, string> = {
   phone: 'The phone ended it.',
   browser: 'Its browser was closed.',
   closed: 'MobPilot was closed.',
+  signed_out: 'MobPilot was signed out.',
   later: 'It was still on the phone.',
 };
 

@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { Bot, Cpu, Link2, Moon, Network, Palette, Plug, Settings, ShieldCheck, Smartphone, Trash2, Webhook, Wrench } from 'lucide-react';
+import { ArrowUpCircle, Bot, Brain, Cpu, Link2, Moon, Network, Palette, Plug, Settings, ShieldCheck, Smartphone, Trash2, UserRound, Webhook, Wrench } from 'lucide-react';
 import type { AppSettings } from '@mobpilot/shared';
 import { del, post, put } from '../../lib/api';
 import { keys, useSettings, useWebhooks } from '../../lib/data';
@@ -13,15 +13,26 @@ import { DoctorList } from '../setup/DoctorList';
 import { IphoneSection } from './IphoneSection';
 import { OrchestratorSection } from './OrchestratorSection';
 import { AgentSection } from './AgentSection';
+import { MemorySection } from '../memory/MemorySection';
+import { AccountSection } from './AccountSection';
+import { UpdatesSection } from '../updates/Updates';
+import { useUpdates } from '../../lib/updates';
 import { first, rules, useValidation } from '../../lib/validate';
 
 type Section = SettingsSection;
+const SIGN_IN = !!window.mobpilot?.signIn;
 const SECTIONS: { id: Section; label: string; icon: React.ReactNode }[] = [
+  // Builds that sign in to the office server: who is signed in comes first.
+  ...(SIGN_IN ? [
+    { id: 'account' as const, label: 'Your account', icon: <UserRound size={15} /> },
+    { id: 'updates' as const, label: 'Updates', icon: <ArrowUpCircle size={15} /> },
+  ] : []),
   { id: 'environment', label: 'Environment', icon: <ShieldCheck size={15} /> },
   { id: 'iphone', label: 'iPhone', icon: <Smartphone size={15} /> },
   { id: 'drivers', label: 'Drivers', icon: <Cpu size={15} /> },
   { id: 'agent', label: 'Agent', icon: <Bot size={15} /> },
   { id: 'orchestrator', label: 'Orchestrator', icon: <Network size={15} /> },
+  { id: 'memory', label: 'Memory', icon: <Brain size={15} /> },
   { id: 'integrations', label: 'Integrations', icon: <Plug size={15} /> },
   { id: 'webhooks', label: 'Webhooks', icon: <Webhook size={15} /> },
   { id: 'appearance', label: 'Appearance', icon: <Palette size={15} /> },
@@ -33,20 +44,22 @@ async function saveSettings(patch: Partial<AppSettings> | Record<string, unknown
 }
 
 export function SettingsView() {
-  const [section, setSection] = useState<Section>(() => useApp.getState().settingsSection ?? 'environment');
+  const [section, setSection] = useState<Section>(() => useApp.getState().settingsSection ?? (SIGN_IN ? 'account' : 'environment'));
   // A link elsewhere in the app ("Review in Settings") can open a section while Settings is already open.
   const requested = useApp((s) => s.settingsSection);
+  const updates = useUpdates();
   useEffect(() => { if (requested) setSection(requested); }, [requested]);
   return (
     <div className="flex h-full flex-col">
       <PageHeader icon={<Settings size={17} />} title="Settings" subtitle={`MobPilot v${window.mobpilot?.version ?? ''} · ${window.mobpilot?.platform ?? ''}`} />
       {/* A narrower window (a 1366 laptop) has the sections in a row on top: the side column would take the width the
-          sections need to lay their cards side by side. From 1600 wide, a side column. */}
+          sections need to lay their cards side by side. The row wraps, so no section is hidden past the edge. From
+          1600 wide, a side column. */}
       <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] min-[1600px]:grid-cols-[208px_1fr] min-[1600px]:grid-rows-1">
         <nav aria-label="Settings sections"
-          className="flex gap-1 overflow-x-auto border-b border-line px-8 py-2 min-[1600px]:block min-[1600px]:space-y-0.5 min-[1600px]:border-r min-[1600px]:border-b-0 min-[1600px]:px-3 min-[1600px]:py-4">
+          className="flex flex-wrap gap-1 border-b border-line px-8 py-2 min-[1600px]:block min-[1600px]:space-y-0.5 min-[1600px]:border-r min-[1600px]:border-b-0 min-[1600px]:px-3 min-[1600px]:py-4">
           {SECTIONS.map((s) => (
-            <button key={s.id} type="button" onClick={() => setSection(s.id)}
+            <button key={s.id} type="button" onClick={() => { setSection(s.id); if (requested) useApp.setState({ settingsSection: null }); }}
               aria-current={section === s.id ? 'page' : undefined}
               className={cx('flex h-9 shrink-0 items-center gap-2.5 rounded-control px-3 text-body-s font-semibold whitespace-nowrap transition-colors min-[1600px]:w-full', section === s.id ? 'bg-accent-soft text-accent-text' : 'text-fg-2 hover:bg-surface-3 hover:text-fg')}>
               {s.icon}{s.label}
@@ -57,7 +70,14 @@ export function SettingsView() {
           {/* Full width (a container, so sections can lay cards side by side when the pane is wide). Orchestrator fills a
               wide pane (68rem: wide enough for its list and review pane side by side), so each scrolls on its own
               instead of the whole page. */}
-          <div className={cx('@container px-8 py-6 animate-fade-in', section === 'orchestrator' && 'flex flex-col @min-[68rem]/pane:h-full')} key={section}>
+          <div className={cx('@container px-8 py-6 animate-fade-in', (section === 'orchestrator' || section === 'memory') && 'flex flex-col @min-[68rem]/pane:h-full')} key={section}>
+            {section === 'account' && <AccountSection />}
+            {section === 'updates' && (
+              <>
+                <H title="Updates" body="MobPilot checks the office server for a new version when it starts, when you sign in and every hour. It downloads a new version by itself and installs it when you say." />
+                <UpdatesSection view={updates} />
+              </>
+            )}
             {section === 'environment' && <EnvironmentSection />}
             {section === 'iphone' && (
               <>
@@ -78,6 +98,7 @@ export function SettingsView() {
                 <OrchestratorSection save={saveSettings} />
               </>
             )}
+            {section === 'memory' && <MemorySection save={saveSettings} />}
             {section === 'integrations' && <IntegrationsSection />}
             {section === 'webhooks' && <WebhooksSection />}
             {section === 'appearance' && <AppearanceSection />}

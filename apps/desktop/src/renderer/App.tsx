@@ -1,11 +1,11 @@
 import { isInsightsReview } from '@mobpilot/shared';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Bug, ChevronRight, ChevronsUpDown, FileCode2, FolderKanban, Globe, History, Lightbulb, ListChecks, PanelLeftClose, PanelLeftOpen, Search, Settings, ShieldCheck, Smartphone, Sparkles } from 'lucide-react';
 import { LogoLockup, LogoMark } from './brand/Logo';
 import { BrandLoader } from './brand/Loader';
 import { useApp, type View } from './store/app';
 import { useDoctor, useOrchestrator, useProject, useProjects, useServerEvents, useSettings, useSummary } from './lib/data';
-import { Badge, ConfirmHost, Kbd, Spinner, ToastHost } from './ui';
+import { Badge, ConfirmHost, Kbd, Spinner, ToastHost, invalidateAll } from './ui';
 import { cx, plural } from './lib/format';
 import { SetupWizard } from './features/setup/SetupWizard';
 import { ProjectsView, webCount } from './features/projects/ProjectsView';
@@ -20,6 +20,10 @@ import { DevicesView } from './features/devices/DevicesView';
 import { SettingsView } from './features/settings/SettingsView';
 import { CommandPalette, useCommandPalette } from './features/CommandPalette';
 import { useServiceHealth } from './lib/health';
+import { AccessContext, initials, useAccess, useAccessView, viewOpen } from './lib/access';
+import { AccessScreen } from './features/access/AccessScreen';
+import { RequiredUpdate, UpdateRow, useUpdateOutcome } from './features/updates/Updates';
+import { useUpdates } from './lib/updates';
 
 const PROJECT_NAV: { view: View; label: string; icon: ReactNode }[] = [
   { view: 'studio', label: 'Studio', icon: <Sparkles size={20} /> },
@@ -35,7 +39,50 @@ const VIEW_LABEL: Record<View, string> = {
   studio: 'Studio', audit: 'Build audit', testcases: 'Test cases', bugs: 'Bugs', scripts: 'Scripts', runs: 'Runs',
 };
 
+/**
+ * Signing in comes first: until MobPilot is open, only the access screens show and nothing calls the local API.
+ * The app is keyed by the person, and the cached data goes when they sign out.
+ */
 export function App() {
+  const view = useAccess();
+  const updates = useUpdates();
+  const open = viewOpen(view);
+  const person = view.state.kind === 'signed_in' || view.state.kind === 'locked' ? view.state.account.userId : 'local';
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    // Closed: the app has unmounted, so this drops everything it had loaded.
+    if (wasOpen.current && !open) invalidateAll();
+    wasOpen.current = open;
+  }, [open]);
+  useUpdateOutcome(updates);
+  if (!open) {
+    return (
+      <>
+        <AccessScreen view={view} updates={updates} />
+        <ConfirmHost />
+        <ToastHost />
+      </>
+    );
+  }
+  // A required update blocks MobPilot until it is installed; running work goes on until then.
+  if (updates?.offer?.required && updates.status !== 'idle') {
+    return (
+      <>
+        <RequiredUpdate view={updates} />
+        <ConfirmHost />
+        <ToastHost />
+      </>
+    );
+  }
+  return (
+    <AccessContext.Provider value={view}>
+      {view.graceUntil !== undefined && <GraceBanner until={view.graceUntil} />}
+      <Workspace key={person} />
+    </AccessContext.Provider>
+  );
+}
+
+function Workspace() {
   const bridgeError = window.mobpilot?.serverError;
   const settings = useSettings();
   const setupOpen = useApp((s) => s.setupOpen);
@@ -124,6 +171,7 @@ function Sidebar({ active, onPalette }: { active: View; onPalette: () => void })
   // An agent that needs the user or has a problem (Settings → Orchestrator). Agent events refresh it at once.
   const agents = useOrchestrator('attention', 60_000).data?.counts;
   const agentAlert = !!agents && agents.waiting + agents.problems > 0;
+  const updates = useUpdates();
   const [collapsed, setCollapsed] = useState(() => { try { return localStorage.getItem(SIDEBAR_KEY) === 'collapsed'; } catch { return false; } });
   const toggle = () => setCollapsed((c) => { try { localStorage.setItem(SIDEBAR_KEY, c ? 'open' : 'collapsed'); } catch { /* private mode */ } return !c; });
 
@@ -194,7 +242,37 @@ function Sidebar({ active, onPalette }: { active: View; onPalette: () => void })
         {!collapsed && 'Collapse'}
         {collapsed && <Tip>Expand sidebar</Tip>}
       </button>
+      <UpdateRow view={updates} collapsed={collapsed} tip={(c) => <Tip>{c}</Tip>} />
+      <AccountRow collapsed={collapsed} />
     </nav>
+  );
+}
+
+/** Who is signed in, at the foot of the sidebar; it opens Settings → Your account. Builds without sign-in show nothing. */
+function AccountRow({ collapsed }: { collapsed: boolean }) {
+  const go = useApp((s) => s.go);
+  const view = useAccessView();
+  const state = view?.state;
+  if (!state || (state.kind !== 'signed_in' && state.kind !== 'locked')) return null;
+  const { name, email } = state.account;
+  const online = state.kind === 'signed_in' && state.online;
+  const status = online ? 'Connected' : 'Offline';
+  return (
+    <button type="button" onClick={() => go('settings', { settingsSection: 'account' })} aria-label={`${name || email}, ${status.toLowerCase()}. Your account`}
+      className={cx('group relative mt-1 flex shrink-0 items-center gap-3 rounded-control border-t border-line pt-3 text-left transition-colors hover:text-fg',
+        collapsed ? 'w-10 justify-center' : 'w-full px-2')}>
+      <span className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-soft text-caption font-bold text-accent-text">
+        {initials(name, email)}
+        <span aria-hidden="true" className={cx('absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-surface-1', online ? 'bg-success-solid' : 'bg-warning-solid')} />
+      </span>
+      {!collapsed && (
+        <span className="min-w-0 flex-1">
+          <span title={name || email} className="block truncate text-label font-bold text-fg">{name || email}</span>
+          <span className="block text-caption text-fg-3">{status}</span>
+        </span>
+      )}
+      {collapsed && <Tip>{name || email}<span className="mt-0.5 block font-medium opacity-80">{status}</span></Tip>}
+    </button>
   );
 }
 
@@ -250,6 +328,19 @@ function TopBar({ active, onPalette }: { active: View; onPalette: () => void }) 
         <Kbd>Ctrl K</Kbd>
       </button>
     </header>
+  );
+}
+
+/** Offline too long while work runs: it may finish, then MobPilot locks. */
+function GraceBanner({ until }: { until: number }) {
+  const time = new Date(until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return (
+    <div className="fixed inset-x-0 bottom-0 z-[70] flex justify-center p-3 animate-fade-in">
+      <div role="status" className="flex max-w-3xl items-start gap-2.5 rounded-tile border border-line bg-surface-1 px-4 py-3 text-body-s shadow-pop">
+        <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-warning-solid" aria-hidden="true" />
+        <span><b className="font-bold">MobPilot can't reach the office server.</b> <span className="text-fg-2">The work running now may finish, then MobPilot locks, by {time} at the latest. Connect to the office network to carry on.</span></span>
+      </div>
+    </div>
   );
 }
 

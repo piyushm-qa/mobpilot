@@ -30,6 +30,7 @@ const SettingsPatch = z.object({
   appiumPort: z.number().int().min(1024).max(65535).optional(),
   onboardingDone: z.boolean().optional(),
   autoSaveBugs: z.boolean().optional(),
+  memoryOff: z.boolean().optional(),
   clickup: z.object({ listId: z.string().max(100) }).optional(),
   // Settings → Orchestrator: agents at once, team-run default, when an agent counts as stuck.
   orchestrator: z.object({

@@ -1,66 +1,32 @@
 import { NextFunction } from "express";
 import { Socket } from "socket.io";
-import * as jwt from "jsonwebtoken";
-import { RequestUserType } from "../types/users";
-import { findOneUser } from "../repositories/UserRepository";
+import { verifyAccessToken } from "../services/memberTokenService";
+import { authenticateSession } from "../services/sessionService";
+import { clock } from "../utils/clock";
 
-export interface SocketAttribute extends Socket {
-  decoded: RequestUserType | null;
+export interface SocketUser {
+  id: string;
+  uuid: string;
 }
 
-export const authenticateSocketUser = async (
-  socket: SocketAttribute,
-  queryToken: string,
-  next: NextFunction
-): Promise<void> => {
+export interface SocketAttribute extends Socket {
+  decoded: SocketUser | null;
+}
+
+/**
+ * Same check as the member API (middlewares/memberAuth.ts): a member access token for a live
+ * session of an active account. The old check accepted any token signed with JWT_SECRET that had
+ * an `id`, including admin tokens, and never looked at the session.
+ */
+export const authenticateSocketUser = async (socket: SocketAttribute, queryToken: string, next: NextFunction): Promise<void> => {
   try {
-    if (!process.env.JWT_SECRET) {
-      return next(new Error("JWT secret not configured"));
-    }
-
-    jwt.verify(
-      queryToken,
-      process.env.JWT_SECRET,
-      async (err: any, decoded: any) => {
-        if (err) {
-          console.error("JWT verification error:", err.message);
-          return next(new Error("Authentication error"));
-        }
-
-        if (!decoded || !decoded.id) {
-          return next(new Error("Invalid token payload"));
-        }
-
-        try {
-          const user = await findOneUser({
-            where: { id: decoded.id },
-          });
-
-          if (!user) {
-            return next(new Error("User not found"));
-          }
-
-          // Check user status - same as auth middleware
-          if (user.is_active === false) {
-            return next(
-              new Error(
-                "Your account is not active. Please verify your account."
-              )
-            );
-          }
-
-          console.log("Socket user authenticated:", user.id);
-          socket.decoded = user;
-          next();
-        } catch (dbError) {
-          console.error(
-            "Database error during socket authentication:",
-            dbError
-          );
-          return next(new Error("Authentication failed"));
-        }
-      }
-    );
+    const claims = verifyAccessToken(queryToken, clock.now(), "member");
+    if (!claims) return next(new Error("Authentication error"));
+    const result = await authenticateSession(claims);
+    if (result.kind !== "ok") return next(new Error("Authentication error"));
+    if (result.user.get("temp_password_expires_at")) return next(new Error("Authentication error"));
+    socket.decoded = { id: String(result.user.get("id")), uuid: result.user.get("uuid") };
+    return next();
   } catch (error) {
     console.error("Socket authentication error:", error);
     return next(new Error("Authentication failed"));

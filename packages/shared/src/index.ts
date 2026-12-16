@@ -1017,7 +1017,7 @@ export type AgentEvent =
    * (`tokens` long) and the whole of it as a file. `pending`: the old model is writing its own hand-over note first.
    * `brief`: which summary of this session it got, for `GET …/handovers/:n`.
    */
-  | { kind: 'handover'; from: { harness: AgentHarness; model: string }; to: { harness: AgentHarness; model: string }; why: 'chosen' | 'limit' | 'too-long'; pending?: true; tokens?: number; note?: true; brief?: number }
+  | { kind: 'handover'; from: { harness: AgentHarness; model: string }; to: { harness: AgentHarness; model: string }; why: 'chosen' | 'limit' | 'too-long' | 'gone'; pending?: true; tokens?: number; note?: true; brief?: number }
   /** The program shrank the conversation to fit the model's context window (by itself, or when MobPilot asked). Tokens before and after, when it says. */
   | { kind: 'compacted'; before?: number; after?: number; auto?: true }
   | { kind: 'entity'; entity: 'testcase' | 'bug' | 'script' | 'run' | 'artifact'; id: string };
@@ -1657,6 +1657,8 @@ export interface AppSettings {
   voice?: { hasGroqKey: boolean };
   /** Agent limits and team-run defaults (Settings → Orchestrator); see `orchestratorSettings`. */
   orchestrator?: Partial<OrchestratorSettings>;
+  /** Memory for agents turned off (Settings → Memory): nothing is saved or given to agents. Unset: on. */
+  memoryOff?: boolean;
 }
 
 export interface WebhookSubscription {
@@ -1731,9 +1733,9 @@ export interface RecordingState {
 
 /**
  * What ended a recording nobody stopped: its agent stopped working, the 3-minute limit, the phone, the browser was
- * closed, or MobPilot was. `later`: it ended before, and its video was copied from the phone only now.
+ * closed, MobPilot was, or MobPilot was signed out. `later`: it ended before, and its video was copied from the phone only now.
  */
-export type RecordingEnd = 'agent' | 'limit' | 'phone' | 'browser' | 'closed' | 'later';
+export type RecordingEnd = 'agent' | 'limit' | 'phone' | 'browser' | 'closed' | 'signed_out' | 'later';
 
 /** A change of a recording, as the app hears it. */
 export interface RecordingEvent {
@@ -2071,3 +2073,5 @@ import type { AgentHarness } from './agent-models';
 import type { AgentChoice, AgentId } from './agents';
 import type { BlockedReason } from './blocked';
 import type { CasePlan, CleanupPlan, TestDepth } from './case-plan';
+export * from './access';
+export * from './updates';

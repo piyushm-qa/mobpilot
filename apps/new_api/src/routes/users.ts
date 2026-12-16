@@ -1,6 +1,6 @@
 import express, { Router } from "express";
 import validationMiddleware from "../middlewares/validations";
-import { memberAuth } from "@/middlewares/memberAuth";
+import { memberAuth, memberAuthAllowTemporary } from "@/middlewares/memberAuth";
 import {
   IMAGE_TYPES,
   multerInterceptorConfigProfilePicture,
@@ -17,11 +17,16 @@ import {
   UpdateProfileSchema,
 } from "@/helpers/validationSchemas/userValidation";
 
-/** The signed-in MobPilot account, mounted at /api/user. Every route needs a member session. */
+/**
+ * The signed-in MobPilot account, mounted at /api/user. Every route needs a member session.
+ * /self answers while the password is still a temporary one (the app reads must_change_password
+ * there); every other route needs the person's own password first.
+ */
 const router: Router = express.Router();
-router.use(memberAuth);
 
-router.get("/self", getUserDetails);
+router.get("/self", memberAuthAllowTemporary, getUserDetails);
+
+router.use(memberAuth);
 
 router.put(
   "/update-profile",

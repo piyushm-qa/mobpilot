@@ -148,6 +148,9 @@ async function startClaudeAgent(
       // default), MCP tools are deferred until the model calls ToolSearch, which this
       // agent isn't allowed to use, so it called tools with empty arguments.
       ENABLE_TOOL_SEARCH: 'false',
+      // MobPilot keeps the agents' memory itself (Settings → Memory), per project. Claude Code's own auto memory would
+      // write to one folder shared by every project and fight it.
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
       // The helpers it starts run on the model the user chose for them, whatever type of helper they are.
       ...(config.helperModel ? { CLAUDE_CODE_SUBAGENT_MODEL: config.helperModel, CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1' } : {}),
     },

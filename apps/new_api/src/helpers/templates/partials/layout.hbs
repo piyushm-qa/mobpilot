@@ -1,0 +1,79 @@
+{{!--
+  The frame of every MobPilot email (src/helpers/emailRender.ts): logo, illustration, title with its
+  last word underlined, "Hi <first name>," and the message, then the email's own rows, the footer and the
+  waves. Tables and inline styles only, no web fonts; images are inline attachments (cid:<name>@mobpilot)
+  from templates/images, so they show although the office server is not on the internet.
+  Values: subject, title, first_name (optional), message, illustration (shield, key, mail, welcome or bell),
+  preview (the inbox preview line), year. Every value is escaped. This note never reaches the email.
+--}}
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light" />
+    <meta name="supported-color-schemes" content="light" />
+    <title>{{subject}}</title>
+    <style>
+      @media only screen and (max-width: 560px) {
+        .mp-outer { padding: 16px 8px !important; }
+        .mp-x { padding-left: 24px !important; padding-right: 24px !important; }
+        .mp-h1 { font-size: 26px !important; line-height: 34px !important; }
+        .mp-ni { padding-left: 16px !important; }
+        .mp-nt { padding-left: 14px !important; padding-right: 16px !important; }
+      }
+    </style>
+  </head>
+  <body style="margin:0;padding:0;background:#f4f1fe;-webkit-text-size-adjust:100%;">
+    {{#if preview}}<div style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;color:#f4f1fe;">{{preview}}</div>{{/if}}
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f4f1fe;">
+      <tr>
+        <td align="center" class="mp-outer" style="padding:40px 16px;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background:#ffffff;border:1px solid #ebe6f7;border-radius:24px;font-family:Manrope,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#17132e;">
+            <tr>
+              <td class="mp-x" style="padding:32px 48px 24px 48px;">
+                <img src="cid:logo@mobpilot" width="152" height="36" alt="MobPilot" style="display:block;border:0;outline:none;" />
+              </td>
+            </tr>
+            <tr>
+              <td class="mp-x" style="padding:0 48px;">
+                <div style="height:1px;line-height:1px;font-size:1px;background:#ece8f5;">&nbsp;</div>
+              </td>
+            </tr>
+            <tr>
+              <td align="center" style="padding:36px 24px 0 24px;">
+                <img src="cid:{{pick illustration "mail"}}@mobpilot" width="176" height="144" alt="" style="display:block;border:0;outline:none;" />
+              </td>
+            </tr>
+            <tr>
+              <td align="center" class="mp-x" style="padding:16px 48px 0 48px;">
+                <h1 class="mp-h1" style="margin:0;font-size:32px;line-height:42px;font-weight:800;letter-spacing:-0.6px;color:#17132e;">{{accent title}}</h1>
+              </td>
+            </tr>
+            {{#if message}}
+            <tr>
+              <td align="center" class="mp-x" style="padding:20px 48px 0 48px;font-size:17px;line-height:28px;color:#2f2a45;">
+                {{#if first_name}}Hi {{first_name}},<br />{{/if}}{{message}}
+              </td>
+            </tr>
+            {{/if}}
+            {{> @partial-block }}
+            <tr>
+              <td class="mp-x" style="padding:40px 48px 0 48px;">
+                <div style="height:1px;line-height:1px;font-size:1px;background:#ece8f5;">&nbsp;</div>
+              </td>
+            </tr>
+            <tr>
+              <td align="center" style="padding:20px 24px 0 24px;font-size:14px;line-height:20px;color:#8a85a0;">&copy; {{year}} MobPilot</td>
+            </tr>
+            <tr>
+              <td style="padding:12px 0 0 0;line-height:0;font-size:0;">
+                <img src="cid:waves@mobpilot" width="598" height="72" alt="" style="display:block;width:100%;max-width:598px;height:auto;border:0;outline:none;border-radius:0 0 23px 23px;" />
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>

@@ -1,4 +1,5 @@
 import { DataTypes, Sequelize } from "sequelize";
+import { INVITE_STATUSES, InviteStatus } from "../helpers/constants";
 
 export type UserAttributes = {
   id: bigint;
@@ -16,6 +17,14 @@ export type UserAttributes = {
   signup_notice_at?: Date | null;
   password_changed_at?: Date | null;
   last_organization_id?: string | null;
+  desktop_access?: boolean;
+  temp_password_expires_at?: Date | null;
+  invite_status?: InviteStatus | null;
+  invited_at?: Date | null;
+  invited_by?: string | null;
+  phone?: string | null;
+  team?: string | null;
+  job_title?: string | null;
   profile_picture?: bigint | null;
   is_active?: boolean;
   is_verified?: boolean;
@@ -92,6 +101,20 @@ module.exports = (sequelize: Sequelize) => {
       trial_used_at: { type: DataTypes.DATE, allowNull: true },
       signup_notice_at: { type: DataTypes.DATE, allowNull: true },
       password_changed_at: { type: DataTypes.DATE, allowNull: true },
+      // Desktop accounts the admin adds (migration 20261216000001).
+      desktop_access: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+      // Set while the password is a temporary one; the person must choose their own first.
+      temp_password_expires_at: { type: DataTypes.DATE, allowNull: true },
+      invite_status: {
+        type: DataTypes.STRING(10),
+        allowNull: true,
+        validate: { isIn: [INVITE_STATUSES as unknown as string[]] },
+      },
+      invited_at: { type: DataTypes.DATE, allowNull: true },
+      invited_by: { type: DataTypes.BIGINT, allowNull: true, references: { model: "users", key: "id" } },
+      phone: { type: DataTypes.STRING(32), allowNull: true },
+      team: { type: DataTypes.STRING(80), allowNull: true },
+      job_title: { type: DataTypes.STRING(80), allowNull: true },
       last_organization_id: {
         type: DataTypes.BIGINT,
         allowNull: true,

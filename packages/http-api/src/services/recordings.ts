@@ -194,10 +194,20 @@ export class RecordingService {
     if (this.unsaved.some((r) => r.id === id)) await this.saveLeft(id).catch(() => undefined);
   }
 
+  /** Recordings on now. */
+  get activeCount(): number {
+    return this.active.size;
+  }
+
   /** Ends and saves every recording (MobPilot closes). */
   async closeAll(): Promise<void> {
     this.closed = true;
-    const saving = [...this.active.values()].map((e) => e.started.then(() => this.save(e, 'closed')).catch(() => undefined));
+    await this.saveAll('closed');
+  }
+
+  /** Ends and saves every recording now; new ones can start later (MobPilot signs out, then in again). */
+  async saveAll(end: RecordingEnd = 'signed_out'): Promise<void> {
+    const saving = [...this.active.values()].map((e) => e.started.then(() => this.save(e, end)).catch(() => undefined));
     let late: NodeJS.Timeout | undefined;
     await Promise.race([Promise.all(saving), new Promise<void>((r) => { late = setTimeout(r, CLOSE_MS); })]);
     clearTimeout(late);

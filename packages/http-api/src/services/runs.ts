@@ -93,6 +93,16 @@ export class RunManager {
     return Boolean(ac);
   }
 
+  /** Scripts running now. */
+  get runningCount(): number {
+    return this.aborts.size;
+  }
+
+  /** Cancels every running script (MobPilot signs out). Each run is saved as cancelled. */
+  cancelAll(): void {
+    for (const ac of this.aborts.values()) ac.abort();
+  }
+
   private async execute(run: Run, script: Script, appPackage: string | undefined, appActivity: string | undefined,
     startUrl: string | undefined, signal: AbortSignal, env: Record<string, string> = {}): Promise<Run> {
     const work = this.store.workDir(run.projectId, run.id);

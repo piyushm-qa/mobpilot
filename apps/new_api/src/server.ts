@@ -7,6 +7,7 @@ import { initializeSocketIO } from "./socketIO";
 import { queueListEnum } from "./helpers/queue";
 import { shouldRunWorkers, startWorkers, stopWorkers } from "./utils/queueConfig";
 import "./crons/index";
+import { assertPermitKey } from "./services/permitService";
 
 const app = createApp();
 const server = http.createServer(app);
@@ -26,6 +27,8 @@ export default app;
 export { io };
 
 async function startServer() {
+  // A bad permit key stops the server here, not at the first desktop sign-in.
+  assertPermitKey();
   // Retries until Postgres accepts the login: the port never opens without a database.
   await connectDB();
   // The API process consumes the mail queue only (unless QUEUE_WORKERS=off). Organization schemas

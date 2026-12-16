@@ -1,5 +1,6 @@
 import Joi from "joi";
-import { BODY_CHANNEL_CLIENTS, SESSION_CLIENTS } from "../constants";
+import { BODY_CHANNEL_CLIENTS, CLIENT_PLATFORMS, SESSION_CLIENTS } from "../constants";
+import { VERSION_PATTERN } from "../versions";
 import { checkPassword } from "../passwordPolicy";
 
 /**
@@ -54,14 +55,31 @@ export const SigninSchema = Joi.object({
   password: anyPassword,
   client: Joi.string().valid(...SESSION_CLIENTS).default("web"),
   device_name: Joi.string().trim().max(100).optional(),
+  // What the desktop app reports about itself; shown to the admin.
+  client_platform: Joi.string().valid(...CLIENT_PLATFORMS).optional(),
+  client_version: Joi.string().trim().pattern(VERSION_PATTERN).max(32).optional(),
+  client_build: Joi.string().trim().pattern(/^[A-Za-z0-9._-]{1,32}$/).optional(),
+});
+
+export const ChangePasswordSchema = Joi.object({
+  current_password: anyPassword,
+  new_password: anyPassword,
 });
 
 /**
  * Body-channel clients (desktop, web_bff) send the refresh token in the body and name their
- * client (default desktop); web clients send the cookie instead. The session pins its client,
- * so naming the wrong one fails like an invalid token.
+ * client (default desktop); web clients send the cookie instead; the admin panel names its client
+ * (admin_web) and sends its own cookie. The session pins its client, so naming the wrong one
+ * fails like an invalid token.
  */
 export const RefreshTokenSchema = Joi.object({
   refresh_token: Joi.string().min(20).max(200).optional(),
-  client: Joi.string().valid(...BODY_CHANNEL_CLIENTS).optional(),
-}).with("client", "refresh_token");
+  client: Joi.string().valid(...BODY_CHANNEL_CLIENTS, "admin_web").optional(),
+}).custom((value, helpers) => {
+  // The admin panel uses its own cookie only, never a token in the body.
+  if (value.client === "admin_web") {
+    return value.refresh_token ? helpers.message({ custom: "The admin panel sends no refresh_token" }) : value;
+  }
+  if (value.client && !value.refresh_token) return helpers.message({ custom: "refresh_token is required" });
+  return value;
+});

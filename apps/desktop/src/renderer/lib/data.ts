@@ -4,6 +4,7 @@ import type {
   AgentAccountsView, AgentDetails, AgentHarnesses, SignInView, Artifact, Insight, InsightReport, OrchestratorTree, OrchestratorView, PassCaseResult, PassItem, PassView,
   AppSettings, Avd, Bug, Device, DeviceDetail, DevicePlatform, DoctorCheck, Project, ProjectDoc, RegenerationView, Run, Script, Session, TestCase, WebhookSubscription,
 } from '@mobpilot/shared';
+import type { Memory, MemoryChange, MemoryGraph, MemoryKind, MemoryScope, MemoryStats, MemoryTrust, TidyReport } from '@mobpilot/memory';
 import { get, subscribe } from './api';
 import { invalidate, setQueryData, useQuery } from './query';
 
@@ -47,6 +48,12 @@ export const keys = {
   orchestrator: 'orchestrator',
   orchestratorView: (view: OrchestratorView) => `orchestrator/${view}`,
   agentDetails: (pid: string, sid: string) => `orchestrator/agent/${pid}/${sid}`,
+  /** Settings → Memory: its status and figures, each filtered list, the graph and each memory with its history live under it. */
+  memory: 'memory',
+  memoryStatus: (pid?: string) => `memory/status${pid ? `/${pid}` : ''}`,
+  memoryList: (qs: string) => `memory/list?${qs}`,
+  memoryGraph: (pid?: string) => `memory/graph${pid ? `/${pid}` : ''}`,
+  memoryItem: (id: string) => `memory/item/${id}`,
 };
 
 const opt = (id: string | null | undefined, key: (id: string) => string) => (id ? key(id) : null);
@@ -139,6 +146,42 @@ export const useOrchestrator = (view: OrchestratorView = 'recent', pollMs?: numb
 export const useAgentDetails = (pid: string | null, sid: string | null, pollMs?: number) =>
   useQuery(pid && sid ? keys.agentDetails(pid, sid) : null, () => get<AgentDetails>(`/orchestrator/sessions/${pid}/${sid}`), { pollMs });
 export const useWebhooks = () => useQuery(keys.webhooks, () => get<WebhookSubscription[]>('/webhooks'));
+
+/** Whether memory is on (and why not), its figures and its "Use for all projects?" suggestions. */
+export interface MemoryStatusView {
+  on: boolean;
+  reason?: string;
+  file: string;
+  stats?: MemoryStats;
+  suggestions?: TidyReport['suggestions'];
+}
+export interface MemoryItemView {
+  memory: Memory;
+  history: MemoryChange[];
+  /** The session it was learned in, while that session still exists. */
+  session?: { id: string; projectId: string; title: string };
+}
+export interface MemoryQuery {
+  projectId?: string;
+  scope?: MemoryScope;
+  kind?: MemoryKind;
+  status?: Memory['status'] | 'closed';
+  trust?: MemoryTrust;
+  query?: string;
+}
+const queryString = (q: object): string =>
+  new URLSearchParams(Object.entries(q).filter((e): e is [string, string] => typeof e[1] === 'string' && e[1] !== '')).toString();
+/** Agents save memories while the tab is open, so it refreshes now and then. */
+const MEMORY_POLL_MS = 15_000;
+export const useMemoryStatus = (pid?: string) =>
+  useQuery(keys.memoryStatus(pid), () => get<MemoryStatusView>(`/memory/status${pid ? `?projectId=${encodeURIComponent(pid)}` : ''}`), { pollMs: MEMORY_POLL_MS });
+export function useMemories(q: MemoryQuery) {
+  const qs = queryString({ ...q, limit: '300' });
+  return useQuery(keys.memoryList(qs), () => get<{ items: Memory[]; total: number }>(`/memory?${qs}`), { pollMs: MEMORY_POLL_MS });
+}
+export const useMemoryGraph = (pid?: string) =>
+  useQuery(keys.memoryGraph(pid), () => get<MemoryGraph>(`/memory/graph${pid ? `?projectId=${encodeURIComponent(pid)}` : ''}`));
+export const useMemoryItem = (id: string | null) => useQuery(opt(id, keys.memoryItem), () => get<MemoryItemView>(`/memory/${encodeURIComponent(id!)}`));
 
 /** Keeps cached data fresh from the server-wide event stream. */
 export function useServerEvents(): void {

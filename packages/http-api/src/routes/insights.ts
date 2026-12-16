@@ -147,6 +147,7 @@ export function registerInsightRoutes(app: FastifyInstance, ctx: ServerContext):
     for (const s of await store.sessions.list(req.params.pid)) await agents.stop(req.params.pid, s.id).catch(() => {});
     await closeLiveBrowser(req.params.pid);
     await store.deleteProject(req.params.pid);
+    ctx.memory.any?.forgetAll(req.params.pid);
     return { deleted: true };
   });
 

@@ -7,6 +7,14 @@
 | Status | Proposed |
 | Related | [Scope of work](../01-scope-of-work.md) (sections 5.11, 7 D11, 12 D8), [Target architecture](../02-target-architecture.md) (sections 3.1, 4, 6), [Data model and permissions](../03-data-model-and-permissions.md) (section 2.3), [Workflow 08: Super Admin and support](08-super-admin-and-support.md), [Workflow 03: Desktop sign-in and licensing](03-desktop-sign-in-and-licensing.md) |
 
+> **What was built first (16 Dec 2026, branch `admin-panel`).** Desktop updates for the office server, not the cloud release feed ([OFFICE_SERVER.md](../../OFFICE_SERVER.md)). Deviations from this document:
+> - No electron-updater or publish feed. The server's `GET /api/app/update` offers the latest published release per platform; the app's own updater (`apps/desktop/src/main/updater/`) downloads it with resume and installs it.
+> - Each release is signed with an Ed25519 release key kept on a USB stick (`npm run release:key`, `release:sign`). The app installs only a signed manifest that matches the file and is newer than itself. The Windows installer itself stays unsigned, so SmartScreen still warns on the first install.
+> - The portable .exe and the AppImage are dropped: they can't update themselves. The .deb is packed by `scripts/pack-deb.mjs` and updated through `pkexec` or a shown `sudo apt install` command.
+> - Releases are uploaded and published in the admin panel (optional or required). The office server is deployed with `deploy/office/install.ps1` and `update.ps1`, which keep `npm ci` with dev dependencies (the database scripts run on ts-node) and run the database scripts with `NODE_ENV=development` (they send no mail, and the staging checks are for the running server).
+>
+> The rest of this document still describes the SaaS target.
+
 ## 1. Purpose and scope
 
 This workflow defines how code moves from a developer's branch to customers: branching, CI, environments, infrastructure, database migrations, cloud deployment, desktop releases with auto-update, versioning and compatibility, monitoring, on-call, and backups.

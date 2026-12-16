@@ -2,9 +2,11 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-// The design system tokens live in index.css: the light theme on :root, the dark theme on
-// :root[data-theme="dark"] (see docs/DESIGN_SYSTEM.md).
-const css = readFileSync(join(__dirname, 'index.css'), 'utf8');
+// The design system tokens live in packages/ui/src/tokens.css (shared with the admin panel), which
+// index.css imports: the light theme on :root, the dark theme on :root[data-theme="dark"]
+// (see docs/DESIGN_SYSTEM.md).
+const UI_SRC = join(__dirname, '..', '..', '..', '..', 'packages', 'ui', 'src');
+const css = [readFileSync(join(__dirname, 'index.css'), 'utf8'), readFileSync(join(UI_SRC, 'tokens.css'), 'utf8')].join('\n');
 
 const block = (selector: RegExp) => [...css.matchAll(selector)].map((m) => m[1]!).join('\n');
 const decls = (text: string) => new Map([...text.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map((m) => [m[1]!, m[2]!.trim()]));
@@ -34,7 +36,7 @@ describe('Design system tokens', () => {
   });
 
   it('every var(--…) used by the stylesheet and the components is defined', () => {
-    const sources = [css, ...tsxFiles(__dirname).map((f) => readFileSync(f, 'utf8'))].join('\n');
+    const sources = [css, ...[...tsxFiles(__dirname), ...tsxFiles(UI_SRC)].map((f) => readFileSync(f, 'utf8'))].join('\n');
     // A var() with a fallback (var(--x, …)) may be undefined on purpose.
     const used = new Set([...sources.matchAll(/var\((--[\w-]+)\s*\)/g)].map((m) => m[1]!));
     const missing = [...used].filter((v) => !defined.has(v) && !v.startsWith('--tw-'));

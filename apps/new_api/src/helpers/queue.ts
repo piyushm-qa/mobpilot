@@ -22,6 +22,9 @@ export const queueListEnum = {
 export const queueProcessList = {
   //mailQueueList
   SEND_MAIL: "SEND_MAIL",
+  // Invite or new temporary password: the job carries the user's uuid only; the worker makes the
+  // password, so it never sits in Redis, queue_logs or the dashboard (services/inviteService.ts).
+  SEND_INVITE: "SEND_INVITE",
   //tenantProvisioningQueue
   PROVISION_TENANT: "PROVISION_TENANT",
 };
@@ -33,7 +36,7 @@ const maskEmail = (email?: string): string | null => {
 };
 
 /** Job types whose payload is ids only and may be logged and shown as-is. */
-const LOGGABLE_AS_IS = new Set<string>([queueProcessList.PROVISION_TENANT]);
+const LOGGABLE_AS_IS = new Set<string>([queueProcessList.PROVISION_TENANT, queueProcessList.SEND_INVITE]);
 
 /**
  * What a job may show outside the short-lived job itself: in queue_logs and on the Bull Board

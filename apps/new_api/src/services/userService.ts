@@ -582,6 +582,8 @@ export const deleteUserAccountService = async (
     if (updatedRowsCount === 0) {
       throw createError("Failed to delete user account", "DELETE_FAILED", 500);
     }
+    // A deleted account keeps no session (the app is told ACCOUNT_DELETED at its next refresh).
+    await revokeSessions({ userId: String(userId) }, "account_deleted", transaction);
 
     return {
       id: userId,

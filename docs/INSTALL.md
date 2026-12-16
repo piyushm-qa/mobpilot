@@ -1,18 +1,23 @@
-# MobPilot 4.0: install and first-run guide
+# MobPilot 4.1: install and first-run guide
 
 MobPilot is an AI QA studio for **Android apps** and **websites**. A Claude agent explores your app, asks you questions, and writes manual-QA test cases, bug reports and runnable **Appium (WebdriverIO + TypeScript)** or **Playwright** scripts.
 
 This guide covers everything you need to do after downloading the installer.
 
+From version 4.1, MobPilot opens only after you sign in with the account your admin made for you. You get an email with a temporary password and a link to the download page. After this one install, new versions arrive inside MobPilot.
+
 ---
 
 ## 1. Pick your download
 
-| File | For | Notes |
-|---|---|---|
-| `Mobpilot_v4-Setup-x64.exe` | Windows 10/11 (64-bit) | Recommended. Installs with Start-menu and desktop shortcuts. |
-| `Mobpilot_v4-Portable-x64.exe` | Windows, no install | Runs from any folder or USB stick. |
-| `Mobpilot_v4-amd64.deb` | Ubuntu / Debian (64-bit) | Installs into the app menu. |
+Open the download link from your invite email (`http://<office server>:8790/download`). The page sees whether you are on Windows or Linux and offers that installer at the top; **All downloads** lists every file, with the install steps.
+
+| File | For |
+|---|---|
+| `MobPilot-4.1.0-Setup-x64.exe` | Windows 10/11 (64-bit). Installs with Start-menu and desktop shortcuts. |
+| `MobPilot-4.1.0-amd64.deb` | Ubuntu / Debian (64-bit). Installs into the app menu. |
+
+There is no portable .exe any more: it can't update itself.
 
 ---
 
@@ -20,20 +25,45 @@ This guide covers everything you need to do after downloading the installer.
 
 ### Windows
 
-1. Double-click `Mobpilot_v4-Setup-x64.exe`.
-2. If **"Windows protected your PC"** appears (the build is not code-signed yet), click **More info**, then **Run anyway**.
-3. Choose the install folder, then click **Install**.
-4. Start **MobPilot** from the Start menu or the desktop shortcut.
-
-The portable `.exe` needs no installation: double-click it. Expect the same SmartScreen prompt.
+1. **If an older MobPilot was installed for all users**, remove it first: **Settings → Apps → MobPilot → Uninstall**. Your projects and settings stay. (Not sure? If it was installed to `C:\Program Files\MobPilot`, it was for all users.)
+2. Double-click `MobPilot-4.1.0-Setup-x64.exe`.
+3. If **"Windows protected your PC"** appears (the build is not code-signed yet), click **More info**, then **Run anyway**.
+4. Choose **Only for me**. MobPilot can then install its own updates without asking for an administrator.
+5. Keep the suggested folder and click **Install**.
+6. Start **MobPilot** from the Start menu or the desktop shortcut.
 
 ### Linux (Ubuntu / Debian)
 
 ```bash
-sudo apt install ./Mobpilot_v4-amd64.deb
+sudo apt install ./MobPilot-4.1.0-amd64.deb
 ```
 
-Then open **MobPilot** from the app menu.
+This also upgrades an older MobPilot in place. Then open **MobPilot** from the app menu.
+
+---
+
+## 2a. Sign in
+
+1. MobPilot asks for the **office server address** the first time, if it doesn't know it yet (the installers from the office server have it built in). The download page shows it under **After you install**, for example `http://192.168.1.20:8790`; the invite email doesn't include it.
+2. Sign in with your email and the **temporary password** from the invite email. It works for 7 days.
+3. Choose your own password: at least 8 characters, and not one that is easy to guess. MobPilot opens.
+
+| Good to know | |
+|---|---|
+| **Forgot your password** | **Forgot password** on the sign-in screen emails you a link. Or ask your admin for a new temporary password. |
+| **Working away from the office** | MobPilot checks with the office server every minute. Without it, it keeps working for 7 days, then asks you to connect again. |
+| **Your account** | **Settings → Your account** shows who is signed in, the server, how long MobPilot works offline, and **Change password** and **Sign out**. |
+| **Access turned off** | If your admin turns your access off, MobPilot locks within a minute. Agents stop with their work saved and carry on after access is back. |
+
+---
+
+## 2b. Updates
+
+MobPilot checks for new versions when it starts and every hour, and downloads them in the background. When one is ready, the foot of the sidebar shows **Version X is ready**.
+
+- **Windows:** click **Install and restart**. MobPilot closes, installs and opens again, with your data. If agents or test runs are going, it asks first.
+- **Ubuntu:** click **Install and restart** and type your computer password when asked. If that prompt doesn't appear, MobPilot shows a `sudo apt install …` command to copy into a terminal.
+- A **required** update has to be installed before you can keep working. **Settings → Updates** shows your version, the last check and **Check for updates**.
 
 ---
 
@@ -193,6 +223,10 @@ Uninstalling MobPilot keeps this folder. Delete it manually for a clean reset.
 | No phone in the list | Check that USB debugging is on, try a data cable or another port, then click **Refresh**. On Windows, install the USB driver. |
 | Web project: **"Chromium is not downloaded"** | Click **Install Chromium** in Settings → Environment. |
 | Windows SmartScreen blocks the installer | Click **More info → Run anyway**. The build is not code-signed yet. |
+| **"Can't reach the MobPilot server"** at sign-in | Check that you're on the office network and the address is right (**Change** next to the office server). The server PC has to be on. |
+| **"Your temporary password has expired"** | Ask your admin to send a new one, or use **Forgot password**. |
+| Update says **"The update didn't finish"** | Click **Try again**. On Windows, if MobPilot was installed for all users, uninstall it and install the latest version **Only for me** (section 2). |
+| Two MobPilots in the Start menu | An old copy installed for all users is still there. Uninstall the one in `C:\Program Files\MobPilot`. |
 | Linux: MobPilot closes at start, the terminal says **"chrome-sandbox … is not configured correctly"** | The first 4.0.0 `.deb` set this up wrong on Ubuntu 23.10 and newer. Install the current `.deb` (version 4.0.0-1) again, or run `sudo chown root:root /opt/MobPilot/chrome-sandbox && sudo chmod 4755 /opt/MobPilot/chrome-sandbox`. Don't start MobPilot with `--no-sandbox`. |
 | **"Description is too long"** | The limit is 100,000 characters. Upload long SOW / PRD files under **Documents** instead. |
 

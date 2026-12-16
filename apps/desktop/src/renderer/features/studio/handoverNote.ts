@@ -19,6 +19,8 @@ export function handoverNote(m: MoveView): string {
   if (m.pending) return `Moving to ${sideName(m.to)}. ${modelName(m.from)} writes its hand-over note first.`;
   const moved = m.why === 'too-long'
     ? `The conversation no longer fit ${modelName(m.to)}'s context window, so it carries on in a new one`
+    : m.why === 'gone'
+      ? `${HARNESS_NAME[m.to.harness]} no longer had this conversation, so it carries on in a new one from MobPilot's record`
     : m.why === 'limit'
       ? `${sideName(m.from)} could not go on, so this conversation moved to ${sideName(m.to)}`
       : `Moved from ${sideName(m.from)} to ${sideName(m.to)}`;

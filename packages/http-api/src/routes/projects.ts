@@ -123,6 +123,8 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ServerContext):
     await closeLiveBrowser(req.params.id);
     forgetPortals(req.params.id);
     await store.deleteProject(req.params.id);
+    // Its memories, session notes and sessions' text go with it, for good. Rules for all projects stay.
+    ctx.memory.any?.forgetAll(req.params.id);
     return { deleted: true };
   });
 

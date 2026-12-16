@@ -14,11 +14,16 @@ import { seedUsers } from "./userSeeder";
 export const runPublicSeeders = async (): Promise<Record<string, SeedResult>> =>
   db.sequelize.transaction(async (transaction: any) => {
     const opts = { transaction };
+    const modules = await seedModules(opts);
+    const before = new Set<string>((await db.Permission.findAll({ attributes: ["key"], transaction })).map((p: any) => p.get("key")));
+    const permissions = await seedPermissions(opts);
+    const after: string[] = (await db.Permission.findAll({ attributes: ["key"], transaction })).map((p: any) => p.get("key"));
+    const created = new Set(after.filter((k) => !before.has(k)));
     return {
-      modules: await seedModules(opts),
-      permissions: await seedPermissions(opts),
+      modules,
+      permissions,
       roles: await seedRoles(opts),
-      role_permissions: await seedRolePermissions(opts),
+      role_permissions: await seedRolePermissions(opts, created),
       demo_users: await seedUsers(opts),
     };
   });

@@ -287,6 +287,31 @@ describe('Codex agents', () => {
     expect(events.find((e) => e.kind === 'text')).toMatchObject({ text: 'Checkout has four steps.' });
   });
 
+  it("carries a conversation on from MobPilot's own record when Codex no longer has it", async () => {
+    await putSettings({ agents: { chat: codexChoice() } });
+    const pid = await project();
+    const s = (await startSession(pid)).body;
+    const agent = codexAgents()[0]!;
+    await agent.waitFor('turn/start');
+    agent.emit('item/completed', { ...T, item: { type: 'agentMessage', id: 'm1', text: 'The cart badge counts items.' } });
+    endTurn(agent);
+    await waitFor(statusIs(pid, s.id, 'done'));
+    await stop(pid, s.id);
+    await waitFor(statusIs(pid, s.id, 'stopped'));
+
+    // Codex's history was cleared: it can't open the thread any more.
+    codex = fakeCodex({ answers: { 'thread/resume': () => new Error('no rollout found for thread id thr-1') } });
+    expect((await send(pid, s.id, 'Now remove items')).status).toBe(200);
+    await waitFor(() => codexAgents().some((p) => p.count('thread/start') > 0));
+    const fresh = codexAgents().find((p) => p.count('thread/start') > 0)!;
+    const text = ((await fresh.waitFor('turn/start'))['input'] as { text: string }[])[0]!.text;
+    expect(text).toContain('Now remove items');
+    expect(text).toContain('The cart badge counts items.');
+    const { events } = await sessionOf(pid, s.id);
+    expect(events.some((e) => e.kind === 'handover' && e.why === 'gone' && !e.pending)).toBe(true);
+    expect(events.some((e) => e.kind === 'error')).toBe(false);
+  });
+
   it("switches a Codex conversation's model from its next turn, in the same process", async () => {
     await putSettings({ agents: { chat: codexChoice() } });
     const pid = await project();

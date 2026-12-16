@@ -84,11 +84,15 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 
 export const expectUser = (u: any) => {
   expect(Object.keys(u).sort()).toEqual(
-    ["created_at", "email", "email_verified", "first_name", "last_name", "last_organization_uuid", "name", "time_zone", "uuid"].sort()
+    [
+      "created_at", "email", "email_verified", "first_name", "last_name", "last_organization_uuid", "must_change_password", "name",
+      "time_zone", "uuid",
+    ].sort()
   );
   expect(u.uuid).toMatch(UUID);
   expect(typeof u.email).toBe("string");
   expect(typeof u.email_verified).toBe("boolean");
+  expect(typeof u.must_change_password).toBe("boolean");
   expect(u.created_at).toMatch(ISO);
   expect(u.last_organization_uuid === null || UUID.test(u.last_organization_uuid)).toBe(true);
   return u;
@@ -107,8 +111,11 @@ export const expectOrganization = (o: any) => {
   return o;
 };
 
-export const expectSession = (d: any, withRefresh: boolean) => {
-  const keys = ["access_token", "expires_in", "token_type", "user", ...(withRefresh ? ["refresh_token"] : [])].sort();
+/** withPermit: the desktop client also gets the signed permit (null without a permit key). */
+export const expectSession = (d: any, withRefresh: boolean, withPermit = false) => {
+  const keys = [
+    "access_token", "expires_in", "token_type", "user", ...(withRefresh ? ["refresh_token"] : []), ...(withPermit ? ["permit"] : []),
+  ].sort();
   expect(Object.keys(d).sort()).toEqual(keys);
   expect(d.token_type).toBe("Bearer");
   expect(d.expires_in).toBe(900);

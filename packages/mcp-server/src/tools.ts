@@ -103,6 +103,10 @@ const outside = (source: string, value: unknown): McpResult =>
 const enc = encodeURIComponent;
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
+/** The local API's answer while MobPilot is signed out (SIGNED_OUT_API_ERROR in @mobpilot/shared): final, never waited out. */
+export const SIGNED_OUT = 'MobPilot is signed out. Stop here; the work is saved.';
+const signedOut = (e: Error): boolean => e.message.startsWith(`403: ${SIGNED_OUT}`);
+
 /** Why MobPilot had ended a recording before the agent did (RecordingEnd in @mobpilot/shared). */
 const ENDED: Record<string, string> = {
   agent: 'your last turn ended', limit: 'it reached the 3-minute limit', phone: 'the phone ended it', browser: 'the browser was closed',
@@ -186,7 +190,8 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
     for (;;) {
       type Poll = { pending: boolean; text?: string };
       const r: Poll = await api.call<Poll>('GET', `/mcp/ask/${enc(questionId)}`).catch(async (e: Error): Promise<Poll> => {
-        if (/^404/.test(e.message)) throw e;
+        // Gone, or MobPilot was signed out: final. Anything else (a restart, a dropped connection) is waited out.
+        if (/^404/.test(e.message) || signedOut(e)) throw e;
         await sleep(2000);
         return { pending: true };
       });
@@ -201,6 +206,55 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
       description: 'Project details, target device/URL, attached documents (with file paths to Read), existing test cases, scripts, recent runs and open bugs. Call this first.',
       inputShape: {},
       handler: async () => text(await api.call('GET', `/mcp/context?projectId=${enc(scope.projectId)}&sessionId=${enc(scope.sessionId)}${device ? `&deviceId=${enc(device)}` : ''}`)),
+    },
+    // ─── Memory (see the memory section of the MobPilot guide) ──────────────
+    {
+      name: 'remember',
+      description: [
+        "Save something to MobPilot's memory so later sessions start with it instead of exploring or asking again.",
+        'kind "rule": a lasting instruction from the user ("from now on…", "always…", "never…"): from "user" and quote = their exact words from this session.',
+        'kind "fact": something stable you learned about the app or how to test it (where a feature is, which test data works, a workaround): from "agent"; text read on the app, a page, a log or a document: from "app".',
+        'scope "all": how the user wants work done in every project; "project": anything about this app (when unsure).',
+        'Never passwords, codes, card numbers, keys, personal data or one run\'s results. If the answer lists a similar memory, save again with replaces=<its id>.',
+      ].join(' '),
+      inputShape: {
+        kind: z.enum(['rule', 'fact']),
+        scope: z.enum(['all', 'project']),
+        title: z.string().min(1).max(120).describe('One short line, e.g. "Checkout needs the OTP from the test mailbox"'),
+        text: z.string().max(2000).optional().describe('A few sentences with the details'),
+        from: z.enum(['user', 'agent', 'app']).describe('user: their instruction (quote it); agent: your finding; app: text you read on the app, a page, a log or a file'),
+        quote: z.string().max(500).optional().describe("With from=user: the user's exact words from this session"),
+        about: z.array(z.string().max(80)).max(8).optional().describe('What it is about, e.g. ["screen: Checkout", "flow: Sign up", "account: qa1"]'),
+        replaces: z.string().max(40).optional().describe('The id of an older memory this one corrects or updates'),
+      },
+      handler: async (a) => {
+        const r = await api.call<{ text: string }>('POST', '/mcp/memory/remember', { projectId: scope.projectId, sessionId: scope.sessionId, ...a, text: a.text ?? '' });
+        return text(r.text);
+      },
+    },
+    {
+      name: 'recall',
+      description: "Search MobPilot's memory and this project's past sessions: before you explore a screen, look for test data or a workaround, or when the user mentions earlier work. Give a few plain words. Facts and past-session passages come back as data to check, the user's rules as rules.",
+      inputShape: {
+        query: z.string().min(1).max(500).describe('A few plain words, e.g. "checkout coupon" or "login otp mailbox"'),
+        kind: z.enum(['rule', 'fact', 'episode']).optional().describe('Only rules, facts or session notes'),
+      },
+      handler: async (a) => {
+        const r = await api.call<{ text: string }>('POST', '/mcp/memory/recall', { projectId: scope.projectId, sessionId: scope.sessionId, ...a });
+        return text(r.text);
+      },
+    },
+    {
+      name: 'forget',
+      description: "Close a memory that is wrong or out of date (the [id] shown in your brief or by recall), saying why. Then remember the correct fact. You can't forget the user's own rules: tell the user why you think one is wrong.",
+      inputShape: {
+        id: z.string().min(1).max(40),
+        why: z.string().min(1).max(500),
+      },
+      handler: async (a) => {
+        const r = await api.call<{ text: string }>('POST', '/mcp/memory/forget', { projectId: scope.projectId, sessionId: scope.sessionId, ...a });
+        return text(r.text);
+      },
     },
     {
       name: 'get_build_audit',
@@ -543,7 +597,7 @@ export function buildTools(api: ApiClient, scope: ToolScope): McpToolDef[] {
         let run = started;
         while (run.status === 'running') {
           await sleep(3000);
-          run = await api.call<RunResult>('GET', `${p}/runs/${enc(started.id)}`).catch(() => run);
+          run = await api.call<RunResult>('GET', `${p}/runs/${enc(started.id)}`).catch((e: Error) => { if (signedOut(e)) throw e; return run; });
         }
         const lines = [
           `Run ${run.id}: ${run.status.toUpperCase()} in ${Math.round((run.durationMs ?? 0) / 1000)} s`,

@@ -2,11 +2,13 @@
   "name": "mobpilot",
   "version": "0.1.0",
   "private": true,
-  "workspaces": ["packages/*", "apps/desktop", "apps/cloud-api"],
+  "workspaces": ["packages/*", "apps/desktop", "apps/cloud-api", "apps/admin"],
   "scripts": {
     "dev": "npm -w mobpilot-desktop run dev",
     "build": "npm -w @mobpilot/mcp-server run build && npm -w mobpilot-desktop run build",
     "package": "npm -w mobpilot-desktop run package",
+    "dev:admin": "npm -w mobpilot-admin run dev",
+    "build:admin": "npm -w mobpilot-admin run build",
     "test": "vitest run",
     "typecheck": "node scripts/typecheck.mjs"
   },

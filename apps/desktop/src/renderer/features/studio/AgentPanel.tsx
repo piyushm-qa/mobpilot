@@ -41,6 +41,12 @@ export function AgentPanel({ project, session }: { project: Project; session?: S
   const sessions = useSessions(project.id);
   const [creating, setCreating] = useState(false);
   const showNew = creating || !sessionId;
+  // The session reopened from last time was deleted since: the new-session form instead of an error.
+  const restored = session ? null : app.restoredSessionId;
+  useEffect(() => {
+    if (!restored || app.sessionId !== restored || !sessions.data) return;
+    if (!sessions.data.some((s) => s.id === restored)) app.setSession(null);
+  }, [restored, app.sessionId, sessions.data]);
 
   return (
     <div className="grid h-full min-h-0 grid-cols-[220px_1fr]">

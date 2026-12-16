@@ -149,6 +149,21 @@ export const tooLong = (said: string): boolean => /^\s*prompt is too long\b/i.te
 const count0 = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined);
 
 /**
+ * Why a turn failed before it began. Claude Code 2.1.335 gives no "result" text then, only "errors" (such as "No
+ * conversation found with session ID: …") and a startup_failure_reason. A resume whose conversation is gone always
+ * says so in these words, which is what MobPilot looks for to carry the session on from its own record.
+ */
+const failedStart = (parsed: Obj): string | undefined => {
+  if (parsed['is_error'] !== true) return undefined;
+  const errors = Array.isArray(parsed['errors']) ? parsed['errors'].filter((e): e is string => typeof e === 'string' && e.trim() !== '') : [];
+  const said = errors.join('\n');
+  if (parsed['startup_failure_reason'] === 'resume_target_not_found' && !/no conversation found/i.test(said)) {
+    return `No conversation found to carry on.${said ? ` ${said}` : ''}`;
+  }
+  return said || undefined;
+};
+
+/**
  * Parses one NDJSON line from `claude -p --output-format stream-json
  * --include-partial-messages` into MobPilot AgentEvents.
  */
@@ -281,7 +296,7 @@ export function parseAgentEvent(line: string): AgentEvent[] {
 
     case 'result': {
       const tokens = turnTokens(parsed['usage']);
-      const said = String(parsed['result'] ?? '');
+      const said = String(parsed['result'] ?? failedStart(parsed) ?? '');
       // The turn failed on the account itself (a key's limits have no rate_limit_event; neither do older CLIs).
       const ended = parsed['is_error'] === true ? accountEnded(said) : undefined;
       const processTokens = modelTokens(parsed['modelUsage']);
@@ -290,7 +305,7 @@ export function parseAgentEvent(line: string): AgentEvent[] {
         kind: 'result',
         isError: Boolean(parsed['is_error']),
         ...(parsed['is_error'] === true && tooLong(said) ? { tooLong: true as const } : {}),
-        summary: String(parsed['result'] ?? parsed['subtype'] ?? ''),
+        summary: String(parsed['result'] ?? failedStart(parsed) ?? parsed['subtype'] ?? ''),
         costUsd: typeof parsed['total_cost_usd'] === 'number' ? parsed['total_cost_usd'] : undefined,
         durationMs: typeof parsed['duration_ms'] === 'number' ? parsed['duration_ms'] : undefined,
         ...(tokens ? { tokens } : {}),

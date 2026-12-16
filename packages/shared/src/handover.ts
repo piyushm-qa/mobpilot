@@ -51,7 +51,8 @@ export interface HandoverWork {
   scripts: { name: string }[];
 }
 
-export type HandoverWhy = 'chosen' | 'limit' | 'too-long';
+/** `gone`: the program no longer had the conversation (its transcript was deleted), so it starts again from MobPilot's record. */
+export type HandoverWhy = 'chosen' | 'limit' | 'too-long' | 'gone';
 
 const oneLine = (s: string, max: number): string => {
   const flat = s.replace(/\s+/g, ' ').trim();
@@ -156,6 +157,7 @@ const WHY: Record<HandoverWhy, string> = {
   chosen: 'The user moved it to you.',
   limit: 'It could not go on there: its account reached a usage limit, or its sign-in stopped working.',
   'too-long': "The conversation grew too long for that model's context window, even after it was shrunk.",
+  gone: "That program no longer had the conversation (its saved copy was deleted), so it carries on from MobPilot's own record of it.",
 };
 
 /**

@@ -14,6 +14,8 @@ import { registerAgentRoutes } from './routes/agent';
 import { registerAuditRoutes } from './routes/audits';
 import { registerDeviceRoutes } from './routes/devices';
 import { registerInsightRoutes } from './routes/insights';
+import { registerMemoryRoutes } from './routes/memory';
+import { MemoryService } from './services/memory';
 import { registerIosRoutes } from './routes/ios';
 import { registerMirrorRoutes } from './routes/mirror';
 import { registerProjectRoutes } from './routes/projects';
@@ -44,7 +46,7 @@ import { HttpError, statusFor } from './util';
 import { loggerOptions } from './logging';
 import { makeHostPathCheck } from './security/host-paths';
 import { makeSafeFetch } from './security/outbound';
-import { redactSecrets, type BugRegion } from '@mobpilot/shared';
+import { SIGNED_OUT_API_ERROR, redactSecrets, type BugRegion } from '@mobpilot/shared';
 import { timingSafeEqual } from 'node:crypto';
 
 export interface ServerOptions {
@@ -86,6 +88,11 @@ export interface ServerOptions {
   annotator?: (png: Buffer, regions: BugRegion[]) => Promise<Buffer>;
   /** The orchestrator's clock for its stuck and waiting checks (tests move it on). */
   clock?: () => number;
+  /**
+   * The desktop app's sign-in. While it says closed, every call but the health check is refused with 403
+   * `signed_out`, and no agent starts, not even one waiting in the queue. Omitted: always open.
+   */
+  access?: { isOpen: () => boolean };
 }
 
 /** Constant-time token check (a plain !== leaks how many leading characters matched). */
@@ -101,6 +108,15 @@ const LOCAL_ORIGIN = /^(https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?|file:\/\/|nul
 export interface MobPilotServer {
   app: FastifyInstance;
   ctx: ServerContext;
+  /**
+   * After signing out: stops every agent (saved as stopped, so a message carries it on later), cancels the
+   * scripts, saves the recordings and ends the live streams. The server keeps running.
+   */
+  suspend: () => Promise<void>;
+  /** True while an agent, a script or a recording is running. */
+  busy: () => boolean;
+  /** What is running now, for the warning before signing out or installing an update. */
+  activity: () => { agents: number; runs: number; recordings: number };
 }
 
 /** Builds the MobPilot HTTP API (does not listen). */
@@ -196,10 +212,26 @@ export async function createServer(opts: ServerOptions): Promise<MobPilotServer>
   });
   // A recording never outlives the agent that started it.
   agents.setIdleHook((sessionId) => recordings.sessionEnded(sessionId));
+  // Memory for agents (Settings → Memory). It never stores MobPilot's own token or the keys kept in Settings.
+  let memoryOn = s0.memoryOff !== true;
+  const keys: string[] = [];
+  const loadKeys = async (): Promise<void> => {
+    const found = await Promise.all((['clickupToken', 'jiraToken', 'groqApiKey'] as const).map((n) => settings.secret(n).catch(() => undefined)));
+    keys.splice(0, keys.length, ...found.filter((k): k is string => !!k));
+  };
+  await loadKeys();
+  settings.onChange((s) => { memoryOn = s.memoryOff !== true; void loadKeys(); });
+  const memory = new MemoryService(store, join(opts.workspaceRoot, 'memory', 'memory.db'), {
+    secrets: () => [opts.token, ...keys],
+    enabled: () => memoryOn,
+    log: (message, err) => app.log.warn({ err: err instanceof Error ? err.message : err }, message),
+  }).open();
+  agents.setMemory(memory);
   // Settings → Agent shows how many agents run on each account.
   accounts.setRunning(() => agents.runningByAccount());
   // Every agent goes through the orchestrator: limits, one agent per phone or portal, problems, the tree.
   const orchestrator = new Orchestrator(store, settings, bus, { now: opts.clock });
+  if (opts.access) orchestrator.setOpen(opts.access.isOpen);
   orchestrator.attach(agents);
   // The tree shows each agent's account by name.
   orchestrator.setAccountNames((id) => accounts.nameNow(id));
@@ -211,7 +243,7 @@ export async function createServer(opts: ServerOptions): Promise<MobPilotServer>
 
   // `teams` needs the context itself, so it is added right after.
   const ctx = {
-    engine, store, bus, live, recordings, audits, settings, runtime, appium, runs, agents, harnesses, accounts, agentDir, orchestrator, webhooks,
+    engine, store, bus, live, recordings, audits, settings, runtime, appium, runs, agents, harnesses, accounts, agentDir, orchestrator, webhooks, memory,
     checkHostPath: makeHostPathCheck(opts.workspaceRoot, opts.isUserChosenPath),
     safeFetch,
     pdf: opts.pdf,
@@ -252,6 +284,8 @@ export async function createServer(opts: ServerOptions): Promise<MobPilotServer>
     if (!tokenMatches(header, opts.token) && !tokenMatches(query, opts.token)) {
       return reply.status(401).send({ error: 'missing or invalid MobPilot token' });
     }
+    // Signed out or locked: nothing works, for the window and the agents alike.
+    if (opts.access && !opts.access.isOpen()) return reply.status(403).send({ error: SIGNED_OUT_API_ERROR, code: 'signed_out' });
   });
 
   app.setErrorHandler((err, req, reply) => {
@@ -290,6 +324,7 @@ export async function createServer(opts: ServerOptions): Promise<MobPilotServer>
   registerAuditRoutes(app, ctx);
   registerSpeechRoutes(app, speechTranscriber(localTranscriber(runtime.runtimeDir), groqTranscriber(() => ctx.settings.secret('groqApiKey'), safeFetch)));
   registerInsightRoutes(app, ctx);
+  registerMemoryRoutes(app, ctx);
 
   // Server-wide event stream (devices, runs, bugs) for live UI updates.
   app.get('/api/v1/events', (req, reply) => {
@@ -345,9 +380,19 @@ export async function createServer(opts: ServerOptions): Promise<MobPilotServer>
     appium.stop();
     await engine.releaseAllAgentDevice().catch(() => undefined);
     await closeAllLiveBrowsers();
+    await memory.close();
   });
 
-  return { app, ctx };
+  const suspend = async (): Promise<void> => {
+    await agents.stopEvery();
+    runs.cancelAll();
+    await recordings.saveAll('signed_out');
+    closeSseStreams(app.server);
+  };
+  const activity = () => ({ agents: agents.liveCount, runs: runs.runningCount, recordings: recordings.activeCount });
+  const busy = (): boolean => { const a = activity(); return a.agents + a.runs + a.recordings > 0; };
+
+  return { app, ctx, suspend, busy, activity };
 }
 
 /** Builds the server and binds it to 127.0.0.1:<port> (0 = random free port). */

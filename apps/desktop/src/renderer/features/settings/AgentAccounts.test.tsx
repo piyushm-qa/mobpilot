@@ -328,7 +328,7 @@ describe('Settings → Agent → Add account: ChatGPT', () => {
     expect(dialog.textContent).toContain('Add a Codex account');
     expect(within(dialog).getByRole('tab', { name: 'ChatGPT' }).getAttribute('aria-selected')).toBe('true');
     // Field adds "(optional)" by itself: said once.
-    expect(within(dialog).getByText('Name').textContent).toBe('Name(optional)');
+    expect(within(dialog).getByText('Name').parentElement?.textContent).toBe('Name(optional)');
     fireEvent.change(within(dialog).getByRole('textbox', { name: /^Name/ }), { target: { value: ' Work ' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Get a sign-in code' }));
 
@@ -529,7 +529,7 @@ describe('Settings → Agent → Add account: a key', () => {
     const dialog = screen.getByRole('dialog');
     fireEvent.click(within(dialog).getByRole('tab', { name: 'API key' }));
     // The key is required, and hidden as it is typed.
-    expect(within(dialog).getByText('OpenAI API key').textContent).toBe('OpenAI API key*');
+    expect(within(dialog).getByText('OpenAI API key').parentElement?.textContent).toBe('OpenAI API key*');
     const input = within(dialog).getByPlaceholderText('sk-…') as HTMLInputElement;
     expect(input.type).toBe('password');
     const add = within(dialog).getByRole('button', { name: 'Add key' }) as HTMLButtonElement;

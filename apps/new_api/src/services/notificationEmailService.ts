@@ -36,7 +36,7 @@ export interface NotificationMail {
   to: string;
   subject: string;
   template: "index";
-  context: { title: string; subject: string; message: string; buttonText: string; buttonLink: string };
+  context: { title: string; subject: string; message: string; buttonText: string; buttonLink: string; illustration: "bell" };
 }
 
 const SUBJECT_MAX = 120;
@@ -79,6 +79,7 @@ export const projectMemberAddedMail = (input: ProjectMemberAddedInput): Notifica
       message: `${oneLine(input.addedByName)} added you to ${project} in ${oneLine(input.organizationName)} as ${oneLine(input.roleName)}. Open the project to see its test cases, runs and bugs.`,
       buttonText: "Open project",
       buttonLink: safeLink(input.projectUrl),
+      illustration: "bell",
     },
   };
 };
@@ -99,6 +100,7 @@ export const bugAssignedMail = (input: BugAssignedInput): NotificationMail => {
       message: `${oneLine(input.assignedByName)} assigned ${key} "${title}" in ${oneLine(input.projectName)} to you.${severity ? ` Severity: ${severity}.` : ""} Open the bug to see its steps, screenshots and video.`,
       buttonText: "Open bug",
       buttonLink: safeLink(input.bugUrl),
+      illustration: "bell",
     },
   };
 };

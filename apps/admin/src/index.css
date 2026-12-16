@@ -1,0 +1,18 @@
+@import "tailwindcss";
+@import "@mobpilot/ui/fonts/manrope.css";
+@import "@mobpilot/ui/tokens.css";
+@import "@mobpilot/ui/base.css";
+/* The shared components' classes live in packages/ui. */
+@source "../../../packages/ui/src";
+
+html, body, #root { min-height: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  -webkit-font-smoothing: antialiased;
+}
