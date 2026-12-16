@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Download · MobPilot</title>
+<meta name="description" content="Download the MobPilot desktop app for Windows 10 or 11 and Linux, install it, then sign in with your MobPilot account.">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="index, follow">
+<!-- Public address of this page. Change the domain in the canonical and og: tags when the production domain is set. -->
+<link rel="canonical" href="https://mobpilot-website.vercel.app/download">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="MobPilot">
+<meta property="og:title" content="Download · MobPilot">
+<meta property="og:description" content="Download the MobPilot desktop app for Windows 10 or 11 and Linux, install it, then sign in with your MobPilot account.">
+<meta property="og:url" content="https://mobpilot-website.vercel.app/download">
+<meta property="og:image" content="https://mobpilot-website.vercel.app/assets/og-mobpilot.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="MobPilot. Your whole QA team. One workspace.">
+<meta name="twitter:card" content="summary_large_image">
+<!-- Cloud API base URL. Change per environment. The CSP connect-src below must list the same origin.
+     The page asks it for the installers only when this is an https address (see assets/download.js). -->
+<meta name="mobpilot-api" content="http://localhost:8787">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src http://localhost:8787; form-action 'none'; base-uri 'none'; object-src 'none'">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 242 264' width='242' height='264'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='264' gradientUnits='userSpaceOnUse'%3E%3Cstop offset='0' stop-color='%23A156FF'/%3E%3Cstop offset='.485' stop-color='%235000B1'/%3E%3Cstop offset='1' stop-color='%2322004B'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath fill='url(%23g)' d='M136.75 4.22L226.25 55.89A31.5 31.5 0 0 1 242 83.17L242 180.83A31.5 31.5 0 0 1 226.25 208.11L136.75 259.78A31.5 31.5 0 0 1 105.25 259.78L15.75 208.11A31.5 31.5 0 0 1 0 180.83L0 83.17A31.5 31.5 0 0 1 15.75 55.89L105.25 4.22A31.5 31.5 0 0 1 136.75 4.22Z'/%3E%3Cpath fill='%23FFFFFF' d='M18.5 76L121 135.18L223.5 76L223.5 196.5L176.75 223.49L176.75 150L121 182.19L65.25 150L65.25 223.49L18.5 196.5Z'/%3E%3C/svg%3E">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="assets/auth.css">
+<link rel="stylesheet" href="assets/download.css">
+<script src="assets/download.js" defer></script>
+</head>
+<body data-page="download">
+<svg class="sprite" width="0" height="0" aria-hidden="true">
+  <defs>
+    <linearGradient id="mpg" x1="0" y1="0" x2="0" y2="264" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#a156ff"/><stop offset=".485" stop-color="#5000b1"/><stop offset="1" stop-color="#22004b"/></linearGradient>
+    <symbol id="logo" viewBox="-11 0 264 264"><path fill="url(#mpg)" d="M136.75 4.22L226.25 55.89A31.5 31.5 0 0 1 242 83.17L242 180.83A31.5 31.5 0 0 1 226.25 208.11L136.75 259.78A31.5 31.5 0 0 1 105.25 259.78L15.75 208.11A31.5 31.5 0 0 1 0 180.83L0 83.17A31.5 31.5 0 0 1 15.75 55.89L105.25 4.22A31.5 31.5 0 0 1 136.75 4.22Z"/><path fill="#fff" d="M18.5 76L121 135.18L223.5 76L223.5 196.5L176.75 223.49L176.75 150L121 182.19L65.25 150L65.25 223.49L18.5 196.5Z"/></symbol><symbol id="wordmark" viewBox="52.3333 0 137 44"><path transform="translate(52.3333)" d="M2.242 34v-23.039h3.899l7.617 15.297 7.617-15.297h3.906v23.039h-4.062v-13.758l-6.688 13.758h-1.539l-6.687-13.758v13.758zM36.736 34.477q-2.61 0-4.578-1.164-1.969-1.172-3.063-3.227-1.094-2.055-1.094-4.727 0-2.703 1.117-4.757 1.125-2.055 3.086-3.204 1.969-1.156 4.532-1.156 2.609 0 4.586 1.172 1.976 1.164 3.078 3.219 1.101 2.055 1.101 4.726 0 2.688-1.109 4.743-1.109 2.054-3.086 3.218-1.977 1.157-4.57 1.157zM36.736 30.414q2.093 0 3.125-1.414 1.039-1.414 1.039-3.641 0-2.304-1.055-3.679-1.047-1.375-3.109-1.375-1.422 0-2.336 .64-.914 .641-1.352 1.782-.437 1.132-.437 2.632 0 2.321 1.047 3.688 1.046 1.367 3.078 1.367zM56.703 34.477q-2.578 0-4.305-1.196-1.726-1.203-2.601-3.265-.868-2.063-.868-4.657 0-2.593 .86-4.656 .867-2.062 2.547-3.258 1.679-1.203 4.14-1.203 2.485 0 4.321 1.188 1.843 1.179 2.859 3.234 1.016 2.055 1.016 4.695 0 2.594-1 4.657-1 2.062-2.797 3.265-1.789 1.196-4.172 1.196zM48.195 34v-23.039h4.383v11.195h-.547v11.844zM56 30.609q1.406 0 2.304-.703 .899-.703 1.329-1.898 .429-1.195 .429-2.649 0-1.437-.445-2.625-.445-1.195-1.383-1.906-.937-.719-2.391-.719-1.367 0-2.21 .657-.836 .656-1.219 1.843-.383 1.18-.383 2.75 0 1.571 .383 2.758 .383 1.18 1.258 1.836 .875 .656 2.328 .656z" fill="#17132e"/><path transform="translate(118.3333)" d="M2.242 34v-23.039h9.727q.336 0 .898 .023 .571 .024 1.024 .102 2.062 .32 3.382 1.359 1.321 1.039 1.946 2.618 .625 1.578 .625 3.515 0 1.938-.633 3.516-.633 1.57-1.953 2.609-1.32 1.039-3.367 1.36-.453 .062-1.032 .101-.57 .031-.89 .031h-5.375v7.805zM6.594 22.125h5.179q.336 0 .735-.031 .406-.031 .742-.125 .875-.242 1.352-.805 .484-.57 .664-1.266 .187-.695 .187-1.32 0-.625-.187-1.32-.18-.695-.664-1.266-.477-.57-1.352-.804-.336-.102-.742-.133-.399-.032-.735-.032h-5.179zM22.563 14.32v-3.843h4.351v3.843zM22.563 34v-17.281h4.351v17.281zM31.235 34v-23.523h4.351v23.523zM47.36 34.477q-2.61 0-4.578-1.164-1.969-1.172-3.063-3.227-1.094-2.055-1.094-4.727 0-2.703 1.118-4.757 1.125-2.055 3.085-3.204 1.969-1.156 4.532-1.156 2.609 0 4.586 1.172 1.976 1.164 3.078 3.219 1.101 2.055 1.101 4.726 0 2.688-1.109 4.743-1.109 2.054-3.086 3.218-1.977 1.157-4.57 1.157zM47.36 30.414q2.093 0 3.125-1.414 1.039-1.414 1.039-3.641 0-2.304-1.055-3.679-1.047-1.375-3.109-1.375-1.422 0-2.336 .64-.914 .641-1.352 1.782-.437 1.132-.437 2.632 0 2.321 1.047 3.688 1.046 1.367 3.078 1.367zM69.217 34q-1.796 .336-3.515 .297-1.719-.039-3.07-.609-1.352-.571-2.055-1.829-.641-1.187-.672-2.406-.031-1.226-.031-2.781v-14.75h4.351v14.492q0 1.008 .024 1.82 .023 .805 .328 1.289 .578 .907 1.836 .993 1.265 .078 2.804-.133zM56.928 20.078v-3.359h12.289v3.359z" fill="#6a00f4"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></g></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></g></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></g></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></g></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8M12 17v4"/></g></symbol>
+    <symbol id="i-windows" viewBox="0 0 24 24"><path fill="currentColor" d="M3 3h8.4v8.4H3zM12.6 3H21v8.4h-8.4zM3 12.6h8.4V21H3zM12.6 12.6H21V21h-8.4z"/></symbol>
+    <symbol id="i-linux" viewBox="0 0 24 24"><g fill="currentColor"><ellipse cx="12" cy="11.8" rx="7.4" ry="10"/><ellipse cx="12" cy="15.6" rx="4.8" ry="5.9" fill="#fff"/><circle cx="9.9" cy="6.6" r="1.6" fill="#fff"/><circle cx="14.1" cy="6.6" r="1.6" fill="#fff"/><circle cx="10.2" cy="6.9" r=".75"/><circle cx="13.8" cy="6.9" r=".75"/><ellipse cx="12" cy="9.3" rx="2.1" ry="1.1" fill="#f79009"/><ellipse cx="8.4" cy="21.9" rx="3" ry="1.4" fill="#f79009"/><ellipse cx="15.6" cy="21.9" rx="3" ry="1.4" fill="#f79009"/></g></symbol>
+  </defs>
+</svg>
+<main class="shell single dl dl-x">
+  <!-- 1. The download for this computer -->
+  <section class="panel dl-hero" aria-labelledby="page-title">
+    <div class="doc-top">
+      <a class="back-link" href="index.html"><svg aria-hidden="true"><use href="#i-back"/></svg><span class="back-label">Back to home</span></a>
+      <a class="brand" href="index.html" aria-label="MobPilot home"><svg aria-hidden="true"><use href="#logo"/></svg><svg class="wordmark" aria-hidden="true" viewBox="0 0 137 44"><use href="#wordmark"/></svg></a>
+    </div>
+    <div class="dl-head">
+      <h1 id="page-title">Download MobPilot</h1>
+      <p>Install the desktop app on the computer you test from, then sign in with your MobPilot account.</p>
+    </div>
+    <div class="dl-stage-wrap">
+      <div class="dl-stage" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="dl-card" id="offer">
+        <div class="dl-offer-head">
+          <span class="dl-os lg"><svg aria-hidden="true"><use id="offer-icon" href="#i-monitor"/></svg></span>
+          <div>
+            <h2 id="offer-title">MobPilot for Windows and Linux</h2>
+            <p class="dl-facts" id="offer-facts"><span>Windows 10 or 11 ·</span> <span>Linux (.deb)</span></p>
+          </div>
+        </div>
+        <a class="btn btn-primary dl-get" id="offer-get" hidden><svg aria-hidden="true"><use href="#i-download"/></svg><span id="offer-get-label">Download</span></a>
+        <p class="dl-note" id="offer-note" aria-live="polite">Use the download link in your MobPilot invite email. Can't find it? Ask your MobPilot admin.</p>
+        <button class="btn btn-quiet dl-retry" type="button" id="offer-retry" hidden>Try again</button>
+        <p class="dl-more"><a href="#install" id="offer-more">See how to install</a></p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. How to install, per platform -->
+  <section class="panel dl-section" id="install" aria-labelledby="install-title">
+    <div class="dl-section-head">
+      <h2 id="install-title">How to install</h2>
+      <p>You install MobPilot once. After that, new versions arrive inside the app.</p>
+    </div>
+    <div class="dl-platforms">
+      <article class="dl-platform" id="p-windows" aria-labelledby="p-windows-name">
+        <div class="dl-platform-head">
+          <span class="dl-os"><svg aria-hidden="true"><use href="#i-windows"/></svg></span>
+          <div>
+            <div class="dl-platform-name"><h3 id="p-windows-name">Windows</h3><span class="dl-this" hidden><svg aria-hidden="true"><use href="#i-check"/></svg>This computer</span></div>
+            <p>Windows 10 or 11</p>
+          </div>
+        </div>
+        <ul class="dl-files" hidden></ul>
+        <h4>Steps</h4>
+        <ol class="dl-steps">
+          <li>Open the installer you downloaded.</li>
+          <li>If Windows says “Windows protected your PC”, choose More info, then Run anyway.</li>
+          <li>Choose “Only for me”, then finish the setup. Updates then install without asking for an administrator.</li>
+        </ol>
+        <details class="dl-sums" hidden><summary>Check the file (SHA-512)</summary><dl></dl></details>
+      </article>
+      <article class="dl-platform" id="p-linux" aria-labelledby="p-linux-name">
+        <div class="dl-platform-head">
+          <span class="dl-os"><svg aria-hidden="true"><use href="#i-linux"/></svg></span>
+          <div>
+            <div class="dl-platform-name"><h3 id="p-linux-name">Linux</h3><span class="dl-this" hidden><svg aria-hidden="true"><use href="#i-check"/></svg>This computer</span></div>
+            <p>Ubuntu, Debian and other systems that install .deb packages</p>
+          </div>
+        </div>
+        <ul class="dl-files" hidden></ul>
+        <h4>Steps</h4>
+        <ol class="dl-steps">
+          <li>In a terminal, in the folder with the file, run:
+            <span class="dl-copy"><code id="deb-command">sudo apt install ./Mobpilot_v4-amd64.deb</code><button type="button" data-copy="deb-command"><svg class="i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i-done" aria-hidden="true"><use href="#i-check"/></svg><span class="label">Copy</span></button></span>
+            <span class="dl-hint" id="deb-hint">Use your file's name if it is different.</span>
+          </li>
+          <li>Open MobPilot from your app menu.</li>
+        </ol>
+        <details class="dl-sums" hidden><summary>Check the file (SHA-512)</summary><dl></dl></details>
+      </article>
+    </div>
+  </section>
+
+  <!-- 3. After installing -->
+  <section class="panel dl-band" id="after-install" aria-labelledby="after-title">
+    <div class="dl-band-copy">
+      <h2 id="after-title">After you install</h2>
+      <p>MobPilot opens only after you sign in with your MobPilot account.</p>
+      <div class="dl-server" id="server" hidden>
+        <p>If MobPilot asks for the server address, use:</p>
+        <span class="dl-copy"><code id="server-address"></code><button type="button" data-copy="server-address"><svg class="i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="i-done" aria-hidden="true"><use href="#i-check"/></svg><span class="label">Copy</span></button></span>
+      </div>
+    </div>
+    <ol class="dl-after">
+      <li><span class="n" aria-hidden="true">1</span><span class="t">Open MobPilot from the Start menu, the desktop shortcut or your app menu.</span></li>
+      <li><span class="n" aria-hidden="true">2</span><span class="t">Sign in with your email and the temporary password from your invite email. It works for 7 days.</span></li>
+      <li><span class="n" aria-hidden="true">3</span><span class="t">Choose your own password. MobPilot opens, and new versions arrive inside the app from now on.</span></li>
+    </ol>
+  </section>
+
+  <footer class="panel dl-foot">
+    <a class="brand" href="index.html" aria-label="MobPilot home"><svg aria-hidden="true"><use href="#logo"/></svg><svg class="wordmark" aria-hidden="true" viewBox="0 0 137 44"><use href="#wordmark"/></svg></a>
+    <p>Questions about your account? Ask your MobPilot admin.</p>
+    <nav aria-label="Legal"><a href="terms.html">Terms</a><a href="privacy.html">Privacy</a></nav>
+    <p class="copy">© 2026 MobPilot</p>
+  </footer>
+</main>
+</body>
+</html>

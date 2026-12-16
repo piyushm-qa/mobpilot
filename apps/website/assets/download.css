@@ -1,0 +1,163 @@
+/* Download page (download.html): get the desktop app, install it, sign in.
+   Built on auth.css (tokens, shell, panels, buttons, back link, logo). The stepped violet columns and the faint
+   stripes are the home page hero's. The page's Content-Security-Policy blocks inline styles, so every size lives here.
+
+   Order: 1 page · 2 hero · 3 install · 4 after you install · 5 footer · 6 breakpoints */
+
+/* 1 ---------------------------------------------------------------- Page */
+.dl { align-content: start; }
+.dl h3, .dl h4, .dl ol, .dl ul { margin: 0; }
+.dl-x { --pad-x: clamp(20px, 5vw, 64px); }
+
+/* 2 ---------------------------------------------------------------- Hero: the download for this computer */
+.dl-hero {
+  position: relative; overflow: hidden; isolation: isolate;
+  padding: 24px var(--pad-x) 0;
+  background-image: repeating-linear-gradient(90deg, transparent 0 119px, rgba(23, 19, 46, 0.035) 119px 120px);
+}
+.dl-head { display: grid; justify-items: center; gap: 20px; max-width: 46rem; margin: 56px auto 0; text-align: center; }
+.dl-head h1 { font: 800 clamp(40px, 6.4vw, 72px)/1.04 var(--font); letter-spacing: -0.04em; }
+.dl-head p { max-width: 38rem; color: var(--text-2); font: 500 18px/28px var(--font); }
+
+.dl-stage-wrap { position: relative; margin: 40px calc(-1 * var(--pad-x)) 0; padding: 170px 16px 80px; }
+.dl-stage {
+  position: absolute; inset: 0 0 auto 0; z-index: 0; height: 460px;
+  display: flex; gap: 3px; align-items: flex-start; pointer-events: none;
+  -webkit-mask-image: linear-gradient(transparent 0%, #000 34%);
+  mask-image: linear-gradient(transparent 0%, #000 34%);
+}
+.dl-stage i {
+  flex: 1; height: calc(var(--h) * var(--k, 1)); border-radius: 0 0 6px 6px; transform-origin: top;
+  background: linear-gradient(180deg, rgba(196, 166, 255, 0) 0%, var(--violet-200) 40%, var(--violet-500) 78%, var(--violet-600) 100%);
+}
+/* Tall at the edges, short in the middle, so the card sits in the dip. */
+.dl-stage i:nth-child(1), .dl-stage i:nth-child(14) { --h: 440px; --d: 6; }
+.dl-stage i:nth-child(2), .dl-stage i:nth-child(13) { --h: 390px; --d: 5; }
+.dl-stage i:nth-child(3), .dl-stage i:nth-child(12) { --h: 330px; --d: 4; }
+.dl-stage i:nth-child(4), .dl-stage i:nth-child(11) { --h: 280px; --d: 3; }
+.dl-stage i:nth-child(5), .dl-stage i:nth-child(10) { --h: 235px; --d: 2; }
+.dl-stage i:nth-child(6), .dl-stage i:nth-child(9) { --h: 195px; --d: 1; }
+.dl-stage i:nth-child(7), .dl-stage i:nth-child(8) { --h: 160px; --d: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .dl-stage i {
+    animation: dl-col-in 1.1s cubic-bezier(0.22, 1, 0.36, 1) both, dl-col-breathe 5s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
+    animation-delay: calc(var(--d) * 55ms), calc(1.3s + var(--d) * 180ms);
+  }
+}
+@keyframes dl-col-in { from { transform: scaleY(0); opacity: 0; } }
+@keyframes dl-col-breathe { to { transform: scaleY(1.06); } }
+
+.dl-card {
+  position: relative; z-index: 1; max-width: 600px; margin: 0 auto; padding: 32px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-xl);
+  box-shadow: 0 40px 80px -40px rgba(106, 0, 244, 0.45), var(--shadow-1);
+}
+.dl-offer-head { display: flex; align-items: center; gap: 16px; }
+.dl-offer-head > div { min-width: 0; }
+.dl-offer-head h2 { font: 700 24px/32px var(--font); letter-spacing: -0.01em; }
+.dl-facts { margin-top: 2px; color: var(--text-3); font: 500 14px/20px var(--font); }
+.dl-facts span { white-space: nowrap; }
+.dl-get { margin-top: 24px; height: 56px; font-size: 16px; line-height: 24px; }
+.dl-get svg { width: 20px; height: 20px; flex: none; }
+.dl-note { margin-top: 16px; color: var(--text-2); }
+/* With a download button, the note is a short "For Windows 10 or 11" line centred under it. */
+.dl-card.ready .dl-note { text-align: center; color: var(--text-3); font: 500 14px/20px var(--font); }
+.dl-retry { margin-top: 16px; }
+.dl-more { margin-top: 16px; text-align: center; font: 600 14px/20px var(--font); }
+
+/* Platform mark in a violet tile: four panes for Windows, a penguin for Linux, a screen otherwise. */
+.dl-os { flex: none; display: grid; place-items: center; width: 48px; height: 48px; border-radius: var(--radius-lg); background: var(--primary-soft); color: var(--primary); }
+.dl-os svg { width: 24px; height: 24px; }
+.dl-os.lg { width: 56px; height: 56px; }
+.dl-os.lg svg { width: 30px; height: 30px; }
+
+/* 3 ---------------------------------------------------------------- How to install */
+.dl-section { padding: 80px var(--pad-x); scroll-margin-top: 12px; }
+.dl-section-head { max-width: 40rem; }
+.dl-section h2, .dl-band h2 { font: 800 clamp(28px, 3.6vw, 40px)/1.1 var(--font); letter-spacing: -0.03em; }
+.dl-section-head p { margin-top: 12px; color: var(--text-2); }
+.dl-platforms { margin-top: 40px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gutter); }
+.dl-platform { display: flex; flex-direction: column; min-width: 0; padding: 32px; border-radius: var(--radius-xl); background: var(--surface-2); }
+.dl-platform.mine { box-shadow: inset 0 0 0 2px var(--primary); }
+.dl-platform-head { display: flex; align-items: flex-start; gap: 16px; }
+.dl-platform-head > div { flex: 1; min-width: 0; }
+.dl-platform-name { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
+.dl-platform h3 { font: 700 20px/28px var(--font); letter-spacing: -0.01em; }
+.dl-platform-head p { margin-top: 2px; color: var(--text-3); font: 500 14px/20px var(--font); }
+.dl-this { display: inline-flex; align-items: center; gap: 6px; color: var(--primary-hover); font: 600 13px/16px var(--font); }
+.dl-this svg { width: 16px; height: 16px; flex: none; align-self: center; }
+
+.dl-files { list-style: none; padding: 0; margin-top: 24px; display: grid; gap: 8px; }
+.dl-files li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; padding: 14px 16px; border-radius: var(--radius-lg); background: var(--surface); }
+.dl-files li > div { min-width: 0; }
+.dl-file-name { font: 600 14px/20px var(--font); }
+.dl-file-facts { margin-top: 2px; color: var(--text-3); font: 500 12px/16px var(--font); }
+.dl-file-facts span { white-space: nowrap; }
+.dl-files .btn svg { width: 16px; height: 16px; flex: none; }
+.btn-accent { background: var(--primary); color: #fff; }
+.btn-accent:hover { background: var(--primary-hover); color: #fff; }
+
+.dl-platform h4 { margin-top: 28px; font: 700 16px/24px var(--font); }
+.dl-steps { margin-top: 12px; padding-left: 20px; display: grid; gap: 8px; color: var(--text-2); font: 500 14px/20px var(--font); }
+.dl-steps li::marker { color: var(--text-3); font-weight: 600; }
+.dl-hint { display: block; margin-top: 6px; color: var(--text-3); font: 500 12px/16px var(--font); }
+
+/* A command or address with a copy button. */
+.dl-copy { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 6px 6px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
+.dl-copy code { flex: 1; min-width: 0; color: var(--text); font: 500 13px/20px ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+.dl-copy button { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); font: 600 13px/16px var(--font); cursor: pointer; transition: background-color 0.15s, color 0.15s; }
+.dl-copy button:hover { background: var(--surface-2); color: var(--text); }
+.dl-copy button svg { width: 16px; height: 16px; flex: none; }
+.dl-copy button .i-done, .dl-copy button.done .i-copy { display: none; }
+.dl-copy button.done .i-done { display: block; }
+
+.dl-sums { margin-top: auto; padding-top: 24px; color: var(--text-3); font: 500 12px/16px var(--font); }
+.dl-sums summary { cursor: pointer; font-weight: 600; }
+.dl-sums summary:hover { color: var(--text-2); }
+.dl-sums dl { margin: 12px 0 0; display: grid; gap: 12px; }
+.dl-sums dt { color: var(--text-2); font-weight: 600; overflow-wrap: anywhere; }
+.dl-sums dd { margin: 4px 0 0; font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+
+/* 4 ---------------------------------------------------------------- After you install: the violet band */
+.dl-band {
+  display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 80px; align-items: center;
+  padding: 80px var(--pad-x); background: var(--violet-600); color: #fff; scroll-margin-top: 12px;
+}
+.dl-band :focus-visible { outline-color: #fff; }
+.dl-band-copy { display: grid; justify-items: start; gap: 16px; }
+.dl-band-copy > p, .dl-server > p { max-width: 34rem; color: rgba(255, 255, 255, 0.8); font: 500 17px/27px var(--font); }
+.dl-server { display: grid; gap: 0; width: 100%; max-width: 34rem; margin-top: 8px; }
+.dl-server > p { font-size: 14px; line-height: 20px; }
+.dl-band .dl-copy { border-color: rgba(255, 255, 255, 0.25); background: rgba(255, 255, 255, 0.1); }
+.dl-band .dl-copy code, .dl-band .dl-copy button { color: #fff; }
+.dl-band .dl-copy button:hover { background: rgba(255, 255, 255, 0.15); color: #fff; }
+.dl-after { list-style: none; padding: 0; display: grid; gap: 12px; }
+.dl-after li { display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: start; gap: 14px; padding: 14px 16px; border-radius: var(--radius-xl); background: rgba(255, 255, 255, 0.1); }
+.dl-after .n { display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid rgba(255, 255, 255, 0.4); border-radius: var(--radius-md); font: 600 13px/16px var(--font); }
+.dl-after .t { padding-top: 4px; }
+
+/* 5 ---------------------------------------------------------------- Footer */
+.dl-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 32px; padding: 32px var(--pad-x); color: var(--text-2); font: 500 14px/20px var(--font); }
+.dl-foot nav { display: flex; gap: 24px; }
+.dl-foot nav a { color: var(--text-2); }
+.dl-foot nav a:hover { color: var(--text); }
+.dl-foot .copy { color: var(--text-3); }
+
+/* 6 ---------------------------------------------------------------- Breakpoints */
+@media (max-width: 999px) {
+  .dl-platforms, .dl-band { grid-template-columns: minmax(0, 1fr); }
+  .dl-band { gap: 40px; }
+}
+@media (max-width: 700px) {
+  .dl-head { margin-top: 40px; }
+  .dl-head p { font-size: 16px; line-height: 24px; }
+  .dl-stage { --k: 0.55; height: 260px; }
+  /* The card lines up with the install cards below it. */
+  .dl-stage-wrap { padding: 100px var(--pad-x) 56px; }
+  .dl-section, .dl-band { padding-top: 56px; padding-bottom: 56px; }
+  .dl-card, .dl-platform { padding: 24px; }
+  .dl-offer-head h2 { font-size: 20px; line-height: 28px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dl-stage i { animation: none !important; }
+}
