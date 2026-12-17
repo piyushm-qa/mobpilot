@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Alert, Button, ErrorNote, Field, Input, PasswordInput, SplitLayout, first, rules, useValidation } from '@mobpilot/ui';
+import { Alert, Button, ErrorNote, Field, Input, PasswordInput, SplitHeading, SplitLayout, first, rules, useValidation } from '@mobpilot/ui';
 import { api, ApiError, errorMessage } from '../lib/http';
 import { useSession, type CodeChallenge } from '../lib/session';
 import { useTitle } from '../lib/router';
@@ -61,8 +61,7 @@ function Credentials({ notice, onCode }: { notice?: string; onCode: (c: CodeChal
 
   return (
     <SplitLayout headline={HEADLINE} lead={LEAD}>
-      <h2 className="text-h3 font-bold tracking-[-0.01em]">Sign in</h2>
-      <p className="mt-1 text-body-s text-fg-2">With your admin email and password</p>
+      <SplitHeading title="Sign in">With your admin email and password</SplitHeading>
       <form className="mt-8 space-y-5" onSubmit={submit} noValidate>
         {notice && !error && <Alert tone="info" title={notice} />}
         <Field label="Email" required error={v.err('email')}>
@@ -135,10 +134,9 @@ function EnterCode({ challenge, onRestart }: { challenge: CodeChallenge & { emai
 
   return (
     <SplitLayout headline={HEADLINE} lead={LEAD}>
-      <h2 className="text-h3 font-bold tracking-[-0.01em]">Enter the code</h2>
-      <p className="mt-1 text-body-s text-fg-2">
+      <SplitHeading title="Enter the code">
         We emailed a 6-digit code to {challenge.email_hint || challenge.email}. It works for {Math.round(challenge.expires_in / 60)} minutes.
-      </p>
+      </SplitHeading>
       <form className="mt-8 space-y-5" onSubmit={submit} noValidate>
         {sent && !error && <Alert tone="success" title="A new code is on its way" />}
         <Field label="Code" required error={v.err('code')}>

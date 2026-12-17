@@ -88,11 +88,11 @@ describe('Sign in', () => {
 
   it('asks for the email before sending a reset link, and never says whether the account exists', async () => {
     render(<AccessScreen view={view({ kind: 'signed_out' })} />);
-    press(/forgot password/i);
+    press(/forgot your password/i);
     expect(await screen.findByText(/enter your email above/i)).toBeTruthy();
     expect(bridge.forgotPassword).not.toHaveBeenCalled();
     type(/^email/i, ' asha@office.test ');
-    press(/forgot password/i);
+    press(/forgot your password/i);
     await waitFor(() => expect(bridge.forgotPassword).toHaveBeenCalledWith('asha@office.test'));
     expect(await screen.findByText(/If asha@office\.test has an account/)).toBeTruthy();
   });

@@ -86,7 +86,7 @@ describe('Installing by hand', () => {
 describe('A required update', () => {
   it('says what the admin decided and offers the install', async () => {
     render(<><RequiredUpdate view={ready({ offer: { ...offer, required: true } })} /><ConfirmHost /></>);
-    expect(screen.getByText('Update MobPilot to carry on')).toBeTruthy();
+    expect(screen.getByText('Update MobPilot.')).toBeTruthy();
     expect(screen.getByText(/made version 4\.1\.1 required/)).toBeTruthy();
     expect(screen.getByText('Faster bug reports')).toBeTruthy();
     press(/install and restart/i);

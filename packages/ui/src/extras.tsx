@@ -182,11 +182,11 @@ export function Pagination({ page, pages, total, limit, onPage, noun = 'people' 
 // ─── Password field ─────────────────────────────────────────────────────────
 
 /** Password input with a show/hide button. The button never submits the form. */
-export const PasswordInput = forwardRef<HTMLInputElement, Omit<InputHTMLAttributes<HTMLInputElement>, 'type'>>(function PasswordInput({ className, ...rest }, ref) {
+export const PasswordInput = forwardRef<HTMLInputElement, Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> & { icon?: ReactNode }>(function PasswordInput({ className, icon, ...rest }, ref) {
   const [shown, setShown] = useState(false);
   return (
     <div className="relative">
-      <Input ref={ref} type={shown ? 'text' : 'password'} spellCheck={false} autoCapitalize="off" className={cx('pr-11', className)} {...rest} />
+      <Input ref={ref} type={shown ? 'text' : 'password'} spellCheck={false} autoCapitalize="off" icon={icon} className={cx('pr-11', className)} {...rest} />
       <button type="button" aria-label={shown ? 'Hide password' : 'Show password'} aria-pressed={shown} onClick={() => setShown(!shown)}
         className="absolute top-1/2 right-1.5 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-control text-fg-3 hover:bg-surface-3 hover:text-fg">
         {shown ? <EyeOff size={16} /> : <Eye size={16} />}

@@ -1,4 +1,4 @@
-import { Button, LogoLockup, Spinner, SplitLayout } from '@mobpilot/ui';
+import { Button, LogoLockup, Spinner, SplitHeading, SplitLayout } from '@mobpilot/ui';
 import { RefreshCw } from 'lucide-react';
 import { can, useMe, useSession } from './lib/session';
 import { Redirect, usePath, useTitle } from './lib/router';
@@ -61,10 +61,9 @@ function CantReach({ onRetry }: { onRetry: () => void }) {
       headline="Manage who uses MobPilot"
       lead="Approve people who sign up, add people yourself, and publish new versions of the app for everyone."
     >
-      <h2 className="text-h3 font-bold tracking-[-0.01em]">Can't reach the MobPilot server</h2>
-      <p className="mt-2 text-body-s text-fg-2">
+      <SplitHeading title="Can't reach the MobPilot server">
         The server is not answering. Check your internet connection, then try again in a minute.
-      </p>
+      </SplitHeading>
       <Button variant="primary" size="lg" className="mt-8 w-full" icon={<RefreshCw size={18} />} onClick={onRetry}>Try again</Button>
     </SplitLayout>
   );

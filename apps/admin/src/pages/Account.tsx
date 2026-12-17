@@ -1,5 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { Button, ErrorNote, Field, PASSWORD_HINT, PageHeader, PasswordInput, SplitLayout, first, newPasswordProblem, rules, toast, useValidation } from '@mobpilot/ui';
+import { Button, ErrorNote, Field, PASSWORD_HINT, PageHeader, PasswordInput, SplitHeading, SplitLayout, first, newPasswordProblem, rules, toast, useValidation } from '@mobpilot/ui';
 import { LogOut } from 'lucide-react';
 import { api, ApiError, errorMessage } from '../lib/http';
 import { useMe, useSession } from '../lib/session';
@@ -129,9 +129,8 @@ export function ChoosePassword() {
       headline="Manage who uses MobPilot"
       lead="Add people, send their sign-in details, and publish new versions of the app for everyone in the office."
     >
-      <h2 className="text-h3 font-bold tracking-[-0.01em]">Choose your own password</h2>
-      <p className="mt-1 mb-8 text-body-s text-fg-2">You signed in with a temporary password. Choose your own to open the admin panel.</p>
-      <PasswordForm temporary onDone={reload} />
+      <SplitHeading title="Choose your own password">You signed in with a temporary password. Choose your own to open the admin panel.</SplitHeading>
+      <div className="mt-8"><PasswordForm temporary onDone={reload} /></div>
       <Button variant="ghost" className="mt-6 -ml-4" icon={<LogOut size={16} />} onClick={() => void signOut()}>Sign out</Button>
     </SplitLayout>
   );

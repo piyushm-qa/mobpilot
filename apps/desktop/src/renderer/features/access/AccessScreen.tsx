@@ -1,10 +1,10 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { LOCK_MESSAGE, SIGNED_OUT_MESSAGE, type AccessAccount } from '@mobpilot/shared';
-import { LogOut, RefreshCw } from 'lucide-react';
+import { Lock, LogOut, Mail, RefreshCw } from 'lucide-react';
 import type { AccessView, FormResult, UpdateView } from '../../../preload';
 import { UpdateNotice } from '../updates/Updates';
 import { BrandLoader } from '../../brand/Loader';
-import { Alert, Button, Dialog, ErrorNote, Field, Input, PASSWORD_HINT, PasswordInput, SplitLayout, first, newPasswordProblem, rules, useValidation } from '../../ui';
+import { Alert, Button, Dialog, ErrorNote, Field, Input, PASSWORD_HINT, PasswordInput, SplitHeading, SplitLayout, first, newPasswordProblem, rules, useValidation } from '../../ui';
 
 const bridge = () => window.mobpilot.access;
 
@@ -58,45 +58,52 @@ function SignIn({ view, notice, updates }: { view: AccessView; notice?: string; 
   /** Emails a link to choose a new password; the answer never says whether the account exists. */
   const forgot = async () => {
     setAnswer(null);
-    if (rules.email(email)) { setAnswer({ ok: false, message: 'Enter your email above, then choose "Forgot password" again.' }); return; }
+    if (rules.email(email)) { setAnswer({ ok: false, message: 'Enter your email above, then choose "Forgot your password?" again.' }); return; }
     const r = await bridge().forgotPassword(email.trim());
     if (r.ok) setResetSent(email.trim());
     else setAnswer(r);
   };
 
   return (
-    <SplitLayout headline="Test your apps with MobPilot" lead="Sign in with the email from your invite. Your admin at the office decides who can use the app.">
-      <h2 className="text-h3 font-bold tracking-[-0.01em]">Sign in</h2>
-      <p className="mt-1 text-body-s text-fg-2">The first time, use the temporary password from your invite email</p>
-      <form className="mt-8 space-y-5" onSubmit={submit} noValidate>
+    <SplitLayout
+      headline="Your whole QA team."
+      accent="One workspace."
+      lead="Sign in with the email from your invite. Your admin at the office decides who can use the app."
+      foot={<ServerLine server={view.server} onChange={() => setChanging(true)} />}
+    >
+      <SplitHeading title="Sign in">First time? Use the temporary password from your invite.</SplitHeading>
+      <form className="mt-6 space-y-4" onSubmit={submit} noValidate>
         {notice && <Alert tone="warning" title={notice} />}
         {view.memoryOnly && <Alert tone="info" title="You'll sign in each time you open MobPilot">This computer has no keyring, so MobPilot doesn't keep your sign-in after it closes.</Alert>}
+        <ErrorNote error={note} />
         <Field label="Email" required error={v.err('email') ?? fieldError('email')}>
-          <Input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} />
+          <Input type="email" autoComplete="username" icon={<Mail />} placeholder="Enter your email" value={email} onChange={(e) => setEmail(e.target.value)} />
         </Field>
         <Field label="Password" required error={v.err('password') ?? fieldError('password')}>
-          <PasswordInput autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+          <PasswordInput autoComplete="current-password" icon={<Lock />} placeholder="Enter your password" value={password} onChange={(e) => setPassword(e.target.value)} />
         </Field>
-        <ErrorNote error={note} />
+        {!resetSent && (
+          <p className="-mt-2 text-right">
+            <button type="button" onClick={() => void forgot()} className="text-body-s font-medium text-accent-text underline underline-offset-2 hover:text-accent-hover">Forgot your password?</button>
+          </p>
+        )}
         <Button type="submit" variant="primary" size="lg" className="w-full" loading={busy}>Sign in</Button>
       </form>
-      {resetSent
-        ? <Alert tone="success" className="mt-6" title="Check your email">If {resetSent} has an account, a link to choose a new password is on its way. It works for 60 minutes.</Alert>
-        : <button type="button" onClick={() => void forgot()} className="mt-6 text-label font-semibold text-accent-text hover:underline">Forgot password</button>}
+      {resetSent && <Alert tone="success" className="mt-6" title="Check your email">If {resetSent} has an account, a link to choose a new password is on its way. It works for 60 minutes.</Alert>}
       <UpdateNotice view={updates} />
-      <ServerLine server={view.server} onChange={() => setChanging(true)} />
       <ServerDialog open={changing} current={view.server} onClose={() => setChanging(false)} />
     </SplitLayout>
   );
 }
 
+/** In the form panel's bottom bar, where the website has its legal links. */
 function ServerLine({ server, onChange }: { server: string; onChange: () => void }) {
   return (
-    <p className="mt-10 border-t border-line pt-4 text-caption text-fg-3">
+    <span className="min-w-0">
       Office server <span className="font-mono break-all text-fg-2">{server}</span>
       {' · '}
-      <button type="button" onClick={onChange} className="font-semibold text-accent-text hover:underline">Change</button>
-    </p>
+      <button type="button" onClick={onChange} className="text-fg-2 underline underline-offset-2 hover:text-fg">Change</button>
+    </span>
   );
 }
 
@@ -126,9 +133,9 @@ function useServerForm(current: string, onSaved: () => void) {
 function FirstServer() {
   const form = useServerForm('', () => undefined);
   return (
-    <SplitLayout headline="Connect to your office server" lead="MobPilot asks the office server who you are. It keeps working for 7 days when the server is out of reach.">
-      <h2 className="text-h3 font-bold tracking-[-0.01em]">Server address</h2>
-      <form className="mt-8 space-y-5" onSubmit={(e) => void form.save(e)} noValidate>
+    <SplitLayout headline="Connect to your office." accent="Then sign in." lead="MobPilot asks the office server who you are. It keeps working for 7 days when the server is out of reach.">
+      <SplitHeading title="Server address" />
+      <form className="mt-6 space-y-4" onSubmit={(e) => void form.save(e)} noValidate>
         {form.field}
         <Button type="submit" variant="primary" size="lg" className="w-full" loading={form.busy}>Continue</Button>
       </form>
@@ -206,9 +213,9 @@ export function PasswordForm({ email, temporary, submitLabel, onDone, footer }: 
 
 function ChoosePassword({ account }: { account: AccessAccount }) {
   return (
-    <SplitLayout headline="Choose your own password" lead="The password in your invite works only until you choose your own. Yours signs you in to MobPilot on any office computer.">
-      <p className="mb-8 text-body-s text-fg-2">Signed in as <b className="font-semibold break-all text-fg">{account.email}</b></p>
-      <PasswordForm email={account.email} temporary submitLabel="Save and open MobPilot" />
+    <SplitLayout headline="One last step." accent="Your own password." lead="The password in your invite works only until you choose your own. Yours signs you in to MobPilot on any office computer.">
+      <SplitHeading title="Choose your own password">Signed in as <b className="font-semibold break-all text-fg">{account.email}</b></SplitHeading>
+      <div className="mt-6"><PasswordForm email={account.email} temporary submitLabel="Save and open MobPilot" /></div>
       <button type="button" onClick={() => void bridge().signOut()} className="mt-6 inline-flex items-center gap-1.5 text-label font-semibold text-fg-2 hover:text-fg">
         <LogOut size={15} />Sign out
       </button>
@@ -231,16 +238,14 @@ function Locked({ view, account, message, updates }: { view: AccessView; account
     if (next?.state.kind === 'locked') setStill(true);
   };
   return (
-    <SplitLayout headline="MobPilot is locked" lead={message}>
-      <h2 className="text-h3 font-bold tracking-[-0.01em]">Connect to carry on</h2>
-      <p className="mt-1 text-body-s text-fg-2">Signed in as <b className="font-semibold break-all text-fg">{account.email}</b>. Your work is saved.</p>
+    <SplitLayout headline="MobPilot is locked." accent="Your work is saved." lead={message} foot={<ServerLine server={view.server} onChange={() => setChanging(true)} />}>
+      <SplitHeading title="Connect to carry on">Signed in as <b className="font-semibold break-all text-fg">{account.email}</b></SplitHeading>
       {still && <Alert tone="warning" className="mt-6" title={`Still can't reach the office server at ${view.server}`}>Check that this computer is on the office network, then try again.</Alert>}
       <div className="mt-8 flex flex-wrap gap-3">
         <Button variant="primary" size="lg" icon={<RefreshCw size={16} />} loading={busy} onClick={() => void retry()}>Try again</Button>
         <Button variant="outline" size="lg" icon={<LogOut size={16} />} onClick={() => void bridge().signOut()}>Sign out</Button>
       </div>
       <UpdateNotice view={updates} />
-      <ServerLine server={view.server} onChange={() => setChanging(true)} />
       <ServerDialog open={changing} current={view.server} onClose={() => setChanging(false)} />
     </SplitLayout>
   );

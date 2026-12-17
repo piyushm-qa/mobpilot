@@ -108,10 +108,20 @@ function useFieldAria(props: FieldAria): FieldAria {
   };
 }
 
-/** `compact` gives a 40px field for toolbars and filters, level with 40px buttons. */
-export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement> & { compact?: boolean }>(function Input({ className, compact, ...rest }, ref) {
+/**
+ * `compact` gives a 40px field for toolbars and filters, level with 40px buttons. `icon` shows a
+ * 16px icon inside the field on the left (mail, lock), as on the website's sign-in.
+ */
+export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement> & { compact?: boolean; icon?: ReactNode }>(function Input({ className, compact, icon, ...rest }, ref) {
   const aria = useFieldAria(rest);
-  return <input ref={ref} className={cx(FIELD, fieldWidth(className), compact ? 'h-10' : 'h-11', className)} {...rest} {...aria} />;
+  const input = <input ref={ref} className={cx(FIELD, fieldWidth(className), compact ? 'h-10' : 'h-11', icon ? 'pl-10' : undefined, className)} {...rest} {...aria} />;
+  if (!icon) return input;
+  return (
+    <div className="relative">
+      <span aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3.5 flex -translate-y-1/2 text-fg-3 [&>svg]:size-4">{icon}</span>
+      {input}
+    </div>
+  );
 });
 
 export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea({ className, ...rest }, ref) {

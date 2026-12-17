@@ -4,7 +4,7 @@ import { ArrowUpCircle, Check, Copy, Download, ExternalLink, RefreshCw } from 'l
 import { installUpdate } from '../../lib/updates';
 import { useApp } from '../../store/app';
 import { cx } from '../../lib/format';
-import { Alert, Button, Card, ProgressBar, SplitLayout, formatBytes, toast } from '../../ui';
+import { Alert, Button, Card, ProgressBar, SplitHeading, SplitLayout, formatBytes, toast } from '../../ui';
 
 const percent = (v: UpdateView): number => (v.progress ? Math.floor((v.progress.received / Math.max(1, v.progress.total)) * 100) : 0);
 const dateTime = (ms: number): string => new Date(ms).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -111,9 +111,8 @@ function Notes({ notes }: { notes: string | null }) {
 export function RequiredUpdate({ view }: { view: UpdateView }) {
   const o = view.offer!;
   return (
-    <SplitLayout headline="Update MobPilot to carry on" lead={`Your admin made version ${o.version} required. Your projects and work are saved, and MobPilot starts again after the update.`}>
-      <h2 className="text-h3 font-bold tracking-[-0.01em]">Version {o.version}</h2>
-      <p className="mt-1 text-body-s text-fg-2">You have version {view.current} · {formatBytes(o.size)}</p>
+    <SplitLayout headline="Update MobPilot." accent="Then carry on." lead={`Your admin made version ${o.version} required. Your projects and work are saved, and MobPilot starts again after the update.`}>
+      <SplitHeading title={`Version ${o.version}`}>You have version {view.current} · {formatBytes(o.size)}</SplitHeading>
       {view.problem && <Alert tone="warning" className="mt-6" title={view.problem} />}
       <div className="mt-8"><UpdateActions view={view} size="lg" /></div>
       {view.status === 'downloading' && <p className="mt-2 text-caption text-fg-3 tabular-nums">{percent(view)}% downloaded</p>}
