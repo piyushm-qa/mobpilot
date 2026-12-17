@@ -48,3 +48,12 @@ signed-releases.json
 
 # The cloud deploy folder (deploy/vercel/deploy.mjs assembles it)
 .vercel-deploy/
+# The api function's local test settings and keys (supabase/tests/api/setup/make-env.mjs)
+supabase/tests/api/.env.test
+supabase/tests/api/.keys.json
+# Supabase CLI local state
+supabase/.temp/
+supabase/.branches/
+supabase/functions/.env
+# Copies of apps/desktop that release builds run in, away from the dev runtime
+.release/

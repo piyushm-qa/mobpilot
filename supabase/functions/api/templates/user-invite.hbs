@@ -1,0 +1,38 @@
+{{!--
+  Invite, "new temporary password" and "sign-in email changed" (services/invites.ts). The frame is
+  partials/layout.hbs. Every value is escaped; the password is never logged or stored in plain text.
+  Values: subject, title, first_name, message, illustration, email, temp_password, expires_on, download_url,
+  year. No server address: the office installers have it built in, and the download page shows it for
+  anyone whose MobPilot asks.
+--}}
+{{#> layout preview=message illustration=(pick illustration "welcome")}}
+<tr>
+  <td class="mp-x" style="padding:28px 48px 0 48px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #ebe6f7;border-radius:16px;">
+      <tr>
+        <td style="padding:20px 24px 0 24px;font-size:13px;line-height:20px;color:#6b6680;">Email</td>
+      </tr>
+      <tr>
+        <td style="padding:2px 24px 0 24px;font-size:16px;line-height:24px;font-weight:600;color:#17132e;word-break:break-all;">{{email}}</td>
+      </tr>
+      <tr>
+        <td style="padding:16px 24px 0 24px;font-size:13px;line-height:20px;color:#6b6680;">Temporary password</td>
+      </tr>
+      <tr>
+        <td style="padding:2px 24px 20px 24px;font-family:Consolas,'Courier New',monospace;font-size:20px;line-height:30px;font-weight:700;letter-spacing:1px;color:#6a00f4;">{{temp_password}}</td>
+      </tr>
+    </table>
+  </td>
+</tr>
+{{#> note}}This password works until {{expires_on}}. The first time you sign in, MobPilot asks you to choose your own password.{{/note}}
+{{#if download_url}}
+{{> button href=download_url label="Download MobPilot"}}
+{{else}}
+<tr>
+  <td align="center" class="mp-x" style="padding:28px 48px 0 48px;font-size:15px;line-height:24px;color:#2f2a45;">Your admin sends you the MobPilot installer for Windows or Ubuntu.</td>
+</tr>
+{{/if}}
+<tr>
+  <td align="center" class="mp-x" style="padding:24px 48px 0 48px;font-size:13px;line-height:20px;color:#6b6680;">Never share this password. If you didn't expect this email, you can ignore it; the password stops working on its own.</td>
+</tr>
+{{/layout}}

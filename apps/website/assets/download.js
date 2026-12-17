@@ -9,8 +9,8 @@
  * The API address is the page's <meta name="mobpilot-api">, like the sign-in pages; empty means this site,
  * which is how the cloud server serves it (docs/CLOUD_SERVER.md). Another origin is only asked over https: asking a plain-http or local address (such as http://localhost:8787) from the
  * public site would fail, and browsers would first ask each visitor for access to their local network.
- * Text from either list is only ever set with textContent. Download links must point at the API's own
- * release files, or, from the site's list only, at files under /downloads/ in a Vercel Blob store.
+ * Text from either list is only ever set with textContent. Download links must point at files under
+ * /downloads/ in a Vercel Blob store, or, from the API only, at the API's own release files.
  */
 (function () {
   'use strict';
@@ -113,12 +113,15 @@
     return u.protocol === 'http:' && (here === u.hostname || here === 'localhost' || here === '127.0.0.1');
   }
 
+  /** Installers kept in MobPilot's Vercel Blob store, under /downloads/. */
+  var BLOB_FILE = /^https:\/\/[a-z0-9]+\.public\.blob\.vercel-storage\.com\/downloads\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+(\?download=1)?$/;
+
   /** The full address of a release file, or null when the path is not one we trust for the list shown. */
   function fileUrl(path) {
     if (typeof path !== 'string') return null;
-    if (source === 'list') {
-      return /^https:\/\/[a-z0-9]+\.public\.blob\.vercel-storage\.com\/downloads\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+(\?download=1)?$/.test(path) ? path : null;
-    }
+    // Blob files come from the site's list, or from the API, which passes that same list on.
+    if (BLOB_FILE.test(path)) return path;
+    if (source === 'list') return null;
     if (!/^\/api\/app\/releases\/[A-Za-z0-9-]+\/file$/.test(path)) return null;
     try {
       var u = new URL(path, apiBase() + '/');

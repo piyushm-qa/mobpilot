@@ -1,0 +1,9 @@
+{{!--
+  The general email (services/auth.ts and services/adminUsers.ts link emails): the frame
+  from partials/layout.hbs, then one button and an optional note.
+  Values: subject, title, first_name, message, buttonText, buttonLink, note, illustration, year.
+--}}
+{{#> layout preview=message}}
+{{#if buttonText}}{{#if buttonLink}}{{> button href=buttonLink label=buttonText}}{{/if}}{{/if}}
+{{#if note}}{{#> note}}{{note}}{{/note}}{{/if}}
+{{/layout}}

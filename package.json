@@ -2,7 +2,12 @@
   "name": "mobpilot",
   "version": "0.1.0",
   "private": true,
-  "workspaces": ["packages/*", "apps/desktop", "apps/cloud-api", "apps/admin"],
+  "workspaces": [
+    "packages/*",
+    "apps/desktop",
+    "apps/cloud-api",
+    "apps/admin"
+  ],
   "scripts": {
     "dev": "npm -w mobpilot-desktop run dev",
     "build": "npm -w @mobpilot/mcp-server run build && npm -w mobpilot-desktop run build",
@@ -11,16 +16,20 @@
     "build:admin": "npm -w mobpilot-admin run build",
     "deploy:vercel": "node deploy/vercel/deploy.mjs",
     "test": "vitest run",
+    "test:api": "vitest run --config supabase/tests/api/vitest.config.ts",
+    "test:unit": "npx -y deno@2.9.9 test --allow-all --env-file=supabase/tests/unit/unit.env --config supabase/tests/unit/deno.json supabase/tests/unit/",
+    "admin:create": "npx -y deno@2.9.9 run --frozen --allow-env --allow-net --allow-read --allow-sys --allow-run --config supabase/functions/api/deno.json supabase/scripts/admin-create.ts",
     "typecheck": "node scripts/typecheck.mjs"
   },
   "devDependencies": {
-    "typescript": "^5.6.0",
-    "vitest": "^2.1.0",
-    "jsdom": "^25.0.0",
-    "@testing-library/react": "^16.0.0",
     "@testing-library/dom": "^10.4.0",
+    "@testing-library/react": "^16.0.0",
+    "jsdom": "^25.0.0",
+    "postgres": "^3.4.5",
     "react": "^18.3.0",
-    "react-dom": "^18.3.0"
+    "react-dom": "^18.3.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
   },
   "overrides": {
     "react": "^18.3.0",

@@ -1,22 +1,23 @@
 #!/usr/bin/env node
 /**
- * Deploys the cloud server to the Vercel project "mobpilot-website" (docs/CLOUD_SERVER.md):
- * the website, the admin panel at /admin and the API at /api, from one address.
+ * Deploys the website and the admin panel to the Vercel project "mobpilot-website"
+ * (docs/CLOUD_SERVER.md). The API is MobPilot's Supabase Edge Function `api`; Vercel forwards
+ * /api/* to it, so the website, the admin panel and the desktop app keep one address.
  *
  *   npm run deploy:vercel              a preview deployment (behind Vercel's login)
  *   npm run deploy:vercel -- --prod    production
  *   add --no-build to reuse apps/admin/dist, --dry-run to assemble without deploying
  *
  * It puts the parts together in .vercel-deploy/ (git-ignored) and runs `vercel deploy` there.
- * Vercel installs and builds on Linux, so native modules (bcrypt, sharp) get the right binaries.
  *
  *   public/          website pages and assets, and the admin panel under public/admin (the CDN)
  *   api/waitlist.js  the macOS waitlist function, as before
- *   api/index.js     every other /api route: the Express app from server/ (apps/new_api)
- *   server/          apps/new_api: package files and src/ only, built there by `npm run build`
+ *   vercel.json      /api/* (except /api/waitlist) goes to <Supabase project>/functions/v1/api/*,
+ *                    with the x-mobpilot-proxy header set from the PROXY_SECRET environment variable
  *
- * No secrets are copied: settings live in Vercel's environment variables. The folder is scanned
- * for secret-looking text before anything is uploaded.
+ * The Supabase address comes from MOBPILOT_API_ORIGIN or the linked project (supabase/.temp).
+ * No secrets are copied: PROXY_SECRET lives in Vercel's environment variables. The folder is
+ * scanned for secret-looking text before anything is uploaded.
  */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -26,7 +27,6 @@ import { fileURLToPath } from "node:url";
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const out = path.join(repo, ".vercel-deploy");
 const website = path.join(repo, "apps", "website");
-const api = path.join(repo, "apps", "new_api");
 const admin = path.join(repo, "apps", "admin");
 
 const args = new Set(process.argv.slice(2));
@@ -34,8 +34,9 @@ const prod = args.has("--prod");
 const dryRun = args.has("--dry-run");
 
 /**
- * The admin panel's Content-Security-Policy: PANEL_CSP in apps/new_api/src/utils/adminPanel.ts, plus
- * Vercel Blob's upload API, where Publish update puts installers (apps/admin/src/lib/blobUpload.ts).
+ * The admin panel's Content-Security-Policy. It talks only to its own address (/api goes to
+ * Supabase through Vercel) and to Vercel Blob's upload API, where Publish update puts installers
+ * (apps/admin/src/lib/blobUpload.ts).
  */
 export const PANEL_CSP = [
   "default-src 'self'",
@@ -50,61 +51,71 @@ export const PANEL_CSP = [
   "frame-ancestors 'none'",
 ].join("; ");
 
-export const vercelConfig = () => ({
+/** Headers on every page and file. */
+const SITE_HEADERS = {
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "X-Frame-Options": "DENY",
+  "Strict-Transport-Security": "max-age=63072000; includeSubDomains",
+};
+/** Headers on the admin panel's page, on top of the site's. */
+const PANEL_HEADERS = { "Content-Security-Policy": PANEL_CSP, "Cache-Control": "no-store" };
+const headerList = (headers) => Object.entries(headers).map(([key, value]) => ({ key, value }));
+
+/** The Supabase project's address, e.g. https://<ref>.supabase.co. */
+export const apiOrigin = () => {
+  const fromEnv = (process.env.MOBPILOT_API_ORIGIN ?? "").trim().replace(/\/+$/, "");
+  if (fromEnv) return fromEnv;
+  const refFile = path.join(repo, "supabase", ".temp", "project-ref");
+  if (!fs.existsSync(refFile)) throw new Error("No Supabase project: set MOBPILOT_API_ORIGIN or run npx supabase link.");
+  const ref = fs.readFileSync(refFile, "utf8").trim();
+  if (!/^[a-z0-9]{20}$/.test(ref)) throw new Error("supabase/.temp/project-ref does not hold a project ref.");
+  return `https://${ref}.supabase.co`;
+};
+
+export const vercelConfig = (origin) => ({
   $schema: "https://openapi.vercel.sh/vercel.json",
   framework: null,
-  // NODE_ENV=production is a project setting, and npm then skips devDependencies; the server's
-  // build needs swc from them. The function still carries only the files it imports.
-  installCommand: "npm ci --include=dev && npm ci --include=dev --prefix server",
-  buildCommand: "npm run build --prefix server",
   outputDirectory: "public",
   cleanUrls: true,
   trailingSlash: false,
-  // Singapore: the nearest region Neon also offers, so the function and the database sit together.
-  regions: ["sin1"],
+  // Mumbai, next to the Supabase project. Only the waitlist function runs on Vercel.
+  regions: ["bom1"],
   functions: {
-    "api/index.js": { maxDuration: 300, includeFiles: "server/build/**" },
     "api/waitlist.js": { maxDuration: 10 },
   },
-  rewrites: [
-    // Files and functions are matched first, so /api/waitlist and /admin/assets/* never get here.
-    { source: "/api/:path*", destination: "/api/index" },
-    { source: "/admin", destination: "/admin/index.html" },
-    { source: "/admin/:path*", destination: "/admin/index.html" },
+  routes: [
+    {
+      // Every API route except the website's own waitlist function. Vercel proxies the request (the
+      // address in the browser stays), passes the visitor's address on, and sets the shared secret,
+      // replacing any value the visitor sent; the function answers only requests that carry it.
+      src: "^/api/(?!waitlist(?:/|$))(.*)$",
+      dest: `${origin}/functions/v1/api/$1`,
+      transforms: [
+        { type: "request.headers", op: "set", target: { key: "x-mobpilot-proxy" }, args: "$PROXY_SECRET", env: ["PROXY_SECRET"] },
+      ],
+    },
+    {
+      // The admin panel's own paths (/admin/users, /admin/updates/new...) are one page. A list of
+      // routes makes Vercel skip "rewrites", so the fallback lives here; paths with a dot are files.
+      // The target is /admin, not /admin/index.html: with cleanUrls the page has no .html name.
+      // The "headers" list below doesn't reach these answers, so the route sets them itself.
+      src: "^/admin/(?!assets/)[^.]*$",
+      dest: "/admin",
+      headers: { ...SITE_HEADERS, ...PANEL_HEADERS },
+    },
   ],
   headers: [
-    {
-      source: "/(.*)",
-      headers: [
-        { key: "X-Content-Type-Options", value: "nosniff" },
-        { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-        { key: "X-Frame-Options", value: "DENY" },
-        { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" },
-      ],
-    },
-    {
-      source: "/admin(/.*)?",
-      headers: [
-        { key: "Content-Security-Policy", value: PANEL_CSP },
-        { key: "Cache-Control", value: "no-store" },
-      ],
-    },
+    { source: "/(.*)", headers: headerList(SITE_HEADERS) },
+    { source: "/admin(/.*)?", headers: headerList(PANEL_HEADERS) },
     {
       // Hashed bundles never change, so they may be cached for a year.
       source: "/admin/assets/(.*)",
       headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
     },
   ],
-  // 03:00 in India. The Hobby plan runs a cron at most once a day.
-  crons: [{ path: "/api/internal/cleanup", schedule: "30 21 * * *" }],
+  // The daily clean-up is Supabase Cron now (supabase/migrations, mobpilot-daily-cleanup).
 });
-
-const API_ENTRY = `// Generated by deploy/vercel/deploy.mjs. Every /api route except /api/waitlist: the Express app
-// built from server/ (apps/new_api/src/serverless.ts).
-import server from "../server/build/src/serverless.js";
-
-export default server.default;
-`;
 
 const SKIP = new Set(["node_modules", ".vercel", ".git", "tests", "scripts", "api"]);
 const isSecretFile = (name) => /^\.env/i.test(name) || /\.(pem|key|p12|pfx)$/i.test(name) || /\.sig\.json$/i.test(name);
@@ -168,30 +179,24 @@ const main = () => {
   // The website: static pages under public/, its waitlist function under api/.
   copyTree(website, path.join(out, "public"), (e) => {
     if (e.isDirectory()) return e.name === "assets";
-    if (e.name === "downloads.json") return false; // the download page asks /api/app/downloads now
+    // assets/downloads.json is served too: the function lists it (DOWNLOAD_LIST_URL) next to its own
+    // releases, and the download page reads it when the API can't be reached.
+    if (e.name === "downloads.json") return true;
     return /\.(html|txt|xml|css|js|svg|png|jpe?g|webp|ico|woff2?)$/i.test(e.name) && !/^(package|vercel)/.test(e.name);
   });
   fs.mkdirSync(path.join(out, "api"), { recursive: true });
   fs.copyFileSync(path.join(website, "api", "waitlist.js"), path.join(out, "api", "waitlist.js"));
-  fs.writeFileSync(path.join(out, "api", "index.js"), API_ENTRY);
   const sitePkg = JSON.parse(fs.readFileSync(path.join(website, "package.json"), "utf8"));
   sitePkg.engines = { node: "22.x" };
-  sitePkg.description = "Generated by deploy/vercel/deploy.mjs: the MobPilot website, admin panel and API.";
+  sitePkg.description = "Generated by deploy/vercel/deploy.mjs: the MobPilot website and admin panel; /api goes to Supabase.";
   fs.writeFileSync(path.join(out, "package.json"), JSON.stringify(sitePkg, null, 2) + "\n");
   fs.copyFileSync(path.join(website, "package-lock.json"), path.join(out, "package-lock.json"));
 
   // The admin panel.
   copyTree(path.join(admin, "dist"), path.join(out, "public", "admin"));
 
-  // The API: package files and sources, built by Vercel.
-  const server = path.join(out, "server");
-  fs.mkdirSync(server, { recursive: true });
-  for (const name of ["package.json", "package-lock.json", ".swcrc", "tsconfig.json", ".nvmrc"]) {
-    fs.copyFileSync(path.join(api, name), path.join(server, name));
-  }
-  copyTree(path.join(api, "src"), path.join(server, "src"));
-
-  fs.writeFileSync(path.join(out, "vercel.json"), JSON.stringify(vercelConfig(), null, 2) + "\n");
+  const origin = apiOrigin();
+  fs.writeFileSync(path.join(out, "vercel.json"), JSON.stringify(vercelConfig(origin), null, 2) + "\n");
   fs.writeFileSync(path.join(out, ".vercelignore"), ".env*\n*.pem\n*.sig.json\nnode_modules\n");
   fs.mkdirSync(path.join(out, ".vercel"), { recursive: true });
   fs.copyFileSync(link, path.join(out, ".vercel", "project.json"));
@@ -201,7 +206,7 @@ const main = () => {
     console.error("Stopped: secret-looking text in the deploy folder:\n  " + secrets.join("\n  "));
     process.exit(1);
   }
-  console.log(`Assembled ${path.relative(repo, out)}${prod ? " for production" : " for a preview"}.`);
+  console.log(`Assembled ${path.relative(repo, out)}${prod ? " for production" : " for a preview"}; /api goes to ${origin}.`);
   if (dryRun) return;
   run("vercel", ["deploy", "--yes", ...(prod ? ["--prod"] : [])], out);
 };
