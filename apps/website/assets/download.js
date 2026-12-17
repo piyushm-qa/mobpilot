@@ -1,20 +1,24 @@
 /* Download page (download.html).
  *
  * Works out which computer opened the page (the same rules as the office server's download page,
- * apps/admin/src/public/detect.ts) and, when the MobPilot API can be reached, lists the published
- * installers from GET /api/app/downloads. Without the API the page still gives every install step and
- * points to the download link in the invite email.
+ * apps/admin/src/public/detect.ts) and lists the published installers: from GET /api/app/downloads when
+ * the MobPilot API can be reached, otherwise from the site's own list (<meta name="mobpilot-downloads">,
+ * assets/downloads.json), whose files are in MobPilot's Vercel Blob store. Without either the page still
+ * gives every install step and points to the download link in the invite email.
  *
- * The API address is the page's <meta name="mobpilot-api">, like the sign-in pages. A public page only
- * asks an https API: asking a plain-http or local address (such as http://localhost:8787) from the
+ * The API address is the page's <meta name="mobpilot-api">, like the sign-in pages; empty means this site,
+ * which is how the cloud server serves it (docs/CLOUD_SERVER.md). Another origin is only asked over https: asking a plain-http or local address (such as http://localhost:8787) from the
  * public site would fail, and browsers would first ask each visitor for access to their local network.
- * Text from the API is only ever set with textContent, and download links must point at the API's own
- * release files.
+ * Text from either list is only ever set with textContent. Download links must point at the API's own
+ * release files, or, from the site's list only, at files under /downloads/ in a Vercel Blob store.
  */
 (function () {
   'use strict';
 
   var API = ((document.querySelector('meta[name="mobpilot-api"]') || {}).content || '').trim().replace(/\/+$/, '');
+  var apiBase = function () { return API || location.origin; };
+  var LIST = ((document.querySelector('meta[name="mobpilot-downloads"]') || {}).content || '').trim();
+  var source = 'api'; // where the shown list came from: 'api' or 'list'
   var $ = function (id) { return document.getElementById(id); };
 
   var PLATFORMS = {
@@ -102,20 +106,23 @@
 
   /** Whether this page may ask the API (see the note at the top). */
   function apiUsable() {
-    if (!API) return false;
     var u;
-    try { u = new URL(API); } catch (_) { return false; }
-    if (u.protocol === 'https:') return true;
+    try { u = new URL(apiBase()); } catch (_) { return false; }
+    if (u.origin === location.origin || u.protocol === 'https:') return true;
     var here = location.hostname;
     return u.protocol === 'http:' && (here === u.hostname || here === 'localhost' || here === '127.0.0.1');
   }
 
-  /** The full address of a release file, or null when the path is not one of the API's release files. */
+  /** The full address of a release file, or null when the path is not one we trust for the list shown. */
   function fileUrl(path) {
-    if (typeof path !== 'string' || !/^\/api\/app\/releases\/[A-Za-z0-9-]+\/file$/.test(path)) return null;
+    if (typeof path !== 'string') return null;
+    if (source === 'list') {
+      return /^https:\/\/[a-z0-9]+\.public\.blob\.vercel-storage\.com\/downloads\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+(\?download=1)?$/.test(path) ? path : null;
+    }
+    if (!/^\/api\/app\/releases\/[A-Za-z0-9-]+\/file$/.test(path)) return null;
     try {
-      var u = new URL(path, API + '/');
-      return u.origin === new URL(API).origin ? u.href : null;
+      var u = new URL(path, apiBase() + '/');
+      return u.origin === new URL(apiBase()).origin ? u.href : null;
     } catch (_) { return null; }
   }
 
@@ -139,6 +146,8 @@
     }
     $('offer-retry').hidden = !opts.retry;
     $('offer-more').textContent = opts.more || 'See how to install';
+    $('waitlist').hidden = !opts.waitlist || !!joined;
+    $('waitlist-done').hidden = !opts.waitlist || !joined;
   }
 
   /** What the card says before (or without) the list of installers. */
@@ -154,7 +163,9 @@
       return;
     }
     if (system.os === 'mac') {
-      offer('No download for macOS', '#i-monitor', [], 'MobPilot runs on Windows and Linux. There is no version for macOS.', { more: 'See the other platforms' });
+      offer('MobPilot for macOS is coming soon', '#i-monitor', [],
+        "Leave your email and we'll let you know when it's ready. Until then, MobPilot runs on Windows and Linux.",
+        { more: 'See the other platforms', waitlist: true });
     } else if (system.os === 'android' || system.os === 'ios') {
       offer('Open this page on your computer', '#i-monitor', [],
         'MobPilot is a desktop app. Open this page on your Windows or Linux computer to download it.');
@@ -228,18 +239,25 @@
 
   // ─── The list from the API ────────────────────────────────────────────────
   function load(system) {
+    source = apiUsable() ? 'api' : 'list';
+    var url = source === 'api' ? apiBase() + '/api/app/downloads' : LIST;
     $('offer-note').textContent = 'Loading the downloads…';
     $('offer-retry').hidden = true;
     var ctrl = typeof AbortController === 'function' ? new AbortController() : null;
     var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 10000) : null;
-    fetch(API + '/api/app/downloads', { headers: { Accept: 'application/json' }, signal: ctrl ? ctrl.signal : undefined })
+    (url ? fetch(url, { headers: { Accept: 'application/json' }, cache: 'no-cache', signal: ctrl ? ctrl.signal : undefined }) : Promise.reject(new Error('no list')))
       .then(function (res) {
         if (!res.ok) throw new Error('status ' + res.status);
         return res.json();
       })
       .then(function (body) {
-        var items = body && body.data && Array.isArray(body.data.downloads) ? body.data.downloads : null;
+        var items = source === 'api'
+          ? (body && body.data && Array.isArray(body.data.downloads) ? body.data.downloads : null)
+          : (body && Array.isArray(body.downloads) ? body.downloads : null);
         if (!items) throw new Error('bad answer');
+        // Sign-in and in-app updates came together (MobPilot 4.1). Installers older than that have neither,
+        // so the site's list says "sign_in": false and the page leaves those steps out.
+        if (source === 'list') signInSteps(body.sign_in !== false);
         show(items.filter(function (i) { return i && OS_OF_PLATFORM[i.platform]; }), system);
       })
       .catch(function () {
@@ -248,6 +266,11 @@
         $('offer-retry').hidden = false;
       })
       .then(function () { if (timer) clearTimeout(timer); });
+  }
+
+  function signInSteps(on) {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-sign-in]'), function (n) { n.hidden = !on; });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-no-sign-in]'), function (n) { n.hidden = on; });
   }
 
   function show(items, system) {
@@ -284,6 +307,57 @@
     }
     offerWithoutList(system);
   }
+
+  // ─── The macOS waitlist (api/waitlist.js) ─────────────────────────────────
+  var joined = null; // the address once it is on the list
+  var EMAIL = /^[^\s@<>()[\]\\,;:"]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
+
+  function waitlistError(text) {
+    $('waitlist-err').textContent = text;
+    if (text) $('waitlist-email').setAttribute('aria-invalid', 'true');
+    else $('waitlist-email').removeAttribute('aria-invalid');
+  }
+
+  $('waitlist').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var input = $('waitlist-email');
+    var send = $('waitlist-send');
+    var email = input.value.trim();
+    if (!EMAIL.test(email) || email.length > 254) {
+      waitlistError('Enter an email address like name@company.com.');
+      input.focus();
+      return;
+    }
+    waitlistError('');
+    send.disabled = true;
+    send.textContent = 'Adding you…';
+    fetch('/api/waitlist', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ email: email, platform: 'macos', website: $('waitlist-website').value }),
+    })
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (body) { return { ok: res.ok, body: body }; });
+      })
+      .then(function (r) {
+        if (r.ok) {
+          joined = email;
+          $('waitlist-done-text').textContent = "You're on the list. We'll email " + email + ' when MobPilot for macOS is ready.';
+          $('waitlist').hidden = true;
+          $('waitlist-done').hidden = false;
+          return;
+        }
+        waitlistError(r.body && r.body.error === 'email'
+          ? 'Enter an email address like name@company.com.'
+          : "Couldn't add you just now. Try again in a minute.");
+      })
+      .catch(function () { waitlistError("Couldn't add you just now. Check your connection and try again."); })
+      .then(function () {
+        send.disabled = false;
+        send.textContent = 'Join the waitlist';
+      });
+  });
+  $('waitlist-email').addEventListener('input', function () { if ($('waitlist-err').textContent) waitlistError(''); });
 
   // ─── Copy buttons ─────────────────────────────────────────────────────────
   function copyText(text, button) {
@@ -329,6 +403,8 @@
       $('server-address').textContent = API;
       $('server').hidden = false;
     }
+    load(system);
+  } else if (LIST) {
     load(system);
   }
 })();

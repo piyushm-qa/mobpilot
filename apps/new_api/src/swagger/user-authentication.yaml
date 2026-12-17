@@ -130,8 +130,66 @@ paths:
             DESKTOP_ACCESS_REQUIRED (desktop client, the admin has not given access),
             TEMP_PASSWORD_EXPIRED (the emailed temporary password is older than 7 days),
             ADMIN_ACCESS_REQUIRED (admin_web without an admin role)
-        "404": { description: "admin_web from another computer (the admin panel is this PC only)" }
+        "404": { description: "admin_web from another computer when ADMIN_LOOPBACK_ONLY is on (the office server)" }
         "429": { $ref: "#/components/responses/RateLimited" }
+
+  /auth/signin/verify-code:
+    post:
+      tags: [Account Authentication]
+      summary: "Admin panel: finish signing in with the emailed 6-digit code"
+      description: >
+        When ADMIN_SIGNIN_CODE is on (the cloud server), a right password for admin_web answers
+        `{ code_required: true, challenge, expires_in, email_hint }` instead of a session, and emails
+        a 6-digit code valid for 10 minutes. This route takes that challenge and the code and answers
+        exactly like sign-in: an admin token, and the `mp_admin_rt` cookie. Each code allows 5 tries
+        and works once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [challenge, code]
+              properties:
+                challenge: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+                code: { type: string, pattern: '^\d{6}$' }
+                client: { type: string, enum: [admin_web], default: admin_web }
+      responses:
+        "200":
+          description: Signed in
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ResponseWrapper"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/MemberSession" }
+        "400": { description: "CODE_WRONG (meta.tries_left), CODE_EXPIRED (expired, used, 5 wrong tries or an unknown challenge) or VALIDATION_ERROR" }
+        "403": { description: "ACCOUNT_SUSPENDED, ACCOUNT_DELETED, ADMIN_ACCESS_REQUIRED or TEMP_PASSWORD_EXPIRED" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /auth/signin/resend-code:
+    post:
+      tags: [Account Authentication]
+      summary: "Admin panel: email a new code for the same sign-in"
+      description: At most once a minute and 3 codes per sign-in; the earlier code stops working.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [challenge]
+              properties:
+                challenge: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+                client: { type: string, enum: [admin_web], default: admin_web }
+      responses:
+        "200": { description: "data: { expires_in }" }
+        "400": { description: "CODE_EXPIRED: sign in again" }
+        "429": { description: "RATE_LIMITED, with meta.retry_after in seconds" }
 
   /auth/refresh-token:
     post:

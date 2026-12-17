@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { compareVersions, type UpdateView } from '@mobpilot/shared';
 import type { TrustedKey } from '../permit';
 import { download, DownloadError, fileSha512 } from './download';
-import { checkOffer, parseOffer, type InstallerKind, type ReleaseManifest, type OfferRefusal } from './release';
+import { checkOffer, parseOffer, type InstallerKind, type ReleaseManifest, type ReleaseOffer, type OfferRefusal } from './release';
 
 /** What installing did: MobPilot is quitting for the installer, or it stays and says why. */
 export type ApplyResult =
@@ -36,11 +36,11 @@ export interface UpdaterOptions {
 const PENDING = 'pending-update.json';
 
 const REFUSED: Record<OfferRefusal, string> = {
-  signature: "The update offered by the office server isn't signed with the MobPilot release key, so MobPilot ignored it. Tell your admin.",
-  manifest: "The update offered by the office server can't be read, so MobPilot ignored it. Tell your admin.",
-  wrong_build: 'The office server offered an update for another kind of computer, so MobPilot ignored it. Tell your admin.',
-  not_newer: 'The office server offered a version that is not newer than this one, so MobPilot ignored it.',
-  mismatch: "The update's details on the office server don't match its signature, so MobPilot ignored it. Tell your admin.",
+  signature: "The update offered by the MobPilot server isn't signed with the MobPilot release key, so MobPilot ignored it. Tell your admin.",
+  manifest: "The update offered by the MobPilot server can't be read, so MobPilot ignored it. Tell your admin.",
+  wrong_build: 'The MobPilot server offered an update for another kind of computer, so MobPilot ignored it. Tell your admin.',
+  not_newer: 'The MobPilot server offered a version that is not newer than this one, so MobPilot ignored it.',
+  mismatch: "The update's details on the MobPilot server don't match its signature, so MobPilot ignored it. Tell your admin.",
 };
 
 type Envelope = { data?: { status?: unknown; release?: unknown } };
@@ -114,7 +114,7 @@ export class Updater {
       body = (await res.json()) as Envelope;
     } catch {
       // Out of reach: nothing changes; the next check tries again.
-      this.set({ checking: false, ...(this.v.status === 'idle' ? { problem: "Couldn't reach the office server to check for updates." } : {}) });
+      this.set({ checking: false, ...(this.v.status === 'idle' ? { problem: "Couldn't reach the MobPilot server to check for updates." } : {}) });
       return;
     }
     const checkedAt = this.now();
@@ -147,7 +147,7 @@ export class Updater {
       return;
     }
     this.set({ checking: false, checkedAt, offer: info, problem: undefined, manual: undefined });
-    void this.fetchRelease(offer.downloadPath, m);
+    void this.fetchRelease(offer, m);
   }
 
   private cancelDownload(): void {
@@ -155,7 +155,7 @@ export class Updater {
     this.downloading = null;
   }
 
-  private async fetchRelease(path: string, m: ReleaseManifest): Promise<void> {
+  private async fetchRelease(offer: ReleaseOffer, m: ReleaseManifest): Promise<void> {
     this.cancelDownload();
     const ctl = new AbortController();
     this.downloading = ctl;
@@ -165,7 +165,10 @@ export class Updater {
     try {
       await this.clean(m.version);
       await download({
-        url: `${this.o.server()}${path}`, dest: file, size: m.size, sha512: m.sha512, signal: ctl.signal,
+        // The cloud server's file in Blob when it names one, otherwise the server's own download path.
+        url: offer.downloadUrl ?? `${this.o.server()}${offer.downloadPath}`,
+        ifRange: !offer.downloadUrl,
+        dest: file, size: m.size, sha512: m.sha512, signal: ctl.signal,
         ...(this.o.fetch ? { fetch: this.o.fetch } : {}),
         ...(this.o.freeBytes ? { freeBytes: this.o.freeBytes } : {}),
         onProgress: (received) => {

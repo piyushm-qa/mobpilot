@@ -58,7 +58,8 @@ const ownerUrl = (): string => {
   return envs.MIGRATION_DATABASE_URL;
 };
 
-const sslOptions = (): Record<string, unknown> => {
+/** TLS for the owner connection, as sequelizeConfig.js sets it for the app (production: verified). */
+export const sslOptions = (): Record<string, unknown> => {
   const config = require(path.join(__dirname, "sequelizeConfig.js"))[envs.NODE_ENV];
   return config?.dialectOptions?.ssl ? { ssl: config.dialectOptions.ssl } : {};
 };

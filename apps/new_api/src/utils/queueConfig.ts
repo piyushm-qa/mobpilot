@@ -1,11 +1,19 @@
-// queueConfig.ts: the queue facade (BullMQ on Redis).
+// queueConfig.ts: the queue facade (BullMQ on Redis, or direct sending where no worker runs).
 import { randomUUID } from "crypto";
-import { Job, Worker } from "bullmq";
+import type { Job, Worker } from "bullmq";
 import envs from "./envConfig";
-import { addSyncLog, APILogsStatus, queueListEnum, updateSyncLog } from "../helpers/queue";
+import { addSyncLog, APILogsStatus, queueListEnum, queueProcessList, updateSyncLog } from "../helpers/queue";
 import { processQueueOperation } from "../services/processQueue";
-import { closeQueues, getQueue } from "../queues";
-import { closeRedisConnections, workerConnection } from "./redisConfig";
+import { insideAfterResponse, runAfterResponse } from "./afterResponse";
+
+// BullMQ and Redis load only in redis mode, so a serverless function never opens a Redis connection.
+// In redis mode they load with this module (as a plain import would), so a copy of this module made
+// with jest.isolateModules gets its own Redis connection settings.
+type RedisModules = { queues: typeof import("../queues"); config: typeof import("./redisConfig") };
+const loadRedis = (): RedisModules => ({ queues: require("../queues"), config: require("./redisConfig") });
+let redis: RedisModules | null = envs.QUEUE_MODE === "direct" ? null : loadRedis();
+const redisQueues = () => (redis ??= loadRedis()).queues;
+const redisConfig = () => (redis ??= loadRedis()).config;
 
 export interface QueuePayload {
   process: string;
@@ -54,8 +62,9 @@ class QueueService {
       logged = false;
       console.error(`[queue] could not write the queue_logs row for ${logId}:`, error);
     }
+    if (envs.QUEUE_MODE === "direct") return this.runDirect(queueName, params, logId, jobId);
     try {
-      await withTimeout(getQueue(queueName).add(params.process, params.data, { jobId }), ENQUEUE_TIMEOUT_MS);
+      await withTimeout(redisQueues().getQueue(queueName).add(params.process, params.data, { jobId }), ENQUEUE_TIMEOUT_MS);
       return jobId;
     } catch (error: any) {
       console.error(`[queue] failed to add a ${params.process} job to ${queueName}: ${error?.message ?? error}`);
@@ -66,6 +75,35 @@ class QueueService {
       }
       return undefined;
     }
+  }
+
+  /**
+   * Direct mode: the same job handler a worker runs, started right after the answer is sent, with
+   * the retries BullMQ would make (QUEUE_DIRECT_RETRY_MS). Called from background work, it runs in
+   * that work; called from a request, it becomes background work of its own. Tenant provisioning
+   * never runs here: it needs the schema owner and must not run inside a web request.
+   */
+  private async runDirect(queueName: string, params: QueuePayload, logId: string, jobId: string): Promise<string | undefined> {
+    if (params.process === queueProcessList.PROVISION_TENANT) {
+      await updateSyncLog(logId, APILogsStatus.FAIL, new Date().toISOString(), "no tenant worker in direct mode").catch(() => undefined);
+      return undefined;
+    }
+    const delays = envs.QUEUE_DIRECT_RETRY_MS;
+    const job = async () => {
+      for (let attempt = 0; attempt < delays.length; attempt++) {
+        if (delays[attempt] > 0) await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+        const finalAttempt = attempt === delays.length - 1;
+        try {
+          await processQueueOperation({ process: params.process, data: params.data }, logId, { finalAttempt });
+          return;
+        } catch (error: any) {
+          console.error(`[queue] ${queueName} job ${jobId} (${params.process}) attempt ${attempt + 1} failed: ${error?.message ?? error}`);
+        }
+      }
+    };
+    if (insideAfterResponse()) await job();
+    else void runAfterResponse(job, `${params.process} job`);
+    return jobId;
   }
 }
 
@@ -78,8 +116,8 @@ const workers: Worker[] = [];
 const concurrencyFor = (queueName: string) =>
   queueName === queueListEnum.mailQueueList ? envs.QUEUE_MAIL_CONCURRENCY : 1;
 
-/** QUEUE_WORKERS=off runs this process as a producer only (e.g. a web-only instance). */
-export const shouldRunWorkers = () => envs.QUEUE_WORKERS !== "off";
+/** QUEUE_WORKERS=off runs this process as a producer only (e.g. a web-only instance); direct mode has no workers. */
+export const shouldRunWorkers = () => envs.QUEUE_WORKERS !== "off" && envs.QUEUE_MODE !== "direct";
 
 /**
  * Starts one BullMQ Worker per queue name in this process. Each entrypoint says what it consumes:
@@ -87,6 +125,8 @@ export const shouldRunWorkers = () => envs.QUEUE_WORKERS !== "off";
  *   src/workers/tenantWorker.ts  tenant-provisioning (needs the schema-owner connection)
  */
 export const startWorkers = (queueNames: string[]) => {
+  const { Worker } = require("bullmq") as typeof import("bullmq");
+  const { workerConnection } = redisConfig();
   for (const name of queueNames) {
     if (workers.some((w) => w.name === name)) continue;
     const worker = new Worker(
@@ -113,8 +153,9 @@ export const startWorkers = (queueNames: string[]) => {
  */
 export const stopWorkers = async (): Promise<void> => {
   await Promise.all(workers.splice(0).map((w) => w.close().catch(() => undefined)));
-  await closeQueues();
-  await closeRedisConnections();
+  if (envs.QUEUE_MODE === "direct") return;
+  await redisQueues().closeQueues();
+  await redisConfig().closeRedisConnections();
 };
 
 module.exports = { queue, queueLogId, shouldRunWorkers, startWorkers, stopWorkers };

@@ -18,10 +18,21 @@ import { createError } from "../helpers/common";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const FREE_SPACE_MARGIN_BYTES = 2 * 1024 ** 3;
 
-export const releasesEnabled = () => Boolean(envs.RELEASES_DIR.trim());
+/** Disk mode needs RELEASES_DIR; Blob mode (services/releaseBlob.ts) needs BLOB_READ_WRITE_TOKEN. */
+export const releasesEnabled = () =>
+  envs.RELEASE_STORAGE === "blob" ? Boolean(envs.BLOB_READ_WRITE_TOKEN) : Boolean(envs.RELEASES_DIR.trim());
+
+export const releasesOff = () =>
+  createError(
+    envs.RELEASE_STORAGE === "blob"
+      ? "Releases are off on this server (BLOB_READ_WRITE_TOKEN is empty)."
+      : "Releases are off on this server (RELEASES_DIR is empty).",
+    "RELEASES_OFF",
+    503
+  );
 
 const root = () => {
-  if (!releasesEnabled()) throw createError("Releases are off on this server (RELEASES_DIR is empty).", "RELEASES_OFF", 503);
+  if (!envs.RELEASES_DIR.trim()) throw releasesOff();
   return path.resolve(envs.RELEASES_DIR.trim());
 };
 
@@ -130,7 +141,7 @@ export const releaseFileExists = async (uuid: string) => {
 
 /** Removes unfinished uploads older than the given age. Returns how many. */
 export const removeStaleParts = async (olderThanMs: number): Promise<number> => {
-  if (!releasesEnabled()) return 0;
+  if (!envs.RELEASES_DIR.trim()) return 0;
   let removed = 0;
   const dir = root();
   const entries = await fs.promises.readdir(dir).catch(() => [] as string[]);

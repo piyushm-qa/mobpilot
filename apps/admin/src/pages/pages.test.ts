@@ -50,6 +50,21 @@ describe('the actions a person row offers', () => {
     expect(actions).not.toContain('send');
   });
 
+  it('offers Approve first for someone waiting for approval, and no access switch or new password', () => {
+    const actions = rowActions(admin(), person({ desktop_access: false, status: 'pending' }));
+    expect(actions).toEqual(['approve', 'edit', 'sign_out', 'disable', 'delete']);
+  });
+
+  it('offers to turn access on, not Approve, for someone whose email is not confirmed', () => {
+    const actions = rowActions(admin(), person({ desktop_access: false, email_verified: false, status: 'unconfirmed' }));
+    expect(actions).toContain('access_on');
+    expect(actions).not.toContain('approve');
+  });
+
+  it('does not offer Approve without permission to change people', () => {
+    expect(rowActions(admin(['user_management.read']), person({ desktop_access: false, status: 'pending' }))).toEqual([]);
+  });
+
   it('offers Enable, and no new password, for a disabled person', () => {
     const actions = rowActions(admin(), person({ status: 'disabled' }));
     expect(actions).toContain('enable');

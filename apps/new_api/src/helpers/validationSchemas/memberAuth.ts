@@ -33,6 +33,27 @@ const linkToken = Joi.string().min(20).max(200).required().messages({
   "string.max": "This link is invalid or has expired",
 });
 
+/** The challenge the admin sign-in answered with: the random token, base64url. */
+const challenge = Joi.string().pattern(/^[A-Za-z0-9_-]{43}$/).required().messages({
+  "any.required": "Sign in again",
+  "string.pattern.base": "Sign in again",
+});
+
+export const SigninCodeSchema = Joi.object({
+  challenge,
+  code: Joi.string().trim().pattern(/^\d{6}$/).required().messages({
+    "any.required": "Enter the 6-digit code",
+    "string.empty": "Enter the 6-digit code",
+    "string.pattern.base": "Enter the 6-digit code from the email",
+  }),
+  client: Joi.string().valid("admin_web").default("admin_web"),
+});
+
+export const SigninCodeResendSchema = Joi.object({
+  challenge,
+  client: Joi.string().valid("admin_web").default("admin_web"),
+});
+
 export const SignupSchema = Joi.object({
   first_name: Joi.string().trim().min(1).max(100).required().messages({ "any.required": "First name is required", "string.empty": "First name is required" }),
   last_name: Joi.string().trim().max(100).allow("").optional(),

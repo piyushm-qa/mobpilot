@@ -10,6 +10,8 @@ import {
   LinkTokenSchema,
   RefreshTokenSchema,
   ResetPasswordSchema,
+  SigninCodeResendSchema,
+  SigninCodeSchema,
   SigninSchema,
   SignupSchema,
 } from "@/helpers/validationSchemas/memberAuth";
@@ -19,11 +21,13 @@ import {
   logout,
   logoutAll,
   refreshToken,
+  resendSigninCode,
   resendVerification,
   resetPassword,
   signin,
   signup,
   verifyEmail,
+  verifySigninCode,
 } from "@/controllers/authController";
 
 /**
@@ -41,6 +45,9 @@ router.post("/resend-verification", authLimiter(), validationMiddleware(EmailSch
 router.post("/forgot-password", authLimiter(), validationMiddleware(EmailSchema), forgotPassword);
 router.post("/reset-password", authLimiter(), validationMiddleware(ResetPasswordSchema), resetPassword);
 router.post("/signin", authLimiter(), signinEmailLimiter(), validationMiddleware(SigninSchema), signin);
+// Admin sign-in, second step (ADMIN_SIGNIN_CODE): the 6-digit code emailed after the password.
+router.post("/signin/verify-code", authLimiter(), validationMiddleware(SigninCodeSchema), verifySigninCode);
+router.post("/signin/resend-code", authLimiter(), validationMiddleware(SigninCodeResendSchema), resendSigninCode);
 router.post(
   "/refresh-token",
   refreshIpLimiter(),

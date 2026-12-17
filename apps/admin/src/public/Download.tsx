@@ -15,6 +15,8 @@ interface Installer {
   sha512: string;
   download_path: string;
   published_at: string | null;
+  /** False for installers older than 4.1 (listed from the website): no sign-in and no in-app updates. */
+  sign_in?: boolean;
 }
 
 type DesktopOs = 'windows' | 'linux';
@@ -28,6 +30,10 @@ const archName = (arch: string) => (arch === 'arm64' ? 'ARM 64-bit' : arch === '
 /** "Windows", "Linux (ARM)": the name on a download button. */
 const buttonName = (i: Installer) => `${platformInfo(i.platform)?.name ?? i.platform}${i.arch === 'arm64' ? ' (ARM)' : ''}`;
 
+/** This server's release files, or https links from the server's checked list; nothing else becomes a link. */
+const safeHref = (path: string) => (/^\/api\/app\/releases\/[A-Za-z0-9-]+\/file$/.test(path) || /^https:\/\//.test(path) ? path : undefined);
+const withSignIn = (files: Installer[]) => files.some((f) => f.sign_in !== false);
+
 const DOWNLOAD_LINK = 'inline-flex shrink-0 items-center justify-center gap-2 rounded-control font-semibold whitespace-nowrap transition-colors';
 
 /**
@@ -39,6 +45,12 @@ export function Download() {
   const [items, setItems] = useState<Installer[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const system = useMemo(currentSystem, []);
+  // Whether to show the sign-in steps: from the installer for this computer, else from all of them.
+  const signIn = useMemo(() => {
+    if (!items?.length) return true;
+    const mine = pickInstaller(items, system);
+    return mine ? mine.sign_in !== false : withSignIn(items);
+  }, [items, system]);
 
   const load = () => {
     setError(null);
@@ -55,9 +67,9 @@ export function Download() {
 
   return (
     <div className="grid min-h-screen grid-cols-1 gap-3 bg-bg p-3">
-      <Hero items={items} error={error} system={system} onRetry={load} />
-      {items && items.length > 0 && <AllDownloads items={items} system={system} />}
-      <AfterInstall />
+      <Hero items={items} error={error} system={system} signIn={signIn} onRetry={load} />
+      {items && items.length > 0 && <AllDownloads items={items} system={system} signIn={signIn} />}
+      {signIn && <AfterInstall />}
       <Footer />
     </div>
   );
@@ -65,7 +77,7 @@ export function Download() {
 
 // ─── Top: the download for this computer ─────────────────────────────────────
 
-function Hero({ items, error, system, onRetry }: { items: Installer[] | null; error: string | null; system: System; onRetry: () => void }) {
+function Hero({ items, error, system, signIn, onRetry }: { items: Installer[] | null; error: string | null; system: System; signIn: boolean; onRetry: () => void }) {
   return (
     <section className="dl-hero relative -mx-3 -mt-3 overflow-hidden rounded-b-[20px] bg-surface-1 sm:rounded-b-[28px]">
       <nav className="relative z-[2] flex items-center justify-between gap-4 px-5 py-5 sm:px-10" aria-label="Download page">
@@ -74,14 +86,14 @@ function Hero({ items, error, system, onRetry }: { items: Installer[] | null; er
           {!!items?.length && (
             <a href="#all-downloads" className="hidden rounded-control px-3 py-2 hover:bg-surface-2 hover:text-fg sm:inline-block">All downloads</a>
           )}
-          <a href="#after-install" className="rounded-control px-3 py-2 hover:bg-surface-2 hover:text-fg">After you install</a>
+          {signIn && <a href="#after-install" className="rounded-control px-3 py-2 hover:bg-surface-2 hover:text-fg">After you install</a>}
         </div>
       </nav>
 
       <div className="relative z-[2] mx-auto grid max-w-[46rem] justify-items-center gap-5 px-5 pt-12 text-center sm:pt-20">
         <h1 className="text-[clamp(2.5rem,6.4vw,4.5rem)] leading-[1.04] font-extrabold tracking-[-0.04em] text-balance text-fg">Download MobPilot</h1>
         <p className="max-w-[38rem] text-body text-fg-2 sm:text-[18px] sm:leading-[28px]">
-          Install MobPilot on this computer, then sign in with the email and temporary password from your invite.
+          {signIn ? 'Install MobPilot on this computer, then sign in with the email and temporary password from your invite.' : 'Install MobPilot on this computer.'}
         </p>
       </div>
 
@@ -125,7 +137,7 @@ function HeroCard({ items, error, system, onRetry }: { items: Installer[] | null
             </p>
           </div>
         </div>
-        <a href={i.download_path} download={i.file_name}
+        <a href={safeHref(i.download_path)} download={i.file_name}
           className={cx(DOWNLOAD_LINK, 'mt-6 h-14 w-full bg-accent px-6 text-body text-accent-fg hover:bg-accent-hover')}>
           <DownloadIcon size={20} />Download for {buttonName(i)}
         </a>
@@ -157,13 +169,15 @@ function HeroCard({ items, error, system, onRetry }: { items: Installer[] | null
 
 // ─── Every published file ────────────────────────────────────────────────────
 
-function AllDownloads({ items, system }: { items: Installer[]; system: System }) {
+function AllDownloads({ items, system, signIn }: { items: Installer[]; system: System; signIn: boolean }) {
   const mine = pickInstaller(items, system);
   return (
     <section id="all-downloads" className="scroll-mt-3 rounded-[20px] bg-surface-1 px-5 py-14 sm:rounded-[28px] sm:px-10 lg:px-16 lg:py-20">
       <div className="max-w-[40rem]">
         <h2 className="text-[clamp(1.75rem,3.6vw,2.5rem)] leading-[1.1] font-extrabold tracking-[-0.03em] text-fg">All downloads</h2>
-        <p className="mt-3 text-body text-fg-2">The newest version for each platform. You install MobPilot once; after that, new versions arrive inside the app.</p>
+        <p className="mt-3 text-body text-fg-2">
+          {signIn ? 'The newest version for each platform. You install MobPilot once; after that, new versions arrive inside the app.' : 'The newest version for each platform.'}
+        </p>
       </div>
       <div className="mt-10 grid grid-cols-1 gap-3 lg:grid-cols-2">
         {PLATFORMS.map((p) => (
@@ -208,7 +222,7 @@ function PlatformCard({ platform, files, mine }: { platform: (typeof PLATFORMS)[
                     <Facts parts={[`Version ${f.version}`, formatBytes(f.size_bytes), f.published_at ? formatDate(f.published_at) : null]} />
                   </p>
                 </div>
-                <a href={f.download_path} download={f.file_name} aria-label={`Download ${f.file_name}`}
+                <a href={safeHref(f.download_path)} download={f.file_name} aria-label={`Download ${f.file_name}`}
                   className={cx(DOWNLOAD_LINK, 'h-10 px-4 text-label',
                     primary ? 'bg-accent text-accent-fg hover:bg-accent-hover' : 'border border-line-strong bg-surface-1 text-fg hover:bg-surface-2')}>
                   <DownloadIcon size={16} />Download
@@ -227,7 +241,7 @@ function PlatformCard({ platform, files, mine }: { platform: (typeof PLATFORMS)[
               <>
                 <li>Open the installer you downloaded.</li>
                 <li>If Windows says "Windows protected your PC", choose More info, then Run anyway.</li>
-                <li>Choose "Only for me", then finish the setup. Updates then install without asking for an administrator.</li>
+                <li>Choose "Only for me", then finish the setup.{withSignIn(files) && ' Updates then install without asking for an administrator.'}</li>
               </>
             ) : (
               <>

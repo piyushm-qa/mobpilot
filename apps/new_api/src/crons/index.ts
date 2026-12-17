@@ -1,21 +1,19 @@
 import cron from "node-cron";
-import { cleanupReleases } from "../services/releaseService";
+import { runDailyCleanup } from "../services/maintenanceService";
 
 /**
  * Scheduled jobs of the API process (loaded by src/server.ts only, never by tests).
- * - 03:15 every day: release files beyond the newest 3 per platform, unfinished uploads and
- *   week-old drafts are removed (services/releaseService.ts cleanupReleases).
+ * - 03:15 every day: release files beyond the newest 3 per platform, unfinished uploads,
+ *   week-old drafts, ended rate-limit windows and old sign-in codes are removed
+ *   (services/maintenanceService.ts). The cloud server runs the same from a Vercel Cron.
  */
 const runCrons = () => {
   try {
     cron.schedule("15 3 * * *", async () => {
       try {
-        const result = await cleanupReleases();
-        if (result.files_removed || result.parts_removed || result.drafts_removed) {
-          console.log(`release cleanup: ${JSON.stringify(result)}`);
-        }
+        console.log(`daily clean-up: ${JSON.stringify(await runDailyCleanup())}`);
       } catch (error) {
-        console.error("release cleanup failed:", error);
+        console.error("daily clean-up failed:", error);
       }
     });
     console.log("✅ All cron jobs initialized successfully");

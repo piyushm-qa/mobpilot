@@ -2,7 +2,9 @@ import { Request, Response } from "express";
 import generalResponse, { fail } from "@/helpers/generalResponse";
 import {
   checkForUpdate,
+  completeBlobUpload,
   createDraft,
+  createUploadToken,
   latestDownloads,
   deleteDraft,
   editRelease,
@@ -40,6 +42,13 @@ export const create = handle(async (req) => ({
   status: 201,
 }));
 export const upload = handle(async (req) => ({ data: { release: await uploadReleaseFile(actor(req), req.params.uuid, req, meta(req)) }, message: "Installer uploaded" }));
+/** Blob mode: a one-hour token for putting this draft's file straight into Blob. */
+export const uploadToken = handle(async (req) => ({ data: { upload: await createUploadToken(req.params.uuid) }, message: "" }));
+/** Blob mode: the file is in place; it is checked against the signed manifest. */
+export const completeUpload = handle(async (req) => ({
+  data: { release: await completeBlobUpload(actor(req), req.params.uuid, req.body.pathname, meta(req)) },
+  message: "Installer uploaded",
+}));
 export const publish = handle(async (req) => ({ data: { release: await publishRelease(actor(req), req.params.uuid, meta(req)) }, message: "Published" }));
 export const withdraw = handle(async (req) => ({ data: { release: await withdrawRelease(actor(req), req.params.uuid, meta(req)) }, message: "Withdrawn" }));
 export const edit = handle(async (req) => ({ data: { release: await editRelease(actor(req), req.params.uuid, req.body, meta(req)) }, message: "Saved" }));
@@ -68,11 +77,17 @@ const MAX_DOWNLOADS = 5;
 
 /**
  * GET /api/app/releases/:uuid/file: the installer, resumable (Range) with an ETag from its
- * SHA-512. The saved name is built by the server. At most 5 downloads run at once.
+ * SHA-512. The saved name is built by the server. At most 5 downloads run at once. In Blob mode
+ * it is a redirect to the file's own address, never cached, so a withdrawn release stops at once.
  */
 export const download = async (req: Request, res: Response) => {
   try {
     const release = await findDownloadable(req.params.uuid);
+    const blobUrl = release.get("blob_url") as string | null;
+    if (blobUrl) {
+      res.setHeader("Cache-Control", "no-store");
+      return res.redirect(302, `${blobUrl}?download=1`);
+    }
     if (activeDownloads >= MAX_DOWNLOADS) {
       res.setHeader("Retry-After", "30");
       return generalResponse(res, { retry_after: 30 }, "Many people are downloading right now. Try again in a moment.", "error", 503, "BUSY");

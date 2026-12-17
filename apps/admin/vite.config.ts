@@ -22,8 +22,14 @@ export default defineConfig({
         index: fileURLToPath(new URL('index.html', import.meta.url)),
         public: fileURLToPath(new URL('public.html', import.meta.url)),
       },
-      // React, the shared kit and the CSS both pages use: one cached file with a plain name.
-      output: { manualChunks: (id) => (/node_modules|packages[\\/]ui[\\/]|admin[\\/]src[\\/](lib|shell)[\\/]|index\.css/.test(id) ? 'shared' : undefined) },
+      // React, the shared kit and the CSS both pages use: one cached file with a plain name. The
+      // Blob upload client stays in its own chunk, loaded only when an installer is uploaded.
+      output: {
+        manualChunks: (id) =>
+          /@vercel[\\/]|blobUpload/.test(id)
+            ? undefined
+            : /node_modules|packages[\\/]ui[\\/]|admin[\\/]src[\\/](lib|shell)[\\/]|index\.css/.test(id) ? 'shared' : undefined,
+      },
     },
   },
   server: {

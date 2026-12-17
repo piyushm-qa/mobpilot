@@ -59,11 +59,11 @@ function CantReach({ onRetry }: { onRetry: () => void }) {
   return (
     <SplitLayout
       headline="Manage who uses MobPilot"
-      lead="Add people, send their sign-in details, and publish new versions of the app for everyone in the office."
+      lead="Approve people who sign up, add people yourself, and publish new versions of the app for everyone."
     >
       <h2 className="text-h3 font-bold tracking-[-0.01em]">Can't reach the MobPilot server</h2>
       <p className="mt-2 text-body-s text-fg-2">
-        The server on this PC is not answering. Check that it is running (the "MobPilot server" task, see docs/OFFICE_SERVER.md), then try again.
+        The server is not answering. Check your internet connection, then try again in a minute.
       </p>
       <Button variant="primary" size="lg" className="mt-8 w-full" icon={<RefreshCw size={18} />} onClick={onRetry}>Try again</Button>
     </SplitLayout>

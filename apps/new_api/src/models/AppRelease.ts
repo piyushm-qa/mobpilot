@@ -24,6 +24,8 @@ export type AppReleaseAttributes = {
   key_id: string;
   uploaded_at?: Date | null;
   file_removed_at?: Date | null;
+  /** The installer in Vercel Blob (RELEASE_STORAGE=blob). */
+  blob_url?: string | null;
   published_at?: Date | null;
   withdrawn_at?: Date | null;
   created_by?: string | null;
@@ -61,6 +63,7 @@ module.exports = (sequelize: Sequelize) => {
       key_id: { type: DataTypes.STRING(32), allowNull: false },
       uploaded_at: { type: DataTypes.DATE, allowNull: true },
       file_removed_at: { type: DataTypes.DATE, allowNull: true },
+      blob_url: { type: DataTypes.STRING(500), allowNull: true },
       published_at: { type: DataTypes.DATE, allowNull: true },
       withdrawn_at: { type: DataTypes.DATE, allowNull: true },
       created_by: { type: DataTypes.BIGINT, allowNull: true, references: { model: "users", key: "id" } },

@@ -9,10 +9,11 @@ import { identityProvider } from "./identityProvider";
 import { revokeSessions, RequestMeta, REVOKE_REASONS } from "./sessionService";
 import { writePlatformAudit } from "./auditService";
 import { InviteReason, queueInvite } from "./inviteService";
-import { normalizeEmail } from "./authService";
+import { deliver, linkMail, normalizeEmail } from "./authService";
 import { roleRank } from "./adminAccessService";
 import { clock } from "../utils/clock";
 import { advisoryXactLock } from "../utils/dbLocks";
+import envs from "../utils/envConfig";
 
 /**
  * The admin panel's people: add, edit, send a new temporary password, desktop access on/off,
@@ -24,7 +25,9 @@ import { advisoryXactLock } from "../utils/dbLocks";
  * - Every change writes an audit row. A mail goes out only after the change has committed.
  */
 
-export const USER_STATUSES = ["active", "waiting", "email_not_sent", "access_off", "disabled"] as const;
+// pending: signed up themselves and confirmed the email, waiting for the admin's approval;
+// unconfirmed: signed up themselves, email not confirmed yet.
+export const USER_STATUSES = ["active", "waiting", "email_not_sent", "pending", "unconfirmed", "access_off", "disabled"] as const;
 export type AdminUserStatus = (typeof USER_STATUSES)[number];
 
 export interface AdminActor {
@@ -64,7 +67,11 @@ const iso = (value: unknown) => (value ? new Date(value as string).toISOString()
 /** One status per person, in this order (matches STATUS_SQL). */
 const statusOf = (row: any): AdminUserStatus => {
   if (row.is_suspended || row.is_active === false) return "disabled";
-  if (!row.desktop_access) return "access_off";
+  if (!row.desktop_access) {
+    // Signed up on the website and never given access by an admin.
+    if (!row.invited_by && !row.desktop_access_at) return row.email_verified_at ? "pending" : "unconfirmed";
+    return "access_off";
+  }
   if (row.invite_status === "failed") return "email_not_sent";
   // Waiting: the invite is on its way (no usable password yet) or the temporary one is not changed.
   if (row.temp_password_expires_at || row.invite_status === "queued") return "waiting";
@@ -72,9 +79,12 @@ const statusOf = (row: any): AdminUserStatus => {
 };
 
 const DISABLED = "(u.is_suspended = true OR u.is_active = false)";
+const NEVER_APPROVED = "(u.invited_by IS NULL AND u.desktop_access_at IS NULL)";
 const STATUS_SQL: Record<AdminUserStatus, string> = {
   disabled: DISABLED,
-  access_off: `NOT ${DISABLED} AND u.desktop_access = false`,
+  pending: `NOT ${DISABLED} AND u.desktop_access = false AND ${NEVER_APPROVED} AND u.email_verified_at IS NOT NULL`,
+  unconfirmed: `NOT ${DISABLED} AND u.desktop_access = false AND ${NEVER_APPROVED} AND u.email_verified_at IS NULL`,
+  access_off: `NOT ${DISABLED} AND u.desktop_access = false AND NOT ${NEVER_APPROVED}`,
   email_not_sent: `NOT ${DISABLED} AND u.desktop_access = true AND u.invite_status = 'failed'`,
   waiting: `NOT ${DISABLED} AND u.desktop_access = true AND COALESCE(u.invite_status, '') <> 'failed'
     AND (u.temp_password_expires_at IS NOT NULL OR u.invite_status = 'queued')`,
@@ -114,7 +124,7 @@ const toDto = (row: any): AdminUserDto => {
 const SELECT_USERS = `
   SELECT u.id, u.uuid, u.first_name, u.last_name, u.email, u.phone, u.team, u.job_title,
          u.desktop_access, u.is_active, u.is_suspended, u.temp_password_expires_at,
-         u.invite_status, u.invited_at, u.email_verified_at, u.created_at,
+         u.invite_status, u.invited_at, u.invited_by, u.desktop_access_at, u.email_verified_at, u.created_at,
          s.created_at AS last_sign_in_at, s.last_seen_at, s.device_name, s.client_platform, s.client_version,
          COALESCE(r.roles, '{}') AS roles
     FROM users u
@@ -276,6 +286,7 @@ export const addUser = async (actor: AdminActor, input: UserDetailsInput, meta: 
         team: blankToNull(input.team),
         job_title: blankToNull(input.job_title),
         desktop_access: true,
+        desktop_access_at: now,
         invited_by: actor.id,
         is_active: true,
         is_verified: false,
@@ -357,26 +368,49 @@ export const sendNewPassword = async (actor: AdminActor, uuid: string, meta: Req
  * nobody keeps an account they registered with a colleague's address.
  */
 export const setDesktopAccess = async (actor: AdminActor, uuid: string, enabled: boolean, meta: RequestMeta) => {
-  const invite = await db.sequelize.transaction(async (transaction: Transaction) => {
+  const outcome = await db.sequelize.transaction(async (transaction: Transaction) => {
     const row = await lockTarget(actor, uuid, transaction);
     if (Boolean(row.desktop_access) === enabled) return null;
-    await updateUser({ desktop_access: enabled, updated_at: clock.now() }, { where: { id: row.id }, transaction });
+    const now = clock.now();
+    const firstApproval = enabled && !row.invited_by && !row.desktop_access_at;
+    await updateUser(
+      { desktop_access: enabled, ...(enabled && !row.desktop_access_at ? { desktop_access_at: now } : {}), updated_at: now },
+      { where: { id: row.id }, transaction }
+    );
     let reason: InviteReason | null = null;
+    let approved = false;
+    const active = !row.is_suspended && row.is_active !== false;
     if (enabled) {
       if (!row.email_verified_at || row.temp_password_expires_at) {
         await revokeSessions({ userId: row.id }, "access_granted_new_password", transaction);
-        if (!row.is_suspended && row.is_active !== false) reason = row.invited_at ? "new_password" : "invite";
+        if (active) reason = row.invited_at ? "new_password" : "invite";
+      } else if (firstApproval && active) {
+        // They signed up themselves and chose their own password: tell them they can sign in.
+        approved = true;
       }
     } else {
       await revokeSessions({ userId: row.id, client: "desktop" }, REVOKE_REASONS.desktopAccessOff, transaction);
       await updateUser({ invite_status: null }, { where: { id: row.id }, transaction });
     }
-    await audit(actor, enabled ? "admin.desktop_access_on" : "admin.desktop_access_off", row, meta, transaction);
-    return reason;
+    await audit(actor, enabled ? (firstApproval ? "admin.signup_approved" : "admin.desktop_access_on") : "admin.desktop_access_off", row, meta, transaction);
+    return { reason, approved, row };
   });
-  if (invite) await queueInvite(uuid, invite);
+  if (outcome?.reason) await queueInvite(uuid, outcome.reason);
+  if (outcome?.approved) deliver(approvedMail(outcome.row));
   return toDto(await loadRow(uuid));
 };
+
+/** "You can now use MobPilot": the admin approved someone who signed up on the website. */
+const approvedMail = (row: any) =>
+  linkMail(row.email, "You can now use MobPilot", {
+    title: "You're approved",
+    firstName: row.first_name,
+    message: "Your admin approved your MobPilot account. Download MobPilot, then sign in with your email and the password you chose.",
+    buttonText: "Download MobPilot",
+    buttonLink: envs.DOWNLOAD_URL || `${envs.PUBLIC_WEB_URL}/download`,
+    note: "Forgot your password? Reset it from the sign-in screen.",
+    illustration: "welcome",
+  });
 
 /** Ends every session of the person; they sign in again with their password. */
 export const signOutEverywhere = async (actor: AdminActor, uuid: string, meta: RequestMeta) => {

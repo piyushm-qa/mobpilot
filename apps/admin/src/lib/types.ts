@@ -1,6 +1,6 @@
 // Shapes the admin API returns (apps/new_api/src/services/adminUserService.ts, releaseService.ts).
 
-export type UserStatus = 'active' | 'waiting' | 'email_not_sent' | 'access_off' | 'disabled';
+export type UserStatus = 'active' | 'pending' | 'unconfirmed' | 'waiting' | 'email_not_sent' | 'access_off' | 'disabled';
 
 export interface AdminUser {
   uuid: string;
@@ -77,6 +77,8 @@ export interface Release {
 
 export interface ReleaseList {
   enabled: boolean;
+  /** Where installers go: this server's disk, or Vercel Blob (the cloud server). */
+  storage?: 'disk' | 'blob';
   max_size_bytes: number;
   releases: Release[];
   clients: { platform: string; version: string | null; people: number }[];

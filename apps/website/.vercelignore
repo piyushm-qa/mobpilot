@@ -2,3 +2,6 @@
 .env*
 .gitignore
 .vercelignore
+# Kept out of the deployment: the waitlist reader and the tests run on a PC only.
+scripts/
+tests/

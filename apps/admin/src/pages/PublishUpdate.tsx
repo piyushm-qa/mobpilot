@@ -118,8 +118,10 @@ export function PublishUpdate() {
     abort.current = controller;
     setStage({ step: 'uploading', release, progress: 0 });
     try {
-      const data = await upload<{ release: Release }>(`${RELEASES}/${release.uuid}/file`, installer!, (progress) =>
-        setStage((s) => (s.step === 'uploading' ? { ...s, progress } : s)), controller.signal);
+      const onProgress = (progress: number) => setStage((s) => (s.step === 'uploading' ? { ...s, progress } : s));
+      const data = list?.storage === 'blob'
+        ? await (await import('../lib/blobUpload')).uploadToBlob(`${RELEASES}/${release.uuid}`, installer!, onProgress, controller.signal)
+        : await upload<{ release: Release }>(`${RELEASES}/${release.uuid}/file`, installer!, onProgress, controller.signal);
       setStage({ step: 'uploaded', release: data.release });
     } catch (e) {
       const cancelled = e instanceof DOMException && e.name === 'AbortError';

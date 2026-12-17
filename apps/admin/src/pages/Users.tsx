@@ -17,7 +17,7 @@ const USERS = '/api/admin/user-management/users';
 const ROLE_NAME: Record<string, string> = { super_admin: 'Super admin', admin: 'Admin' };
 const roleName = (key: string) => ROLE_NAME[key] ?? key.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 
-type Action = 'send' | 'access_off' | 'access_on' | 'sign_out' | 'disable' | 'enable' | 'delete';
+type Action = 'approve' | 'send' | 'access_off' | 'access_on' | 'sign_out' | 'disable' | 'enable' | 'delete';
 export type RowAction = 'edit' | Action;
 
 /**
@@ -31,9 +31,12 @@ export const rowActions = (me: Me, u: AdminUser): RowAction[] => {
   if (u.is_admin && !me.is_super_admin) return [];
   const actions: RowAction[] = [];
   if (update) {
+    // Someone who signed up on the website and confirmed their email: approving is the next step.
+    if (u.status === 'pending') actions.push('approve');
     actions.push('edit');
     if (u.desktop_access && u.status !== 'disabled') actions.push('send');
-    actions.push(u.desktop_access ? 'access_off' : 'access_on', 'sign_out', u.status === 'disabled' ? 'enable' : 'disable');
+    if (u.status !== 'pending') actions.push(u.desktop_access ? 'access_off' : 'access_on');
+    actions.push('sign_out', u.status === 'disabled' ? 'enable' : 'disable');
   }
   if (can(me, 'user_management.delete')) actions.push('delete');
   return actions;
@@ -43,6 +46,14 @@ export const rowActions = (me: Me, u: AdminUser): RowAction[] => {
 const ACTIONS: Record<Action, (u: AdminUser) => {
   title: string; body: string; confirm: string; danger?: boolean; done: string; failed: string; request: () => Promise<unknown>;
 }> = {
+  approve: (u) => ({
+    title: `Approve ${u.name}?`,
+    body: `They can sign in to the MobPilot app with the password they chose when they signed up. An email tells ${u.email} they're approved, with the download link.`,
+    confirm: 'Approve',
+    done: `${u.name} is approved`,
+    failed: `Could not approve ${u.name}`,
+    request: () => api(`${USERS}/${u.uuid}/desktop-access`, { method: 'PUT', body: { enabled: true } }),
+  }),
   send: (u) => ({
     title: `Send a new password to ${u.name}?`,
     body: `Their current password stops working and they are signed out of the MobPilot app. A new temporary password goes to ${u.email}, and they choose their own when they sign in.`,
@@ -62,7 +73,9 @@ const ACTIONS: Record<Action, (u: AdminUser) => {
   }),
   access_on: (u) => ({
     title: `Turn on access for ${u.name}?`,
-    body: 'They can sign in to the MobPilot app again. If they have not chosen their own password yet, a new temporary password is emailed to them.',
+    body: u.status === 'unconfirmed'
+      ? `They have not confirmed their email yet, so a temporary password goes to ${u.email} and the password they chose stops working.`
+      : 'They can sign in to the MobPilot app again. If they have not chosen their own password yet, a new temporary password is emailed to them.',
     confirm: 'Turn access on',
     done: `Access turned on for ${u.name}`,
     failed: `Could not turn on access for ${u.name}`,
@@ -115,7 +128,11 @@ export function Users() {
   const me = useMe();
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
-  const [status, setStatus] = useState<UserStatus | ''>('');
+  // The "new sign-up" email links to /admin/users?status=pending.
+  const [status, setStatus] = useState<UserStatus | ''>(() => {
+    const wanted = new URLSearchParams(window.location.search).get('status');
+    return wanted && wanted in STATUS ? (wanted as UserStatus) : '';
+  });
   const [page, setPage] = useState(1);
   const [dialog, setDialog] = useState<{ user?: AdminUser } | null>(null);
 
@@ -146,6 +163,7 @@ export function Users() {
   };
 
   const ITEM: Record<RowAction, (u: AdminUser) => MenuItem> = {
+    approve: (u) => ({ label: 'Approve', icon: <UserCheck size={16} />, run: () => void run(u, 'approve') }),
     edit: (u) => ({ label: 'Edit details', icon: <Pencil size={16} />, run: () => setDialog({ user: u }) }),
     send: (u) => ({ label: 'Send new password', icon: <KeyRound size={16} />, run: () => void run(u, 'send') }),
     access_off: (u) => ({ label: 'Turn access off', icon: <ShieldOff size={16} />, run: () => void run(u, 'access_off') }),
@@ -205,10 +223,17 @@ export function Users() {
       key: 'actions',
       header: <span className="sr-only">Actions</span>,
       align: 'right',
-      className: 'w-14',
+      className: 'w-14 whitespace-nowrap',
       cell: (u) => {
         const items = menuFor(u);
-        return items.length ? <RowMenu name={u.name} items={items} /> : null;
+        if (!items.length) return null;
+        const approvable = rowActions(me, u).includes('approve');
+        return (
+          <div className="inline-flex items-center gap-2">
+            {approvable && <Button size="sm" variant="outline" onClick={() => void run(u, 'approve')}>Approve</Button>}
+            <RowMenu name={u.name} items={items} />
+          </div>
+        );
       },
     },
   ];

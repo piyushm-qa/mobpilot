@@ -3,6 +3,8 @@ import type { Release, UserStatus } from './types';
 
 export const STATUS: Record<UserStatus, { label: string; tone: Tone; hint: string }> = {
   active: { label: 'Active', tone: 'success', hint: 'Signed in and chose their own password' },
+  pending: { label: 'Waiting for approval', tone: 'info', hint: 'Signed up on the website and confirmed their email. Approve them to let them use MobPilot' },
+  unconfirmed: { label: 'Email not confirmed', tone: 'neutral', hint: 'Signed up on the website but has not confirmed their email yet' },
   waiting: { label: 'Waiting for first sign-in', tone: 'info', hint: 'Has a temporary password and has not chosen their own yet' },
   email_not_sent: { label: 'Email not sent', tone: 'warning', hint: 'The invite email could not be sent. Send a new password to try again' },
   access_off: { label: 'Access off', tone: 'neutral', hint: 'Cannot sign in to the MobPilot app' },

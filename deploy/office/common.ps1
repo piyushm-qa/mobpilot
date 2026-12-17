@@ -132,7 +132,8 @@ function Stop-OfficeServer([string]$Root) {
   if (Test-Path $pidFile) {
     $serverPid = [int](Get-Content -LiteralPath $pidFile -Raw)
     $proc = Get-Process -Id $serverPid -ErrorAction SilentlyContinue
-    if ($proc -and $proc.ProcessName -eq 'node') { Stop-Process -Id $serverPid -Force }
+    # It may exit by itself first (the stop file or the task's stop), so a process that is already gone is fine.
+    if ($proc -and $proc.ProcessName -eq 'node') { Stop-Process -Id $serverPid -Force -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
   }
 }

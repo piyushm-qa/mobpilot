@@ -18,6 +18,8 @@ export type UserAttributes = {
   password_changed_at?: Date | null;
   last_organization_id?: string | null;
   desktop_access?: boolean;
+  /** When an admin first turned on desktop access (null: a self sign-up waiting for approval). */
+  desktop_access_at?: Date | null;
   temp_password_expires_at?: Date | null;
   invite_status?: InviteStatus | null;
   invited_at?: Date | null;
@@ -103,6 +105,7 @@ module.exports = (sequelize: Sequelize) => {
       password_changed_at: { type: DataTypes.DATE, allowNull: true },
       // Desktop accounts the admin adds (migration 20261216000001).
       desktop_access: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+      desktop_access_at: { type: DataTypes.DATE, allowNull: true },
       // Set while the password is a temporary one; the person must choose their own first.
       temp_password_expires_at: { type: DataTypes.DATE, allowNull: true },
       invite_status: {

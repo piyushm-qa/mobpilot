@@ -45,3 +45,6 @@ apps/desktop/dist-next/
 .mobpilot-release/
 signed-releases.json
 *.sig.json
+
+# The cloud deploy folder (deploy/vercel/deploy.mjs assembles it)
+.vercel-deploy/

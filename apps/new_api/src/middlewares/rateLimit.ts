@@ -3,6 +3,8 @@ import { rateLimit, ipKeyGenerator } from "express-rate-limit";
 import generalResponse from "../helpers/generalResponse";
 import { sha256 } from "../helpers/crypto";
 import { ADMIN_REFRESH_COOKIE, REFRESH_COOKIE } from "../utils/authConfig";
+import envs from "../utils/envConfig";
+import { PostgresRateLimitStore } from "./rateLimitStore";
 
 interface LimiterOptions {
   /** Requests allowed per window. */
@@ -26,8 +28,10 @@ export const ipKey = (req: Request) => `ip:${ipKeyGenerator(req.ip ?? "unknown")
  * Rate limiter with the standard envelope: 429 RATE_LIMITED plus Retry-After
  * (.claude/docs/api-limits-and-errors.md:143).
  *
- * Counters are kept in memory, which is correct for the single API process configured in
- * ecosystem.config.js. Running several instances needs a shared store first.
+ * Counters are kept in memory for the single API process of the office server
+ * (RATE_LIMIT_STORE=memory), or in Postgres where several instances answer (the cloud,
+ * RATE_LIMIT_STORE=postgres, middlewares/rateLimitStore.ts). Each route counts on its own, as each
+ * limiter has always had its own counters.
  * The client IP comes from `trust proxy` (TRUSTED_PROXIES or TRUST_PROXY_HOPS), never from X-Forwarded-For directly,
  * and IPv6 addresses are grouped by /56 subnet so one host cannot rotate through addresses.
  */
@@ -38,11 +42,15 @@ export const createRateLimiter = ({ max, windowMs, perUser = false, key, failure
     standardHeaders: "draft-7",
     legacyHeaders: false,
     skipSuccessfulRequests: failuresOnly,
+    ...(envs.RATE_LIMIT_STORE === "postgres"
+      ? { store: new PostgresRateLimitStore(`${max}/${windowMs}/${failuresOnly ? "f" : ""}${perUser ? "u" : ""}${key ? "k" : ""}`) }
+      : {}),
     keyGenerator: (req: Request) => {
+      const route = `${req.method} ${req.baseUrl}${(req.route as any)?.path ?? ""}`;
       const userId = (req.user as any)?.id;
-      if (perUser && userId) return `user:${userId}`;
+      if (perUser && userId) return `${route}|user:${userId}`;
       const custom = key?.(req);
-      return custom ?? ipKey(req);
+      return `${route}|${custom ?? ipKey(req)}`;
     },
     handler: (req, res, _next, options) => {
       const resetTime = (req as any).rateLimit?.resetTime as Date | undefined;

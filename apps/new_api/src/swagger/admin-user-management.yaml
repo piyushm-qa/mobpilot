@@ -144,10 +144,12 @@ components:
   schemas:
     AdminUserStatus:
       type: string
-      enum: [active, waiting, email_not_sent, access_off, disabled]
+      enum: [active, waiting, email_not_sent, pending, unconfirmed, access_off, disabled]
       description: >
-        disabled (suspended), access_off (no desktop access), email_not_sent (the last invite
-        failed), waiting (temporary password not yet changed), active.
+        disabled (suspended), pending (signed up on the website and confirmed the email, waiting for
+        approval: turning desktop access on approves them), unconfirmed (signed up, email not confirmed),
+        access_off (no desktop access), email_not_sent (the last invite failed), waiting (temporary
+        password not yet changed), active.
     AdminUserInput:
       type: object
       additionalProperties: false

@@ -1,0 +1,25 @@
+{
+  "sign_in": false,
+  "downloads": [
+    {
+      "platform": "win32",
+      "arch": "x64",
+      "version": "4.0.0",
+      "file_name": "Mobpilot_v4-Setup-x64.exe",
+      "size_bytes": 332342765,
+      "published_at": "2026-12-16T12:00:00Z",
+      "sha512": "95bac43d90a0ad4163a2a26c9ff291312284b6b0059b454fc11652d86f6359ea8775ecbb9c334c3c775b74426e4acb579cf13b20bdc59f23fd3af80ff623b104",
+      "download_path": "https://jqkzmfyqa4glscx4.public.blob.vercel-storage.com/downloads/4.0.0/Mobpilot_v4-Setup-x64.exe?download=1"
+    },
+    {
+      "platform": "linux",
+      "arch": "x64",
+      "version": "4.0.0",
+      "file_name": "Mobpilot_v4-amd64.deb",
+      "size_bytes": 162544376,
+      "published_at": "2026-12-16T12:00:00Z",
+      "sha512": "af557e4bea020cfd200c96f645ef60a6c7a3605fcdac816c675b8aa423425027f98b9af295240f96bb92d7aaee7437f15cce77a84b218c44535d35f409d6598c",
+      "download_path": "https://jqkzmfyqa4glscx4.public.blob.vercel-storage.com/downloads/4.0.0/Mobpilot_v4-amd64.deb?download=1"
+    }
+  ]
+}

@@ -78,6 +78,8 @@
     "@bull-board/api": "^9.14.0",
     "@bull-board/express": "^9.14.0",
     "@types/socket.io": "^3.0.1",
+    "@vercel/blob": "^2.9.0",
+    "@vercel/functions": "^4.0.1",
     "aws-sdk": "^2.1692.0",
     "axios": "^1.11.0",
     "bcrypt": "^6.0.0",

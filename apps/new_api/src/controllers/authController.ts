@@ -7,10 +7,12 @@ import {
   logoutByRefreshToken,
   refresh,
   requestPasswordReset,
+  resendSigninCode as resendSigninCodeService,
   resendVerification as resendVerificationService,
   signin as signinService,
   signup as signupService,
   verifyEmail as verifyEmailService,
+  verifySigninCode as verifySigninCodeService,
 } from "@/services/authService";
 import { RequestMeta } from "@/services/sessionService";
 import { BODY_CHANNEL_CLIENTS, SessionClient } from "@/helpers/constants";
@@ -114,7 +116,10 @@ export const signin = async (req: Request, res: Response) => {
   try {
     // Admin sign-in exists only on this PC (middlewares/localOnly.ts).
     if (req.body.client === "admin_web" && !isLocalRequest(req)) return notFound(res);
-    const session = await signinService(req.body, meta(req));
+    const result = await signinService(req.body, meta(req));
+    // Admin sign-in with ADMIN_SIGNIN_CODE: no session yet, the emailed code comes next.
+    if ("code_required" in result) return generalResponse(res, result, "Enter the code we emailed you.", "success", 200);
+    const session = result;
     // Only the desktop app gets the permit; other clients keep their answer as it was.
     const { refresh_token, permit, ...base } = session;
     const rest = req.body.client === "desktop" ? { ...base, permit } : base;
@@ -127,6 +132,28 @@ export const signin = async (req: Request, res: Response) => {
     }
     setRefreshCookie(res, refresh_token);
     return generalResponse(res, rest, "Signed in", "success", 200);
+  } catch (error) {
+    return fail(res, error);
+  }
+};
+
+/** Admin sign-in, second step: the emailed code opens the session and sets the admin cookie. */
+export const verifySigninCode = async (req: Request, res: Response) => {
+  try {
+    if (!isLocalRequest(req)) return notFound(res);
+    const { refresh_token, permit: _permit, ...rest } = await verifySigninCodeService(req.body, meta(req));
+    setAdminRefreshCookie(res, refresh_token);
+    return generalResponse(res, rest, "Signed in", "success", 200);
+  } catch (error) {
+    return fail(res, error);
+  }
+};
+
+export const resendSigninCode = async (req: Request, res: Response) => {
+  try {
+    if (!isLocalRequest(req)) return notFound(res);
+    const result = await resendSigninCodeService(req.body.challenge, meta(req));
+    return generalResponse(res, result, "A new code is on its way.", "success", 200);
   } catch (error) {
     return fail(res, error);
   }

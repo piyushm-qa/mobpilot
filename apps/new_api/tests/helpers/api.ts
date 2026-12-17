@@ -85,11 +85,12 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 export const expectUser = (u: any) => {
   expect(Object.keys(u).sort()).toEqual(
     [
-      "created_at", "email", "email_verified", "first_name", "last_name", "last_organization_uuid", "must_change_password", "name",
-      "time_zone", "uuid",
+      "created_at", "desktop_access", "email", "email_verified", "first_name", "last_name", "last_organization_uuid",
+      "must_change_password", "name", "time_zone", "uuid",
     ].sort()
   );
   expect(u.uuid).toMatch(UUID);
+  expect(["approved", "waiting", "off"]).toContain(u.desktop_access);
   expect(typeof u.email).toBe("string");
   expect(typeof u.email_verified).toBe("boolean");
   expect(typeof u.must_change_password).toBe("boolean");

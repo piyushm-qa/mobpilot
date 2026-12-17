@@ -19,7 +19,7 @@ import fs from "fs";
 import path from "path";
 import { Client } from "pg";
 import envs from "../utils/envConfig";
-import { migrateDown, migrateUp, migrationStatus, MigrationTarget, tenantSchemaExists } from "../utils/migrator";
+import { migrateDown, migrateUp, migrationStatus, MigrationTarget, sslOptions, tenantSchemaExists } from "../utils/migrator";
 import { assertSchemaName } from "../utils/tenantContext";
 
 interface OrgRow {
@@ -41,7 +41,7 @@ const log = (message: string) => console.log(message);
 
 const ownerClient = async () => {
   if (!envs.MIGRATION_DATABASE_URL) throw new Error("MIGRATION_DATABASE_URL is not set (see .env.example)");
-  const client = new Client({ connectionString: envs.MIGRATION_DATABASE_URL });
+  const client = new Client({ connectionString: envs.MIGRATION_DATABASE_URL, ...sslOptions() });
   await client.connect();
   return client;
 };

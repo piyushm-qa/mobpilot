@@ -1,5 +1,7 @@
 # The MobPilot office server
 
+> **Being replaced by the cloud server** (`docs/CLOUD_SERVER.md`). Its only remaining job is to offer the first cloud build of MobPilot as an update to apps built for it. After that it is switched off, and the people on it are not moved to the cloud.
+
 The office server runs on one Windows PC in the office. It does three things:
 
 - **Sign-in.** MobPilot opens only for people you add. Each person gets an email with a temporary password and chooses their own at first sign-in.
@@ -190,7 +192,15 @@ MobPilot checks for updates when it starts, after sign-in and every hour. It dow
 
 **Withdraw** a published version from its menu in the **Updates** list to stop offering it. Apps that installed it keep it; publish a higher version to replace it.
 
-The download page, `http://<office address>:8790/download`, always offers the newest installers. It detects Windows or Linux (and ARM on Linux) and puts that installer first, lists every published file below with its install steps, and shows the server address in case someone's MobPilot asks for it. The invite emails link to it; they no longer carry the server address.
+The download page, `http://<office address>:8790/download`, always offers the newest installers. It detects Windows or Linux (and ARM on Linux) and puts that installer first, lists every published file below with its install steps, and shows the server address in case someone's MobPilot asks for it. The invite emails link to the website's download page instead (`DOWNLOAD_URL`, https://mobpilot-website.vercel.app/download), so the Download button also works at home. That page offers the same installers, and on a Mac it says MobPilot for macOS is coming soon and takes an email address for the waitlist (see `docs/SAAS.md`). The invite emails don't carry the server address.
+
+**Installers kept on the website.** To also offer the installers in the website's Vercel Blob store, this line goes in `C:\MobPilotServer\server.env` (new installs have it; add it to an older install and restart the server):
+
+```
+DOWNLOAD_LIST_URL=https://mobpilot-website.vercel.app/assets/downloads.json
+```
+
+For each platform, the page then offers whichever is newer: the version published here or the one on the website's list. On the same version it keeps the one published here, because MobPilot updates itself from this server. The server reads the list at most every 5 minutes; when the website can't be reached, it keeps the last list it read. It accepts only links to files under `/downloads/` in a Vercel Blob store. Installers older than 4.1 have no sign-in and no updates, so when the page offers one it leaves out the sign-in steps. Leave the line out, or empty, to offer only what is published here.
 
 ---
 
@@ -247,7 +257,7 @@ Anyone added or changed after the backup is gone. People whose sign-in started a
 
 ## 10. When the PC's address changes
 
-1. In `C:\MobPilotServer\server.env`, change the address in `PUBLIC_WEB_URL`, `API_URL`, `ALLOWED_ORIGINS` and `DOWNLOAD_URL`.
+1. In `C:\MobPilotServer\server.env`, change the address in `PUBLIC_WEB_URL`, `API_URL` and `ALLOWED_ORIGINS`. `DOWNLOAD_URL` stays: it is the website's download page, https://mobpilot-website.vercel.app/download, so the invite email's Download button works away from the office too.
 2. Restart: `update.ps1 -RestartOnly` (section 7).
 3. Tell everyone the new address. In MobPilot they choose **Settings → Your account → Change server address**, or **Change** next to the office server on the sign-in screen.
 4. Build the next version with the new `MOBPILOT_SERVER_URL`.

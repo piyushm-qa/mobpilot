@@ -7,7 +7,8 @@
 (function () {
   'use strict';
 
-  var API = (document.querySelector('meta[name="mobpilot-api"]') || {}).content || 'http://localhost:8787';
+  // The page's <meta name="mobpilot-api">: empty means this site, whose /api is the MobPilot API.
+  var API = ((document.querySelector('meta[name="mobpilot-api"]') || {}).content || '').trim().replace(/\/+$/, '');
   var accessToken = null;
   var refreshing = null;
 
@@ -114,11 +115,6 @@
     var m = /(?:^|[#&])token=([A-Za-z0-9_-]+)/.exec(location.hash);
     if (location.hash) history.replaceState(null, '', location.pathname + location.search);
     return m ? m[1] : null;
-  }
-
-  function newIdempotencyKey() {
-    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
-    return 'k' + Date.now().toString(36) + Math.random().toString(36).slice(2);
   }
 
   function wirePasswordToggles() {
@@ -343,13 +339,8 @@
     account: function () {
       var alertEl = $('#page-alert');
       refresh()
-        .then(function () { return Promise.all([authed('/api/user/self'), authed('/api/organizations/all')]); })
-        .then(function (r) {
-          renderAccount(r[0], r[1].organizations);
-          // Resume the loading state for an organization that is still being set up.
-          var pending = r[1].organizations.filter(function (o) { return o.provisioning_status !== 'ready'; })[0];
-          if (pending) watchSetup(pending, false);
-        })
+        .then(function () { return authed('/api/user/self'); })
+        .then(renderAccount)
         .catch(function (err) {
           if (err.status === 401) { location.replace('signin.html'); return; }
           show(alertEl, err.message, 'error');
@@ -362,150 +353,44 @@
         authed('/api/auth/logout-all', { method: 'POST' })
           .finally(function () { accessToken = null; location.assign('signin.html'); });
       });
-
-      var form = $('#org-form');
-      form.addEventListener('submit', function (ev) {
-        ev.preventDefault();
-        clearFieldErrors(form);
-        show($('#org-alert'), '');
-        var d = formData(form);
-        var btn = form.querySelector('button[type="submit"]');
-        busy(btn, true, 'Creating…');
-        var tz = '';
-        try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (_) { tz = ''; }
-        var body = tz ? { name: d.name, time_zone: tz } : { name: d.name };
-        // One key per submit: a double click or a retried request cannot create two organizations.
-        authed('/api/organizations/create', { method: 'POST', body: body, headers: { 'Idempotency-Key': newIdempotencyKey() } })
-          .then(function (r) {
-            form.reset();
-            return authed('/api/organizations/all').then(function (list) {
-              renderOrgs(list.organizations);
-              watchSetup(r.organization, true);
-            });
-          })
-          .catch(function (err) { handleError(form, $('#org-alert'), err); })
-          .finally(function () { busy(btn, false); });
-      });
     },
   };
 
   /**
-   * Loading state while the organization's own database schema is created in the background.
-   * Polls every 1.5 s (every 5 s after two minutes) until the API reports ready or failed.
+   * Whether this person may use the MobPilot app. People who sign up here wait until an admin
+   * approves them; the admin panel's approval also sends them an email.
    */
-  var watching = null;
-  function watchSetup(org, justCreated) {
-    var box = $('#org-setup');
-    var text = $('#org-setup-text');
-    var spinner = $('#org-setup-spinner');
-    var retry = $('#org-retry');
-    var started = Date.now();
-    if (watching) clearTimeout(watching);
+  var ACCESS = {
+    approved: { label: 'Approved', tone: 'active', text: 'Sign in to the MobPilot app with this email and your password.' },
+    waiting: { label: 'Waiting for approval', tone: 'provisioning', text: "Your admin approves new accounts. We'll email you when you can sign in to the MobPilot app." },
+    off: { label: 'Access off', tone: 'setup_failed', text: 'Your access to the MobPilot app is off. Ask your admin to turn it on again.' },
+  };
 
-    function setText(message, failed) {
-      box.hidden = false;
-      box.classList.toggle('failed', !!failed);
-      spinner.hidden = !!failed;
-      retry.hidden = !failed;
-      text.textContent = message;
-    }
-
-    function poll() {
-      authed('/api/organizations/get/' + encodeURIComponent(org.uuid))
-        .then(function (r) {
-          var o = r.organization;
-          if (o.provisioning_status === 'ready') {
-            box.hidden = true;
-            watching = null;
-            return authed('/api/organizations/all').then(function (list) {
-              renderOrgs(list.organizations);
-              if (justCreated) {
-                show($('#org-alert'), o.status === 'trial'
-                  ? o.name + ' is ready. Your 14-day trial has started.'
-                  : o.name + ' is ready.', 'success');
-              }
-            });
-          }
-          if (o.provisioning_status === 'failed') {
-            watching = null;
-            setText('Setting up ' + o.name + ' did not finish.', true);
-            return null;
-          }
-          setText('Setting up ' + o.name + '… This usually takes a few seconds.', false);
-          watching = setTimeout(poll, Date.now() - started > 120000 ? 5000 : 1500);
-          return null;
-        })
-        .catch(function (err) {
-          setText(err.message, true);
-          watching = null;
-        });
-    }
-
-    retry.onclick = function () {
-      retry.disabled = true;
-      authed('/api/organizations/retry-provisioning/' + encodeURIComponent(org.uuid), { method: 'POST' })
-        .then(function () { started = Date.now(); setText('Setting up ' + org.name + ' again…', false); poll(); })
-        .catch(function (err) { setText(err.message, true); })
-        .finally(function () { retry.disabled = false; });
-    };
-
-    setText('Setting up ' + org.name + '… This usually takes a few seconds.', false);
-    poll();
-  }
-
-  function renderAccount(me, orgs) {
+  function renderAccount(me) {
     $('#loading').hidden = true;
     $('#content').hidden = false;
     $('#hello').textContent = 'Hi ' + me.first_name;
     $('#me-name').textContent = me.name;
     $('#me-email').textContent = me.email;
     $('#me-since').textContent = new Date(me.created_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+    var access = ACCESS[me.desktop_access] || ACCESS.waiting;
+    var status = $('#access-status');
+    status.className = 'status ' + access.tone;
+    status.textContent = access.label;
+    $('#access-meta').textContent = 'Windows and Ubuntu';
+    $('#access-text').textContent = !me.email_verified && me.desktop_access !== 'approved'
+      ? 'Confirm your email first. Your admin can approve your account once it is confirmed.'
+      : access.text;
+    $('#access-download').hidden = me.desktop_access !== 'approved';
     var banner = $('#verify-banner');
     if (!me.email_verified) {
       banner.hidden = false;
-      $('#org-form').hidden = true;
       $('#banner-resend').addEventListener('click', function () {
         api('/api/auth/resend-verification', { method: 'POST', body: { email: me.email } })
           .then(function () { show($('#banner-alert'), 'A new link is on its way to ' + me.email + '.', 'info'); })
           .catch(function (err) { show($('#banner-alert'), err.message, 'error'); });
       });
     }
-    renderOrgs(orgs);
-  }
-
-  var STATUS_LABEL = { trial: 'Trial', active: 'Active', past_due: 'Payment due', read_only: 'Read-only', suspended: 'Suspended', deleted: 'Deleted' };
-  var ROLE_LABEL = { owner: 'Owner', admin: 'Admin', qa_lead: 'QA Lead', qa_tester: 'QA Tester', viewer: 'Viewer' };
-
-  function renderOrgs(orgs) {
-    var list = $('#org-list');
-    list.textContent = '';
-    $('#no-orgs').hidden = orgs.length > 0;
-    orgs.forEach(function (o) {
-      var li = document.createElement('li');
-      var left = document.createElement('div');
-      var name = document.createElement('div');
-      name.className = 'name';
-      name.textContent = o.name;
-      var meta = document.createElement('div');
-      meta.className = 'meta';
-      meta.textContent = ROLE_LABEL[o.role] + ' · ' + o.slug;
-      left.append(name, meta);
-      var status = document.createElement('span');
-      if (o.provisioning_status === 'failed') {
-        status.className = 'status setup_failed';
-        status.textContent = 'Setup failed';
-      } else if (o.provisioning_status !== 'ready') {
-        status.className = 'status provisioning';
-        status.textContent = 'Setting up…';
-      } else {
-        status.className = 'status ' + o.status;
-        status.textContent = o.status === 'trial' && o.trial_days_left !== null
-          ? 'Trial · ' + o.trial_days_left + (o.trial_days_left === 1 ? ' day left' : ' days left')
-          : STATUS_LABEL[o.status];
-      }
-      li.append(left, status);
-      list.append(li);
-    });
   }
 
   document.addEventListener('DOMContentLoaded', function () {

@@ -18,6 +18,8 @@ const keys = trustedKeys([key.spki]);
 const SERVER = 'http://192.168.1.20:8790';
 const UUID = '0b6f2c64-4c2e-4f4e-9d0a-2f7f3f0a9c11';
 const DOWNLOAD = `/api/app/releases/${UUID}/file`;
+/** The cloud server's installer in Vercel Blob (apps/new_api/src/services/releaseBlob.ts). */
+const BLOB_FILE = `https://abc123store.public.blob.vercel-storage.com/releases/${UUID}/AbCdEfGh12345678/MobPilot-Setup-4.1.1.exe`;
 
 const sha512 = (b: Buffer) => createHash('sha512').update(b).digest('hex');
 /** A small "installer": the bytes only matter for their size and SHA-512. */
@@ -89,6 +91,26 @@ describe('Checking an offer', () => {
     expect(parseOffer({ ...release(file), download_path: 'https://elsewhere.example/x.exe' })).toBeNull();
     expect(parseOffer({ ...release(file), download_path: `//elsewhere.example${DOWNLOAD}` })).toBeNull();
   });
+
+  it('takes a download address only from a release folder in Vercel Blob', () => {
+    expect(offerOf({ ...release(file), download_url: BLOB_FILE }).downloadUrl).toBe(BLOB_FILE);
+    expect(offerOf(release(file)).downloadUrl).toBeNull();
+    const store = 'https://abc123store.public.blob.vercel-storage.com';
+    for (const bad of [
+      BLOB_FILE.replace('https:', 'http:'),
+      `https://elsewhere.example/releases/${UUID}/AbCdEfGh12345678/m.exe`,
+      `https://abc123store.public.blob.vercel-storage.com.elsewhere.example/releases/${UUID}/AbCdEfGh12345678/m.exe`,
+      `${store}/downloads/4.0.0/Mobpilot_v4-Setup-x64.exe`,
+      `${store}/releases/${UUID}/AbCdEfGh12345678/../../m.exe`,
+      `${store}/releases/${UUID}/short/m.exe`,
+      `${BLOB_FILE}?download=1`,
+      `https://user@abc123store.public.blob.vercel-storage.com/releases/${UUID}/AbCdEfGh12345678/m.exe`,
+      42,
+    ]) {
+      // The offer stays usable through the server's own download path.
+      expect(offerOf({ ...release(file), download_url: bad })).toMatchObject({ downloadUrl: null, downloadPath: DOWNLOAD });
+    }
+  });
 });
 
 /** The office server: the update check and the installer download, with Range like express's sendFile. */
@@ -104,13 +126,15 @@ function fakeOffice(opts: { file: Buffer; release?: Record<string, unknown> | nu
       const status = state.status ?? (state.release ? 'update_available' : 'up_to_date');
       return Response.json({ meta: { success: true }, data: { status, release: state.release ?? null, checked_at: new Date().toISOString() } });
     }
-    if (url === `${SERVER}${DOWNLOAD}`) {
+    if (url === `${SERVER}${DOWNLOAD}` || url === BLOB_FILE) {
       let body = state.corrupt ? Buffer.from(state.file).fill(1, 100, 101) : state.file;
       const m = /^bytes=(\d+)-$/.exec(headers['range'] ?? '');
       const same = headers['if-range'] === `"${sha512(state.file).slice(0, 64)}"`;
+      // Blob's CDN has no ETag of ours: it honours a plain Range, and an If-Range would not match.
+      const honour = url === BLOB_FILE ? headers['if-range'] === undefined : same;
       let status = 200;
       const h = new Headers();
-      if (m && same && !state.ignoreRange) {
+      if (m && honour && !state.ignoreRange) {
         const from = Number(m[1]);
         h.set('content-range', `bytes ${from}-${body.length - 1}/${body.length}`);
         body = body.subarray(from);
@@ -184,6 +208,24 @@ describe('Downloading', () => {
     expect(existsSync(`${dest()}.part`)).toBe(false);
   });
 
+  it('resumes a Blob file with Range alone, and still checks it against the signature', async () => {
+    const office = fakeOffice({ file });
+    office.state.cutAt = 20_000;
+    await expect(run(office, { url: BLOB_FILE, ifRange: false })).rejects.toMatchObject({ code: 'network' });
+    office.state.cutAt = null;
+    await run(office, { url: BLOB_FILE, ifRange: false });
+    const last = office.calls.at(-1)!;
+    expect(last.url).toBe(BLOB_FILE);
+    expect(last.headers['range']).toBe('bytes=20000-');
+    expect(last.headers['if-range']).toBeUndefined();
+    expect(sha512(await readFile(dest()))).toBe(sha512(file));
+
+    await rm(dest());
+    office.state.corrupt = true;
+    await expect(run(office, { url: BLOB_FILE, ifRange: false })).rejects.toMatchObject({ code: 'corrupt' });
+    expect(existsSync(dest())).toBe(false);
+  });
+
   it('does not start without room on the disk', async () => {
     const office = fakeOffice({ file });
     await expect(run(office, { freeBytes: async () => file.length + FREE_MARGIN - 1 })).rejects.toMatchObject({ code: 'disk_full' });
@@ -224,6 +266,16 @@ describe('Updater', () => {
     expect(applied).toEqual([{ file: join(dir, '4.1.1', 'MobPilot-4.1.1-Setup-x64.exe'), version: '4.1.1' }]);
     // Written before quitting, so the next start can say whether it worked.
     expect(JSON.parse(await readFile(join(dir, 'pending-update.json'), 'utf8'))).toMatchObject({ version: '4.1.1', from: '4.1.0' });
+  });
+
+  it('downloads from the Blob address the cloud server names, not from the server', async () => {
+    const office = fakeOffice({ file, release: { ...release(file), download_url: BLOB_FILE } });
+    const u = make(office);
+    await u.check();
+    await settled(u);
+    expect(u.view().status).toBe('ready');
+    expect(office.calls.map((c) => c.url)).toContain(BLOB_FILE);
+    expect(office.calls.some((c) => c.url === `${SERVER}${DOWNLOAD}`)).toBe(false);
   });
 
   it('marks a required update', async () => {

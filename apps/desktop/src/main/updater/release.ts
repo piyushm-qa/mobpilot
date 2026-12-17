@@ -4,7 +4,7 @@ import type { TrustedKey } from '../permit';
 
 /**
  * A release is accepted only from its signed manifest (scripts/release-sign.mjs), never from what the
- * office server says about it: the server and the network may be wrong, the release key can't be.
+ * server says about it: the server and the network may be wrong, the release key can't be.
  */
 
 export type InstallerKind = 'nsis' | 'deb';
@@ -22,7 +22,7 @@ export interface ReleaseManifest {
   released_at?: string;
 }
 
-/** What the office server offers (GET /api/app/update → data.release). */
+/** What the MobPilot server offers (GET /api/app/update → data.release). */
 export interface ReleaseOffer {
   version: string;
   updateType: 'optional' | 'required';
@@ -32,6 +32,8 @@ export interface ReleaseOffer {
   manifest: string;
   signature: string;
   downloadPath: string;
+  /** The cloud server's own file address in Vercel Blob (from 4.3); null on the office server. */
+  downloadUrl: string | null;
 }
 
 export interface BuildInfo {
@@ -46,8 +48,14 @@ export type OfferRefusal = 'signature' | 'manifest' | 'wrong_build' | 'not_newer
 
 const SHA512 = /^[0-9a-f]{128}$/;
 const FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
-/** The only download path the app follows, on the office server itself. */
+/** The download path on the server itself. */
 const DOWNLOAD_PATH = /^\/api\/app\/releases\/[0-9a-f-]{36}\/file$/;
+/**
+ * The only other place the app downloads from: a release file in a Vercel Blob store, where the cloud
+ * server keeps installers (apps/new_api/src/services/releaseBlob.ts, the same pattern). Wherever the
+ * file comes from, it is installed only when its SHA-512 matches the signed manifest.
+ */
+export const BLOB_URL = /^https:\/\/[a-z0-9]+\.public\.blob\.vercel-storage\.com\/releases\/[0-9a-f-]{36}\/[A-Za-z0-9_-]{16}\/[A-Za-z0-9._-]{1,200}$/;
 const MAX_MANIFEST = 4096;
 const EXTENSION: Record<InstallerKind, string> = { nsis: '.exe', deb: '.deb' };
 
@@ -62,9 +70,12 @@ export function parseOffer(raw: unknown): ReleaseOffer | null {
   if (r['update_type'] !== 'optional' && r['update_type'] !== 'required') return null;
   if (!DOWNLOAD_PATH.test(r['download_path'])) return null;
   const notes = typeof r['notes'] === 'string' ? r['notes'].slice(0, 4000) : null;
+  // Anything but a Blob release address is ignored, and the download path is used instead.
+  const url = r['download_url'];
+  const downloadUrl = typeof url === 'string' && url.length <= 400 && BLOB_URL.test(url) ? url : null;
   return {
     version: r['version'], updateType: r['update_type'], notes, size: r['size_bytes'], sha512: r['sha512'],
-    manifest: r['manifest'], signature: r['signature'], downloadPath: r['download_path'],
+    manifest: r['manifest'], signature: r['signature'], downloadPath: r['download_path'], downloadUrl,
   };
 }
 

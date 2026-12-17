@@ -9,6 +9,7 @@
     "package": "npm -w mobpilot-desktop run package",
     "dev:admin": "npm -w mobpilot-admin run dev",
     "build:admin": "npm -w mobpilot-admin run build",
+    "deploy:vercel": "node deploy/vercel/deploy.mjs",
     "test": "vitest run",
     "typecheck": "node scripts/typecheck.mjs"
   },

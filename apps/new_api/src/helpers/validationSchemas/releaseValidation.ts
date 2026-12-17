@@ -17,6 +17,15 @@ export const CreateReleaseSchema = Joi.object({
   update_type: Joi.string().valid(...RELEASE_UPDATE_TYPES).default("optional"),
 });
 
+/** Blob mode: where the admin panel put the file (the path from its upload token). */
+export const CompleteUploadSchema = Joi.object({
+  pathname: Joi.string()
+    .max(300)
+    .pattern(/^releases\/[0-9a-f-]{36}\/[A-Za-z0-9_-]{16}\/[A-Za-z0-9._-]{1,200}$/)
+    .required()
+    .messages({ "string.pattern.base": "This upload is not for this release" }),
+});
+
 export const EditReleaseSchema = Joi.object({
   notes,
   update_type: Joi.string().valid(...RELEASE_UPDATE_TYPES),

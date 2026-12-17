@@ -13,9 +13,21 @@ export type SessionState =
   | { status: 'unreachable' }
   | { status: 'signed_in'; me: Me };
 
+/** The second step of an admin sign-in: a 6-digit code was emailed (ADMIN_SIGNIN_CODE on the server). */
+export interface CodeChallenge {
+  challenge: string;
+  expires_in: number;
+  email_hint: string;
+}
+
 interface SessionApi {
   state: SessionState;
-  signIn: (email: string, password: string) => Promise<void>;
+  /** Signs in, or answers with a code challenge when the server emails a code first. */
+  signIn: (email: string, password: string) => Promise<CodeChallenge | null>;
+  /** Finishes a sign-in with the emailed code. */
+  verifyCode: (challenge: string, code: string) => Promise<void>;
+  /** Emails a new code for the same sign-in. */
+  resendCode: (challenge: string) => Promise<void>;
   signOut: () => Promise<void>;
   /** Loads the admin again (after changing the password). */
   reload: () => Promise<void>;
@@ -54,9 +66,26 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const signIn = useCallback(
     async (email: string, password: string) => {
-      const data = await api<{ access_token: string }>('/api/auth/signin', {
+      const data = await api<{ access_token?: string } & Partial<CodeChallenge> & { code_required?: boolean }>('/api/auth/signin', {
         method: 'POST',
         body: { email, password, client: 'admin_web' },
+        noRetry: true,
+      });
+      if (data.code_required && data.challenge) {
+        return { challenge: data.challenge, expires_in: data.expires_in ?? 600, email_hint: data.email_hint ?? '' };
+      }
+      setAccessToken(data.access_token ?? null);
+      await loadMe();
+      return null;
+    },
+    [loadMe],
+  );
+
+  const verifyCode = useCallback(
+    async (challenge: string, code: string) => {
+      const data = await api<{ access_token: string }>('/api/auth/signin/verify-code', {
+        method: 'POST',
+        body: { challenge, code, client: 'admin_web' },
         noRetry: true,
       });
       setAccessToken(data.access_token);
@@ -65,6 +94,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [loadMe],
   );
 
+  const resendCode = useCallback(async (challenge: string) => {
+    await api('/api/auth/signin/resend-code', { method: 'POST', body: { challenge }, noRetry: true });
+  }, []);
+
   const signOut = useCallback(async () => {
     await signOutOnServer();
     // A fresh page drops everything this session loaded.
@@ -72,8 +105,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<SessionApi>(
-    () => ({ state, signIn, signOut, reload: loadMe, retry: () => void start() }),
-    [state, signIn, signOut, loadMe, start],
+    () => ({ state, signIn, verifyCode, resendCode, signOut, reload: loadMe, retry: () => void start() }),
+    [state, signIn, verifyCode, resendCode, signOut, loadMe, start],
   );
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

@@ -23,11 +23,14 @@ import {
   receiveUpload,
   releaseFileExists,
   releasesEnabled,
+  releasesOff,
   removeReleaseFile,
   removeStaleParts,
 } from "./releaseStorage";
+import { blobMode, isOwnBlobPath, removeBlobs, removeReleaseBlobs, sweepBlobs, uploadTokenFor, verifyUploadedBlob } from "./releaseBlob";
 import envs from "../utils/envConfig";
 import { clock } from "../utils/clock";
+import { listedDownloads, mergeDownloads } from "./downloadList";
 
 /**
  * Desktop releases: the admin uploads an installer with the signature file that
@@ -209,6 +212,8 @@ export const listReleases = async () => {
   )) as Array<{ platform: string; version: string | null; people: number }>;
   return {
     enabled: releasesEnabled() && releaseKeys().length > 0,
+    // disk: the panel PUTs the file here; blob: it puts the file into Vercel Blob with an upload token.
+    storage: blobMode() ? ("blob" as const) : ("disk" as const),
     max_size_bytes: envs.RELEASE_MAX_MB * 1024 * 1024,
     releases: rows.map(toDto),
     clients,
@@ -227,13 +232,13 @@ export const createDraft = async (
   input: { manifest: string; signature: string; notes?: string | null; update_type?: ReleaseUpdateType },
   meta: RequestMeta
 ) => {
-  if (!releasesEnabled()) throw createError("Releases are off on this server (RELEASES_DIR is empty).", "RELEASES_OFF", 503);
+  if (!releasesEnabled()) throw releasesOff();
   const { manifest, kid } = verifyManifest(input.manifest, input.signature);
   const maxBytes = envs.RELEASE_MAX_MB * 1024 * 1024;
   if (manifest.size > maxBytes) {
     throw createError(`Installers can be at most ${envs.RELEASE_MAX_MB} MB.`, "RELEASE_TOO_LARGE", 413);
   }
-  const free = await freeBytes();
+  const free = blobMode() ? null : await freeBytes();
   if (free !== null && free < manifest.size + FREE_SPACE_MARGIN_BYTES) {
     throw createError("Not enough free disk space on this PC for this installer.", "INSUFFICIENT_STORAGE", 507);
   }
@@ -291,6 +296,9 @@ const uploading = new Set<string>();
 
 /** Receives the installer for a draft. No transaction is open while the bytes arrive. */
 export const uploadReleaseFile = async (actor: AdminActor, uuid: string, req: Request, meta: RequestMeta) => {
+  if (blobMode()) {
+    throw createError("On this server the installer goes straight to file storage. Publish it from the admin panel.", "RELEASE_UPLOAD_DIRECT", 409);
+  }
   const release = await findOneAppRelease({ where: { uuid, deleted_at: null } });
   if (!release) throw notFound();
   if (release.get("status") !== "draft") throw createError("Only a draft takes a file.", "RELEASE_NOT_DRAFT", 409);
@@ -315,12 +323,74 @@ export const uploadReleaseFile = async (actor: AdminActor, uuid: string, req: Re
   return getRelease(uuid);
 };
 
+const blobDraft = async (uuid: string) => {
+  if (!blobMode()) throw createError("This server keeps installers on its own disk. Upload the file instead.", "RELEASE_UPLOAD_DISK", 409);
+  if (!releasesEnabled()) throw releasesOff();
+  const release = await findOneAppRelease({ where: { uuid, deleted_at: null } });
+  if (!release) throw notFound();
+  if (release.get("status") !== "draft") throw createError("Only a draft takes a file.", "RELEASE_NOT_DRAFT", 409);
+  return release;
+};
+
+/** Blob mode, step 1: a one-hour token for the admin panel to put this draft's file straight into Blob. */
+export const createUploadToken = async (uuid: string) => {
+  const release = await blobDraft(uuid);
+  if (release.get("uploaded_at")) throw createError("This draft already has its file.", "RELEASE_ALREADY_UPLOADED", 409);
+  return uploadTokenFor({
+    uuid,
+    fileName: release.get("file_name"),
+    size: Number(release.get("size_bytes")),
+    kind: release.get("kind"),
+  });
+};
+
+/**
+ * Blob mode, step 2: the admin panel says the file is in place. It is read back and checked against
+ * the signed manifest before the draft counts as uploaded.
+ */
+export const completeBlobUpload = async (actor: AdminActor, uuid: string, pathname: string, meta: RequestMeta) => {
+  const release = await blobDraft(uuid);
+  const fileName = release.get("file_name") as string;
+  if (release.get("uploaded_at")) {
+    // A second file for a draft that already has one is never kept.
+    const kept = release.get("blob_url") as string | null;
+    if (kept && isOwnBlobPath(uuid, fileName, pathname) && !kept.endsWith(`/${pathname}`)) {
+      await removeBlobs([`${new URL(kept).origin}/${pathname}`]).catch(() => undefined);
+    }
+    throw createError("This draft already has its file.", "RELEASE_ALREADY_UPLOADED", 409);
+  }
+  const url = await verifyUploadedBlob(pathname, {
+    uuid,
+    fileName,
+    size: Number(release.get("size_bytes")),
+    sha512: release.get("sha512"),
+    kind: release.get("kind"),
+  });
+  try {
+    await db.sequelize.transaction(async (transaction: Transaction) => {
+      const locked = await loadForUpdate(uuid, transaction);
+      if (locked.get("status") !== "draft" || locked.get("uploaded_at")) {
+        throw createError("This draft changed meanwhile. Refresh.", "RELEASE_NOT_DRAFT", 409);
+      }
+      await updateAppRelease({ uploaded_at: clock.now(), blob_url: url, updated_at: clock.now() }, { where: { id: locked.get("id") }, transaction });
+      await audit(actor, "release.file_uploaded", locked, meta, transaction, { size_bytes: Number(locked.get("size_bytes")), storage: "blob" });
+    });
+  } catch (error) {
+    await removeBlobs([url]).catch(() => undefined);
+    throw error;
+  }
+  return getRelease(uuid);
+};
+
+const hasFile = async (release: any) => (blobMode() ? Boolean(release.get("blob_url")) : releaseFileExists(release.get("uuid")));
+
 /** Makes a draft the latest release for its platform; every app checking in sees it. */
 export const publishRelease = async (actor: AdminActor, uuid: string, meta: RequestMeta) => {
+  const superseded: string[] = [];
   await db.sequelize.transaction(async (transaction: Transaction) => {
     const release = await loadForUpdate(uuid, transaction);
     if (release.get("status") !== "draft") throw createError("Only a draft can be published.", "RELEASE_NOT_DRAFT", 409);
-    if (!release.get("uploaded_at") || !(await releaseFileExists(uuid))) {
+    if (!release.get("uploaded_at") || !(await hasFile(release))) {
       throw createError("Upload the installer before publishing.", "RELEASE_NOT_UPLOADED", 409);
     }
     const current = await findOneAppRelease({
@@ -336,11 +406,27 @@ export const publishRelease = async (actor: AdminActor, uuid: string, meta: Requ
       { status: "published", is_latest: true, published_at: now, published_by: actor.id, updated_at: now },
       { where: { id: release.get("id") }, transaction }
     );
+    if (blobMode()) {
+      // Latest only: Blob's free plan holds 1 GB, so older files of this platform go now.
+      const older = await findAllAppRelease({
+        where: { platform: release.get("platform"), arch: release.get("arch"), status: ["published", "withdrawn"], deleted_at: null, file_removed_at: null },
+        attributes: ["id", "blob_url"],
+        transaction,
+      });
+      const gone = older.filter((r: any) => r.get("id") !== release.get("id") && r.get("blob_url"));
+      for (const r of gone) {
+        await updateAppRelease({ file_removed_at: now, updated_at: now }, { where: { id: r.get("id") }, transaction });
+        superseded.push(r.get("blob_url"));
+      }
+    }
     await audit(actor, "release.published", release, meta, transaction, {
       update_type: release.get("update_type"),
       replaced: current?.get("version") ?? null,
+      ...(superseded.length ? { files_removed: superseded.length } : {}),
     });
   });
+  // After the commit: a failed delete leaves a file no row points at, which the daily sweep removes.
+  await removeBlobs(superseded).catch((error) => console.error("release publish: removing older files failed:", error));
   return getRelease(uuid);
 };
 
@@ -395,7 +481,8 @@ export const deleteDraft = async (actor: AdminActor, uuid: string, meta: Request
     await updateAppRelease({ deleted_at: clock.now() }, { where: { id: release.get("id") }, transaction });
     await audit(actor, "release.draft_deleted", release, meta, transaction);
   });
-  await removeReleaseFile(uuid);
+  if (blobMode()) await removeReleaseBlobs(uuid).catch((error) => console.error("release draft: removing its file failed:", error));
+  else await removeReleaseFile(uuid);
   return { deleted: true };
 };
 
@@ -441,6 +528,8 @@ export const checkForUpdate = async (client: { platform?: string; arch?: string;
           signature: offer.get("signature"),
           key_id: offer.get("key_id"),
           download_path: `/api/app/releases/${offer.get("uuid")}/file`,
+          // Blob mode: the file's own address, which desktop builds from 4.3.0 fetch directly.
+          download_url: (offer.get("blob_url") as string | null) ?? null,
           published_at: iso(offer.get("published_at")),
         }
       : null,
@@ -448,13 +537,16 @@ export const checkForUpdate = async (client: { platform?: string; arch?: string;
   };
 };
 
-/** The latest installer per platform, for the public download page (no notes, no manifest). */
+/**
+ * The latest installer per platform, for the public download page (no notes, no manifest): this
+ * server's own, or a newer one from DOWNLOAD_LIST_URL (services/downloadList.ts).
+ */
 export const latestDownloads = async () => {
   const rows = await findAllAppRelease({
     where: { is_latest: true, status: "published", deleted_at: null },
     order: [["platform", "ASC"], ["arch", "ASC"]],
   });
-  return rows
+  const own = rows
     .filter((r: any) => r.get("uploaded_at") && !r.get("file_removed_at"))
     .map((r: any) => ({
       platform: r.get("platform"),
@@ -465,23 +557,31 @@ export const latestDownloads = async () => {
       sha512: r.get("sha512"),
       download_path: `/api/app/releases/${r.get("uuid")}/file`,
       published_at: iso(r.get("published_at")),
+      // Releases here are signed for the in-app updater, which came with sign-in (4.1).
+      sign_in: true,
     }));
+  return mergeDownloads(own, await listedDownloads(envs.DOWNLOAD_LIST_URL));
 };
 
-/** A published release whose file is on disk, for the public download route. */
+/** A published release whose file is still kept (on disk or in Blob), for the public download route. */
 export const findDownloadable = async (uuid: string) => {
   const release = await findOneAppRelease({ where: { uuid, status: "published", deleted_at: null } });
-  if (!release || !release.get("uploaded_at") || release.get("file_removed_at") || !(await releaseFileExists(uuid))) throw notFound();
+  if (!release || !release.get("uploaded_at") || release.get("file_removed_at") || !(await hasFile(release))) throw notFound();
   return release;
 };
 
-/** Daily: keeps the newest 3 files per platform and arch, drops old unfinished uploads and stale drafts. */
+/**
+ * Daily. Disk: keeps the newest 3 files per platform and arch. Blob: keeps only the latest one's,
+ * since the free plan holds 1 GB, and sweeps files no row points at. Both drop week-old drafts and
+ * unfinished uploads older than a day.
+ */
 export const cleanupReleases = async (): Promise<{ files_removed: number; parts_removed: number; drafts_removed: number }> => {
   if (!releasesEnabled()) return { files_removed: 0, parts_removed: 0, drafts_removed: 0 };
+  const blob = blobMode();
   let filesRemoved = 0;
   const shipped = await findAllAppRelease({
     where: { status: ["published", "withdrawn"], deleted_at: null, file_removed_at: null },
-    attributes: ["id", "uuid", "platform", "arch", "version", "is_latest"],
+    attributes: ["id", "uuid", "platform", "arch", "version", "is_latest", "blob_url"],
   });
   const groups = new Map<string, any[]>();
   for (const r of shipped) {
@@ -490,9 +590,9 @@ export const cleanupReleases = async (): Promise<{ files_removed: number; parts_
   }
   for (const list of groups.values()) {
     list.sort((a, b) => compareVersions(parseVersion(b.get("version"))!, parseVersion(a.get("version"))!));
-    for (const old of list.slice(3)) {
-      if (old.get("is_latest")) continue;
-      await removeReleaseFile(old.get("uuid"));
+    for (const old of (blob ? list : list.slice(3)).filter((r) => !r.get("is_latest"))) {
+      if (blob) await removeBlobs([old.get("blob_url")]);
+      else await removeReleaseFile(old.get("uuid"));
       await updateAppRelease({ file_removed_at: clock.now() }, { where: { id: old.get("id") } });
       filesRemoved++;
     }
@@ -504,8 +604,15 @@ export const cleanupReleases = async (): Promise<{ files_removed: number; parts_
   for (const d of staleDrafts) {
     if (uploading.has(d.uuid)) continue;
     await updateAppRelease({ deleted_at: clock.now() }, { where: { uuid: d.uuid } });
-    await removeReleaseFile(d.uuid);
+    if (blob) await removeReleaseBlobs(d.uuid);
+    else await removeReleaseFile(d.uuid);
   }
-  const partsRemoved = await removeStaleParts(24 * 3_600_000);
+  let partsRemoved: number;
+  if (blob) {
+    const live = await findAllAppRelease({ where: { deleted_at: null, file_removed_at: null }, attributes: ["blob_url"] });
+    partsRemoved = await sweepBlobs(new Set(live.map((r: any) => r.get("blob_url")).filter(Boolean)), 24 * 3_600_000);
+  } else {
+    partsRemoved = await removeStaleParts(24 * 3_600_000);
+  }
   return { files_removed: filesRemoved, parts_removed: partsRemoved, drafts_removed: staleDrafts.length };
 };

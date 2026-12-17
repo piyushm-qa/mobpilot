@@ -7,7 +7,7 @@ paths:
       summary: Releases, newest first, and how many people run which version
       security: [{ Authorization: [] }]
       responses:
-        "200": { description: "data: { enabled, max_size_bytes, releases: Release[], clients: [{ platform, version, people }] }" }
+        "200": { description: "data: { enabled, storage: disk | blob, max_size_bytes, releases: Release[], clients: [{ platform, version, people }] }" }
     post:
       tags: [Admin panel]
       summary: Create a draft from the signature file that release-sign.mjs wrote
@@ -82,7 +82,47 @@ paths:
       responses:
         "200": { description: "data: { release: Release }" }
         "400": { description: "RELEASE_FILE_MISMATCH or RELEASE_UPLOAD_INCOMPLETE" }
-        "409": { description: "RELEASE_NOT_DRAFT, RELEASE_ALREADY_UPLOADED or RELEASE_UPLOAD_BUSY" }
+        "409": { description: "RELEASE_NOT_DRAFT, RELEASE_ALREADY_UPLOADED, RELEASE_UPLOAD_BUSY or RELEASE_UPLOAD_DIRECT (the cloud server: use upload-token)" }
+  /admin/releases/{uuid}/upload-token:
+    parameters:
+      - { name: uuid, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Admin panel]
+      summary: "Cloud server: a one-hour token to put the installer straight into Vercel Blob"
+      description: >
+        Only when RELEASE_STORAGE=blob. The token allows one path,
+        `releases/<uuid>/<random>/<file_name>`, the signed size and the installer's content type,
+        and never overwrites. The panel uploads with the Blob client, then calls file/complete.
+      security: [{ Authorization: [] }]
+      responses:
+        "200": { description: "data: { upload: { token, pathname, content_type, valid_until } }" }
+        "409": { description: "RELEASE_NOT_DRAFT or RELEASE_ALREADY_UPLOADED" }
+        "503": { description: RELEASES_OFF }
+  /admin/releases/{uuid}/file/complete:
+    parameters:
+      - { name: uuid, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Admin panel]
+      summary: "Cloud server: check the uploaded installer against the signed manifest"
+      description: >
+        The server reads the file back from Blob and keeps it only when its size, SHA-512 and first
+        bytes match the manifest; otherwise it deletes it.
+      security: [{ Authorization: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [pathname]
+              properties:
+                pathname: { type: string, maxLength: 300, pattern: '^releases/[0-9a-f-]{36}/[A-Za-z0-9_-]{16}/[A-Za-z0-9._-]{1,200}$' }
+      responses:
+        "200": { description: "data: { release: Release }" }
+        "400": { description: "RELEASE_UPLOAD_INVALID (not this draft's path), RELEASE_UPLOAD_INCOMPLETE (no file there) or RELEASE_FILE_MISMATCH" }
+        "409": { description: "RELEASE_NOT_DRAFT or RELEASE_ALREADY_UPLOADED (a second file is deleted)" }
+        "502": { description: "Blob could not be read; try again" }
   /admin/releases/{uuid}/publish:
     parameters:
       - { name: uuid, in: path, required: true, schema: { type: string, format: uuid } }
@@ -116,7 +156,7 @@ paths:
         - { name: arch, in: query, schema: { type: string } }
         - { name: version, in: query, schema: { type: string } }
       responses:
-        "200": { description: "data: { status: up_to_date | update_available | update_required, release: { uuid, version, update_type, notes, file_name, size_bytes, sha512, manifest, signature, key_id, download_path, published_at } | null, checked_at }" }
+        "200": { description: "data: { status: up_to_date | update_available | update_required, release: { uuid, version, update_type, notes, file_name, size_bytes, sha512, manifest, signature, key_id, download_path, download_url, published_at } | null, checked_at }. download_url is the Vercel Blob link on the cloud server, otherwise null." }
         "429": { description: RATE_LIMITED }
   /app/downloads:
     get:
@@ -133,5 +173,6 @@ paths:
       responses:
         "200": { description: The installer }
         "206": { description: Part of the installer }
+        "302": { description: "Cloud server: to the installer in Vercel Blob" }
         "404": { description: RELEASE_NOT_FOUND }
         "503": { description: BUSY (5 downloads already running), with Retry-After }

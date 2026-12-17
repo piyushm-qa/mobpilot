@@ -1,0 +1,16 @@
+{
+  "name": "mobpilot-website",
+  "private": true,
+  "description": "The MobPilot website: static pages, plus api/waitlist.js (a Vercel Function) for the macOS waitlist.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test \"tests/*.test.js\"",
+    "waitlist": "node --env-file=.env.local scripts/waitlist.mjs"
+  },
+  "dependencies": {
+    "@vercel/blob": "2.9.0"
+  }
+}

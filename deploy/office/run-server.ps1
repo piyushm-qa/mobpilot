@@ -38,6 +38,9 @@ while (-not (Test-Path $stopFile)) {
   Write-Log 'Starting the MobPilot server on port 8790.'
   $proc = Start-Process -FilePath 'node' -ArgumentList 'build/src/server.js' -WorkingDirectory $app -NoNewWindow -PassThru `
     -RedirectStandardOutput (Join-Path $logs "server-$stamp.log") -RedirectStandardError (Join-Path $logs "server-$stamp.err.log")
+  # Normal priority whatever started this script: a low-priority parent (a scheduled task, a tool) would
+  # otherwise pass its priority on, and on a busy PC the server then takes minutes to start.
+  try { $proc.PriorityClass = 'Normal' } catch { }
   Set-Content -LiteralPath (Join-Path $Root 'server.pid') -Value $proc.Id
   $proc.WaitForExit()
   Write-Log "The server stopped (exit code $($proc.ExitCode))."

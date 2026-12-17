@@ -26,6 +26,11 @@ export interface DownloadOptions {
   freeBytes?: (dir: string) => Promise<number | null>;
   /** The download stops when no data arrives for this long (default 60 s); the next try carries on. */
   idleMs?: number;
+  /**
+   * Resume only while the server still has the same file (If-Range on its ETag, the start of the
+   * SHA-512). Off for Blob files, whose address never names another file; the SHA-512 check stays.
+   */
+  ifRange?: boolean;
 }
 
 /** Room kept free beyond the file, so the download never fills the disk. */
@@ -80,7 +85,10 @@ export async function download(o: DownloadOptions): Promise<void> {
   if (have > 0) await hashInto(part, hash);
   if (have < o.size) {
     const headers: Record<string, string> = {};
-    if (have > 0) { headers['Range'] = `bytes=${have}-`; headers['If-Range'] = `"${o.sha512.slice(0, 64)}"`; }
+    if (have > 0) {
+      headers['Range'] = `bytes=${have}-`;
+      if (o.ifRange !== false) headers['If-Range'] = `"${o.sha512.slice(0, 64)}"`;
+    }
     const idle = new AbortController();
     let timer: NodeJS.Timeout | undefined;
     const touch = () => { clearTimeout(timer); timer = setTimeout(() => idle.abort(), o.idleMs ?? 60_000); };
@@ -91,20 +99,20 @@ export async function download(o: DownloadOptions): Promise<void> {
       try {
         res = await (o.fetch ?? fetch)(o.url, { headers, signal, redirect: 'error' });
       } catch {
-        throw new DownloadError('network', "Couldn't reach the office server to download the update.");
+        throw new DownloadError('network', "Couldn't reach the MobPilot server to download the update.");
       }
       if (res.status === 206 && have > 0) {
         const range = res.headers.get('content-range') ?? '';
-        if (!range.startsWith(`bytes ${have}-`)) throw new DownloadError('server', 'The office server sent the wrong part of the update.');
+        if (!range.startsWith(`bytes ${have}-`)) throw new DownloadError('server', 'The server sent the wrong part of the update.');
       } else if (res.status === 200) {
         // The server sent the whole file (a new file, or no resume): start again.
         if (have > 0) { hash = createHash('sha512'); have = 0; }
       } else if (res.status === 503 || res.status === 429) {
         throw new DownloadError('busy', 'Many people are downloading the update right now. MobPilot tries again soon.');
       } else {
-        throw new DownloadError('server', `The office server refused the download (${res.status}).`);
+        throw new DownloadError('server', `The server refused the download (${res.status}).`);
       }
-      if (!res.body) throw new DownloadError('server', 'The office server sent an empty download.');
+      if (!res.body) throw new DownloadError('server', 'The server sent an empty download.');
       const out = createWriteStream(part, { flags: have > 0 ? 'a' : 'w' });
       const reader = res.body.getReader();
       let received = have;
