@@ -217,7 +217,7 @@ export function PublishUpdate() {
           </Details>
           <Details title="Before you start">
             Build the installer and sign it on this PC with the release key. Signing writes a .sig.json file next to the installer;
-            the steps are in docs/OFFICE_SERVER.md.
+            the steps are in docs/CLOUD_SERVER.md.
           </Details>
         </aside>
 

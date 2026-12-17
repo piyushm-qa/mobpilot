@@ -1,5 +1,5 @@
 /*
- * Requests to the MobPilot server (apps/new_api), as the admin panel makes them.
+ * Requests to the MobPilot API (supabase/functions/api), as the admin panel makes them.
  *
  * - The access token lives in memory only. The refresh token is the httpOnly mp_admin_rt cookie,
  *   which scripts cannot read; reloading the page asks the server for a new access token.

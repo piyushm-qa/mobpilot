@@ -1,4 +1,4 @@
-// Shapes the admin API returns (apps/new_api/src/services/adminUserService.ts, releaseService.ts).
+// Shapes the admin API returns (supabase/functions/api/services/adminUsers.ts, releases.ts).
 
 export type UserStatus = 'active' | 'pending' | 'unconfirmed' | 'waiting' | 'email_not_sent' | 'access_off' | 'disabled';
 

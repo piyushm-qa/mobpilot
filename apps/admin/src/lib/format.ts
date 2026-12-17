@@ -44,7 +44,7 @@ export const releaseState = (r: Release): { label: string; tone: Tone } => {
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
-/** Same rules as the server (apps/new_api/src/helpers/versions.ts): up to four numbers, no labels. */
+/** Same rules as the server (supabase/functions/api/lib/versions.ts): up to four numbers, no labels. */
 const VERSION = /^\d{1,9}(\.\d{1,9}){0,3}$/;
 
 /** -1, 0 or 1; null when either is not a version the server accepts. */

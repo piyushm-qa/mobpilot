@@ -40,7 +40,7 @@ export interface UpdateView {
   outcome?: { kind: 'updated' | 'not_finished'; version: string };
 }
 
-/** The release version format the office server accepts (apps/new_api/src/helpers/versions.ts). */
+/** The release version format the server accepts (supabase/functions/api/lib/versions.ts). */
 export const VERSION_PATTERN = /^\d{1,9}(\.\d{1,9}){0,3}$/;
 
 export function parseVersion(v: unknown): number[] | null {

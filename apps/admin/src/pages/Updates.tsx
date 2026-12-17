@@ -174,7 +174,7 @@ export function Updates() {
           {data && !data.enabled && (
             <div className="px-8 pt-6">
               <Alert tone="warning" title="Updates are off on this server">
-                Set RELEASES_DIR and RELEASE_PUBLIC_KEYS in the server's .env file, then restart the server. The steps are in docs/OFFICE_SERVER.md.
+                Set BLOB_READ_WRITE_TOKEN and RELEASE_PUBLIC_KEYS in the API function's secrets (npx supabase secrets set). The steps are in docs/CLOUD_SERVER.md.
               </Alert>
             </div>
           )}
@@ -194,7 +194,7 @@ export function Updates() {
               <EmptyState
                 icon={<Download size={22} />}
                 title="No versions yet"
-                body="Build and sign a new version on this PC, then publish it here. The steps are in docs/OFFICE_SERVER.md."
+                body="Build and sign a new version on this PC, then publish it here. The steps are in docs/CLOUD_SERVER.md."
                 action={canCreate && data?.enabled && <Button variant="primary" icon={<Plus size={18} />} onClick={() => navigate('/updates/new')}>Publish update</Button>}
               />
             )}

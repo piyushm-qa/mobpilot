@@ -2,7 +2,7 @@ import { decideAccess, type AccessState, type PermitClaims, type SignedOutReason
 import { trustedKeys, verifyPermit } from './permit';
 
 /**
- * The app's sign-in with the office server (apps/new_api), from the Electron main process.
+ * The app's sign-in with the MobPilot server (supabase/functions/api), from the Electron main process.
  *
  * - Tokens live here only: never in the window, the local API, the agents or the logs. The window
  *   gets the state (who is signed in, until when it works offline), never a token.

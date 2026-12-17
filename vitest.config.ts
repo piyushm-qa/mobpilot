@@ -4,8 +4,8 @@ export default defineConfig({
   esbuild: { jsx: 'automatic' },
   test: {
     include: ['packages/**/*.test.{ts,tsx}', 'apps/**/*.test.{ts,tsx}'],
-    // apps/new_api is a standalone Express API with its own Jest suite (npm test inside that folder).
-    exclude: [...configDefaults.exclude, 'apps/new_api/**', 'apps/new-website/**'],
+    // apps/new-website is not a workspace: it installs its own dependencies and runs its own tests.
+    exclude: [...configDefaults.exclude, 'apps/new-website/**'],
     // renderer (.tsx) tests override this per-file with a // @vitest-environment jsdom pragma
     environment: 'node',
   },

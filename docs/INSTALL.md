@@ -10,7 +10,7 @@ From version 4.1, MobPilot opens only after you sign in with the account your ad
 
 ## 1. Pick your download
 
-Open the download link from your invite email (`http://<office server>:8790/download`). The page sees whether you are on Windows or Linux and offers that installer at the top; **All downloads** lists every file, with the install steps.
+Open the download link from your invite email (`https://mobpilot-website.vercel.app/download`). The page sees whether you are on Windows or Linux and offers that installer at the top; **All downloads** lists every file, with the install steps.
 
 | File | For |
 |---|---|
@@ -44,14 +44,14 @@ This also upgrades an older MobPilot in place. Then open **MobPilot** from the a
 
 ## 2a. Sign in
 
-1. MobPilot asks for the **office server address** the first time, if it doesn't know it yet (the installers from the office server have it built in). The download page shows it under **After you install**, for example `http://192.168.1.20:8790`; the invite email doesn't include it.
+1. MobPilot opens on the sign-in screen. The server address is built into the installer, so there is nothing to type here.
 2. Sign in with your email and the **temporary password** from the invite email. It works for 7 days.
 3. Choose your own password: at least 8 characters, and not one that is easy to guess. MobPilot opens.
 
 | Good to know | |
 |---|---|
 | **Forgot your password** | **Forgot password** on the sign-in screen emails you a link. Or ask your admin for a new temporary password. |
-| **Working away from the office** | MobPilot checks with the office server every minute. Without it, it keeps working for 7 days, then asks you to connect again. |
+| **Working offline** | MobPilot checks with the MobPilot server every minute. Without the internet, it keeps working for 7 days, then asks you to connect again. |
 | **Your account** | **Settings → Your account** shows who is signed in, the server, how long MobPilot works offline, and **Change password** and **Sign out**. |
 | **Access turned off** | If your admin turns your access off, MobPilot locks within a minute. Agents stop with their work saved and carry on after access is back. |
 
@@ -223,7 +223,7 @@ Uninstalling MobPilot keeps this folder. Delete it manually for a clean reset.
 | No phone in the list | Check that USB debugging is on, try a data cable or another port, then click **Refresh**. On Windows, install the USB driver. |
 | Web project: **"Chromium is not downloaded"** | Click **Install Chromium** in Settings → Environment. |
 | Windows SmartScreen blocks the installer | Click **More info → Run anyway**. The build is not code-signed yet. |
-| **"Can't reach the MobPilot server"** at sign-in | Check that you're on the office network and the address is right (**Change** next to the office server). The server PC has to be on. |
+| **"Can't reach the MobPilot server"** at sign-in | Check your internet connection. The address next to **Change** should be `https://mobpilot-website.vercel.app`; if it isn't, change it back or ask your admin. |
 | **"Your temporary password has expired"** | Ask your admin to send a new one, or use **Forgot password**. |
 | Update says **"The update didn't finish"** | Click **Try again**. On Windows, if MobPilot was installed for all users, uninstall it and install the latest version **Only for me** (section 2). |
 | Two MobPilots in the Start menu | An old copy installed for all users is still there. Uninstall the one in `C:\Program Files\MobPilot`. |

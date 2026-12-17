@@ -24,7 +24,7 @@ export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin({ exclude: WORKSPACE })],
     build: { rollupOptions: { input: resolve(__dirname, 'src/main/index.ts') } },
-    // The office server and the permit's public keys, built in. Packaging refuses a build without them
+    // The MobPilot server's address and the permit's public keys, built in. Packaging refuses a build without them
     // (scripts/check-sign-in.mjs); development signs in only with MOBPILOT_SIGN_IN=1.
     define: {
       __MOBPILOT_SERVER_URL__: JSON.stringify(process.env['MOBPILOT_SERVER_URL'] ?? ''),

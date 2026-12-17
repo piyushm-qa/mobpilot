@@ -3,7 +3,7 @@ const MAX_BYTES = 72;
 
 export const PASSWORD_HINT = `At least ${MIN} characters. A few words you can remember work well.`;
 
-/** The same limits the server applies (apps/new_api/src/helpers/passwordPolicy.ts); it checks the rest. */
+/** The same limits the server applies (supabase/functions/api/lib/passwordPolicy.ts); it checks the rest. */
 export const newPasswordProblem = (password: string, current = ''): string | undefined => {
   if (!password) return 'New password is required';
   if ([...password].length < MIN) return `Use at least ${MIN} characters`;

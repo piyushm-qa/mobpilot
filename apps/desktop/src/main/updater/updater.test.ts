@@ -18,7 +18,7 @@ const keys = trustedKeys([key.spki]);
 const SERVER = 'http://192.168.1.20:8790';
 const UUID = '0b6f2c64-4c2e-4f4e-9d0a-2f7f3f0a9c11';
 const DOWNLOAD = `/api/app/releases/${UUID}/file`;
-/** The cloud server's installer in Vercel Blob (apps/new_api/src/services/releaseBlob.ts). */
+/** The cloud server's installer in Vercel Blob (supabase/functions/api/services/blob.ts). */
 const BLOB_FILE = `https://abc123store.public.blob.vercel-storage.com/releases/${UUID}/AbCdEfGh12345678/MobPilot-Setup-4.1.1.exe`;
 
 const sha512 = (b: Buffer) => createHash('sha512').update(b).digest('hex');

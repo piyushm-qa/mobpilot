@@ -5,7 +5,6 @@
   "workspaces": [
     "packages/*",
     "apps/desktop",
-    "apps/cloud-api",
     "apps/admin"
   ],
   "scripts": {
@@ -18,6 +17,7 @@
     "test": "vitest run",
     "test:api": "vitest run --config supabase/tests/api/vitest.config.ts",
     "test:unit": "npx -y deno@2.9.9 test --allow-all --env-file=supabase/tests/unit/unit.env --config supabase/tests/unit/deno.json supabase/tests/unit/",
+    "keys:permit": "node supabase/scripts/permit-key.mjs",
     "admin:create": "npx -y deno@2.9.9 run --frozen --allow-env --allow-net --allow-read --allow-sys --allow-run --config supabase/functions/api/deno.json supabase/scripts/admin-create.ts",
     "typecheck": "node scripts/typecheck.mjs"
   },

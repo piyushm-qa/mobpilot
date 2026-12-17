@@ -1,7 +1,6 @@
 /* Download page (download.html).
  *
- * Works out which computer opened the page (the same rules as the office server's download page,
- * apps/admin/src/public/detect.ts) and lists the published installers: from GET /api/app/downloads when
+ * Works out which computer opened the page and lists the published installers: from GET /api/app/downloads when
  * the MobPilot API can be reached, otherwise from the site's own list (<meta name="mobpilot-downloads">,
  * assets/downloads.json), whose files are in MobPilot's Vercel Blob store. Without either the page still
  * gives every install step and points to the download link in the invite email.

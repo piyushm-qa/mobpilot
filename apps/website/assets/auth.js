@@ -1,4 +1,4 @@
-// MobPilot account pages. Talks to the MobPilot API (apps/new_api).
+// MobPilot account pages. Talks to the MobPilot API (supabase/functions/api, at /api).
 // Security notes:
 // - The access token lives only in memory. The refresh token is an httpOnly cookie the script cannot read.
 // - The API accepts the refresh cookie only from an allowed Origin, which browsers always send on POST.

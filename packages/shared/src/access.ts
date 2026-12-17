@@ -1,9 +1,9 @@
 /**
  * Signing in to the MobPilot app (desktop): the states the app can be in, and the one function that
- * decides which, from the saved permit, the clock and the last answer from the office server.
+ * decides which, from the saved permit, the clock and the last answer from the server.
  *
  * The permit is the server's signed statement of who is signed in and how long the app may work
- * without reaching the server (apps/new_api/src/services/permitService.ts). The main process checks
+ * without reaching the server (supabase/functions/api/services/permit.ts). The main process checks
  * its signature (apps/desktop/src/main/permit.ts) before anything here sees it.
  */
 

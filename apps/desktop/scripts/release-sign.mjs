@@ -1,4 +1,4 @@
-// Signs an installer for the office server: writes <installer>.sig.json next to it, which the admin panel's
+// Signs an installer for the MobPilot server: writes <installer>.sig.json next to it, which the admin panel's
 // "Publish update" page takes together with the installer.
 //   npm run release:sign -- dist/MobPilot-4.1.0-Setup-x64.exe --key E:\mobpilot-release\release-key-<id>.pem
 //   npm run release:sign -- dist/MobPilot-4.1.0-amd64.deb --key ...
@@ -91,8 +91,8 @@ Signed ${name}
   Key ${keyId(spki)}
   Signature file: ${out}
 
-Publish it: open http://localhost:8790/admin → Updates → Publish update, and choose both files.
-The office server must list this key's public key in RELEASE_PUBLIC_KEYS.
+Publish it: open the admin panel (https://mobpilot-website.vercel.app/admin) → Updates → Publish update,
+and choose both files. The API function's RELEASE_PUBLIC_KEYS secret must list this key's public key.
 `);
 
 /** The control file of a .deb (ar archive → control.tar.gz or .xz → ./control). */

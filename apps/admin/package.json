@@ -2,7 +2,7 @@
   "name": "mobpilot-admin",
   "version": "4.1.0",
   "private": true,
-  "description": "MobPilot admin panel: people who may use the desktop app, and app updates. Served by apps/new_api at /admin.",
+  "description": "MobPilot admin panel: people who may use the desktop app, and app updates. Served at /admin with the website (deploy/vercel).",
   "type": "module",
   "scripts": {
     "dev": "vite",

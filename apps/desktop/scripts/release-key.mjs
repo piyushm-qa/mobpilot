@@ -34,7 +34,7 @@ Release key ${kid}
 Next:
   1. Copy ${out} to a USB stick, and keep the passphrase somewhere safe apart from it.
   2. Add the public key to MOBPILOT_RELEASE_KEYS when building MobPilot (both keys, separated by a comma),
-     and to RELEASE_PUBLIC_KEYS in the office server's settings (C:\\MobPilotServer\\server.env),
-     then restart it: powershell -ExecutionPolicy Bypass -File C:\\MobPilotServer\\update.ps1 -RestartOnly
+     and to the API function's RELEASE_PUBLIC_KEYS secret (both keys, comma-separated):
+     npx supabase secrets set RELEASE_PUBLIC_KEYS=<key>,<spare> --yes   (in the repository root)
   3. Sign each installer with: npm run release:sign -- <installer> --key ${pem}
 `);

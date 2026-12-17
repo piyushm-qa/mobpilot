@@ -200,7 +200,7 @@ MobPilot's agents keep a memory on this computer, so a new session doesn't explo
 
 ## Sign-in, the admin panel and updates
 
-From version 4.1, MobPilot opens only for people an admin adds. The office server (`apps/new_api`, installed on one office PC by `deploy/office/install.ps1`) holds the accounts, serves the admin panel (`apps/admin`, on that PC only, at `http://localhost:8790/admin`) and publishes new versions. [docs/OFFICE_SERVER.md](docs/OFFICE_SERVER.md) is the admin's guide and [docs/INSTALL.md](docs/INSTALL.md) the colleague's.
+From version 4.1, MobPilot opens only for people an admin adds. The MobPilot server holds the accounts and publishes new versions: since 4.0.1 it is the Supabase function `api` (`supabase/functions/api`), reached at `https://mobpilot-website.vercel.app/api`, with the admin panel (`apps/admin`) at `/admin` on the same site. [docs/CLOUD_SERVER.md](docs/CLOUD_SERVER.md) is the admin's guide and [docs/INSTALL.md](docs/INSTALL.md) the colleague's.
 
 | Piece | What a rebuild needs to preserve |
 |---|---|

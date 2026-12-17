@@ -52,7 +52,7 @@ const FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
 const DOWNLOAD_PATH = /^\/api\/app\/releases\/[0-9a-f-]{36}\/file$/;
 /**
  * The only other place the app downloads from: a release file in a Vercel Blob store, where the cloud
- * server keeps installers (apps/new_api/src/services/releaseBlob.ts, the same pattern). Wherever the
+ * server keeps installers (supabase/functions/api/services/blob.ts, the same pattern). Wherever the
  * file comes from, it is installed only when its SHA-512 matches the signed manifest.
  */
 export const BLOB_URL = /^https:\/\/[a-z0-9]+\.public\.blob\.vercel-storage\.com\/releases\/[0-9a-f-]{36}\/[A-Za-z0-9_-]{16}\/[A-Za-z0-9._-]{1,200}$/;

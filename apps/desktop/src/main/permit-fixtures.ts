@@ -1,7 +1,7 @@
 import { createHash, generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 
 /** Tests only. */
-/** A key pair and a permit signed the way the office server signs it (apps/new_api/src/services/permitService.ts). */
+/** A key pair and a permit signed the way the server signs it (supabase/functions/api/services/permit.ts). */
 export function permitKey() {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   const spki = publicKey.export({ format: 'der', type: 'spki' });

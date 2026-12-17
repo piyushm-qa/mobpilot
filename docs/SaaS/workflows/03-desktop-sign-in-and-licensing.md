@@ -7,11 +7,13 @@
 | Status | Proposed |
 | Related | [Scope of work](../01-scope-of-work.md) (sections 5.1, 5.3, 5.7, 5.11), [Target architecture](../02-target-architecture.md) (sections 3.1, 3.5, 3.7), [Data model and permissions](../03-data-model-and-permissions.md), [Sign-up, organization and trial](01-signup-organization-trial.md), [Team invites and roles](02-team-invites-and-roles.md), [Cloud sync and migration](04-cloud-sync-and-migration.md), [Subscription and billing](06-subscription-and-billing.md), [AI gateway and usage](07-ai-gateway-and-usage.md), [Release and deployment](09-release-and-deployment.md) |
 
-> **What was built first (16 Dec 2026, branch `admin-panel`).** An office-only version of this workflow, not the SaaS one: one office server (`apps/new_api` on a Windows PC, [OFFICE_SERVER.md](../../OFFICE_SERVER.md)), accounts added by an admin in `apps/admin`, no organizations or licences. Deviations from this document:
+> **What was built first (16 Dec 2026, branch `admin-panel`).** An office-only version of this workflow, not the SaaS one: one office server (`apps/new_api` on a Windows PC), accounts added by an admin in `apps/admin`, no organizations or licences. Deviations from this document:
 > - The app signs in **inside its own window** (email and password, handled by the Electron main process), not through the system browser with PKCE. The user asked for it, and the office server has no HTTPS yet for a browser flow.
 > - The emailed password is temporary: it must be changed at first sign-in and expires after 7 days.
 > - The offline grace is a signed **permit** (Ed25519, `PERMIT_PRIVATE_KEY`) with `offline_until` 7 days after the last server answer, not a licence. Turning access off, disabling or deleting a person ends their sessions at once, and the app locks within a minute: it checks its access token every minute and refreshes about every 15 minutes.
 > - Only a clear server answer locks the app. Network errors, 429 and 5xx never do.
+>
+> **Moved to Supabase (17 Dec 2026, branch `supadb`).** The office server was replaced by the Supabase function `api` behind the website's address ([CLOUD_SERVER.md](../../CLOUD_SERVER.md)). `apps/new_api`, `deploy/office` and the office server guide were removed; the deviations above still apply.
 >
 > The rest of this document still describes the SaaS target.
 

@@ -3,7 +3,7 @@ import type { PermitClaims } from '@mobpilot/shared';
 
 /**
  * Checks the permit the office server signs at sign-in and at every check
- * (apps/new_api/src/services/permitService.ts): base64url(JSON) "." base64url(Ed25519 signature).
+ * (supabase/functions/api/services/permit.ts): base64url(JSON) "." base64url(Ed25519 signature).
  * Only a permit signed by one of the public keys built into the app is accepted, so a fake server on
  * the office network cannot unlock MobPilot. The permit holds no secret.
  */
