@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { LOCK_MESSAGE, SIGNED_OUT_MESSAGE, type AccessAccount, type AccessState } from '@mobpilot/shared';
 import type { AccessView, FormResult } from '../../../preload';
-import { AccessScreen } from './AccessScreen';
+import { AccessScreen, ENDED_BY_ADMIN } from './AccessScreen';
 import { initials, useAccess, viewOpen } from '../../lib/access';
 
 const account: AccessAccount = { userId: 'u1', sessionId: 's1', email: 'asha@office.test', name: 'Asha Rao' };
@@ -14,7 +14,7 @@ const ok: FormResult = { ok: true };
 /** The main process, as the window sees it through the bridge. Made again for each test. */
 let bridge: {
   get: ReturnType<typeof vi.fn>; signIn: ReturnType<typeof vi.fn>; forgotPassword: ReturnType<typeof vi.fn>;
-  changePassword: ReturnType<typeof vi.fn>; signOut: ReturnType<typeof vi.fn>; setServer: ReturnType<typeof vi.fn>;
+  changePassword: ReturnType<typeof vi.fn>; signOut: ReturnType<typeof vi.fn>;
   check: ReturnType<typeof vi.fn>; onChange: ReturnType<typeof vi.fn>;
 };
 let push: ((v: AccessView) => void) | undefined;
@@ -27,7 +27,6 @@ beforeEach(() => {
     forgotPassword: vi.fn(async () => ok),
     changePassword: vi.fn(async () => ok),
     signOut: vi.fn(async () => undefined),
-    setServer: vi.fn(async () => ok),
     check: vi.fn(async () => null),
     onChange: vi.fn((fn: (v: AccessView) => void) => { push = fn; return () => { push = undefined; }; }),
   };
@@ -81,6 +80,32 @@ describe('Sign in', () => {
     expect(screen.getByText(SIGNED_OUT_MESSAGE.suspended)).toBeTruthy();
   });
 
+  it('pops up why, when the admin turned access off, and keeps the note after it is closed', async () => {
+    render(<AccessScreen view={view({ kind: 'signed_out', reason: 'access_off' })} />);
+    const popup = screen.getByRole('dialog');
+    expect(popup.textContent).toContain(ENDED_BY_ADMIN.access_off!.title);
+    expect(popup.textContent).toContain('Your projects and work here are saved');
+    press(/^ok$/i);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByText(SIGNED_OUT_MESSAGE.access_off)).toBeTruthy();
+  });
+
+  it('pops up why for a disabled or removed account too', () => {
+    for (const reason of ['suspended', 'deleted'] as const) {
+      render(<AccessScreen view={view({ kind: 'signed_out', reason })} />);
+      expect(screen.getByRole('dialog').textContent).toContain(ENDED_BY_ADMIN[reason]!.title);
+      cleanup();
+    }
+  });
+
+  it('has no popup for an ordinary sign-out', () => {
+    for (const reason of [undefined, 'session_ended', 'not_verified'] as const) {
+      render(<AccessScreen view={view(reason ? { kind: 'signed_out', reason } : { kind: 'signed_out' })} />);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      cleanup();
+    }
+  });
+
   it('says the sign-in is not kept on a computer without a keyring', () => {
     render(<AccessScreen view={view({ kind: 'signed_out' }, { memoryOnly: true })} />);
     expect(screen.getByText(/sign in each time you open MobPilot/i)).toBeTruthy();
@@ -99,26 +124,28 @@ describe('Sign in', () => {
 });
 
 describe('The server address', () => {
-  it('asks for it first when none is set, and shows what the main process refused', async () => {
-    bridge.setServer.mockResolvedValueOnce({ ok: false, message: 'Use https, or http only on the office network' });
-    render(<AccessScreen view={view({ kind: 'signed_out' }, { server: '' })} />);
-    expect(screen.queryByRole('button', { name: /^sign in$/i })).toBeNull();
-    type(/^server address/i, 'http://example.com');
-    press(/continue/i);
-    await waitFor(() => expect(bridge.setServer).toHaveBeenCalledWith('http://example.com'));
-    expect(await screen.findByText('Use https, or http only on the office network')).toBeTruthy();
+  // It is built into the installer: no screen offers to type or change it (a typo once locked a person out).
+  const noWayToChange = () => {
+    expect(screen.queryByRole('button', { name: /change/i })).toBeNull();
+    expect(screen.queryByLabelText(/server address/i)).toBeNull();
+    expect(screen.queryByRole('textbox', { name: /server/i })).toBeNull();
+  };
+
+  it('is not offered for change on the sign-in screen', () => {
+    render(<AccessScreen view={view({ kind: 'signed_out' })} />);
+    noWayToChange();
   });
 
-  it('can be changed from the sign-in screen, starting from the current address', async () => {
-    render(<AccessScreen view={view({ kind: 'signed_out' })} />);
-    expect(screen.getByText(SERVER)).toBeTruthy();
-    press(/^change$/i);
-    const input = (await screen.findByLabelText(/^server address/i)) as HTMLInputElement;
-    expect(input.value).toBe(SERVER);
-    type(/^server address/i, 'http://192.168.1.44:8790');
-    press(/^save$/i);
-    await waitFor(() => expect(bridge.setServer).toHaveBeenCalledWith('http://192.168.1.44:8790'));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  it('is not offered for change on the locked screen', () => {
+    render(<AccessScreen view={view({ kind: 'locked', reason: 'offline_too_long', account })} />);
+    noWayToChange();
+  });
+
+  it('without one built in, says to install MobPilot again instead of asking for it', () => {
+    render(<AccessScreen view={view({ kind: 'signed_out' }, { server: '' })} />);
+    expect(screen.getByText(/install mobpilot again/i)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^sign in$/i })).toBeNull();
+    noWayToChange();
   });
 });
 
@@ -171,7 +198,7 @@ describe('Locked', () => {
     expect(screen.getByText(LOCK_MESSAGE.offline_too_long)).toBeTruthy();
     press(/try again/i);
     await waitFor(() => expect(bridge.check).toHaveBeenCalledOnce());
-    expect(await screen.findByText(`Still can't reach the office server at ${SERVER}`)).toBeTruthy();
+    expect(await screen.findByText(`Still can't reach the MobPilot server at ${SERVER}`)).toBeTruthy();
   });
 
   it('names the moved clock', () => {

@@ -338,7 +338,7 @@ function GraceBanner({ until }: { until: number }) {
     <div className="fixed inset-x-0 bottom-0 z-[70] flex justify-center p-3 animate-fade-in">
       <div role="status" className="flex max-w-3xl items-start gap-2.5 rounded-tile border border-line bg-surface-1 px-4 py-3 text-body-s shadow-pop">
         <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-warning-solid" aria-hidden="true" />
-        <span><b className="font-bold">MobPilot can't reach the office server.</b> <span className="text-fg-2">The work running now may finish, then MobPilot locks, by {time} at the latest. Connect to the office network to carry on.</span></span>
+        <span><b className="font-bold">MobPilot can't reach the MobPilot server.</b> <span className="text-fg-2">The work running now may finish, then MobPilot locks, by {time} at the latest. Connect this computer to the internet to carry on.</span></span>
       </div>
     </div>
   );

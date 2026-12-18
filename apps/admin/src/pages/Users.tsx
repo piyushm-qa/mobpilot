@@ -64,7 +64,7 @@ const ACTIONS: Record<Action, (u: AdminUser) => {
   }),
   access_off: (u) => ({
     title: `Turn off access for ${u.name}?`,
-    body: 'The MobPilot app on their computers locks within a minute. A running agent stops and its work is saved. Their account stays, and you can turn access on again.',
+    body: 'Within a minute, the MobPilot app signs them out on every computer and tells them in a popup that you turned off their access. A running agent stops and its work is saved. Their account stays, and you can turn access on again.',
     confirm: 'Turn access off',
     danger: true,
     done: `Access turned off for ${u.name}`,
@@ -91,7 +91,7 @@ const ACTIONS: Record<Action, (u: AdminUser) => {
   }),
   disable: (u) => ({
     title: `Disable ${u.name}?`,
-    body: 'They cannot sign in anywhere, and the MobPilot app on their computers locks within a minute. A running agent stops with its work saved. You can enable them again later.',
+    body: 'They cannot sign in anywhere. Within a minute, the MobPilot app signs them out on every computer and tells them in a popup that their account was disabled. A running agent stops with its work saved. You can enable them again later.',
     confirm: 'Disable',
     danger: true,
     done: `${u.name} is disabled`,

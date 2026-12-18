@@ -93,11 +93,11 @@ export const SIGNED_OUT_MESSAGE: Record<SignedOutReason, string> = {
   suspended: 'Your account is suspended. Ask your admin.',
   deleted: 'This account is no longer active. Ask your admin.',
   session_ended: 'You were signed out. Sign in again to carry on.',
-  not_verified: "The server's answer could not be verified, so MobPilot did not sign in. Check the server address with your admin.",
+  not_verified: "The server's answer could not be verified, so MobPilot did not sign in. Try again, or ask your admin.",
 };
 
 /** The locked screen's explanation. */
 export const LOCK_MESSAGE: Record<LockReason, string> = {
-  offline_too_long: "MobPilot hasn't reached the office server for 7 days. Connect to the office network to carry on.",
-  clock: "This computer's clock was moved back. Set the right date and time, then connect to the office network.",
+  offline_too_long: "MobPilot hasn't reached the MobPilot server for 7 days. Connect this computer to the internet to carry on.",
+  clock: "This computer's clock was moved back. Set the right date and time, then connect to the internet.",
 };

@@ -1,6 +1,6 @@
 {
   "name": "mobpilot-desktop",
-  "version": "4.0.1",
+  "version": "4.0.3",
   "private": true,
   "description": "MobPilot — AI QA studio for Android apps and websites. Claude-driven exploration, Appium (WebdriverIO) and Playwright script generation, runs, reports and bug filing.",
   "homepage": "https://github.com/wmt-tushar/mobpilot",

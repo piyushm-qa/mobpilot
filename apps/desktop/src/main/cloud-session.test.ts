@@ -292,7 +292,7 @@ describe('CloudSession: the check every minute', () => {
     expect(session.state()).toMatchObject({ kind: 'signed_in', online: true });
   });
 
-  it('locks within a minute when the admin turns access off, suspends or deletes the account', async () => {
+  it('signs out and forgets the session at the next check when the admin turns access off, suspends or deletes the account', async () => {
     for (const [code, reason] of [['DESKTOP_ACCESS_REQUIRED', 'access_off'], ['ACCOUNT_SUSPENDED', 'suspended'], ['ACCOUNT_DELETED', 'deleted']] as const) {
       const { session, server, store } = await signedIn();
       server.routes.set('/api/user/self', () => ({ status: 403, code }));

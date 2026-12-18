@@ -9,7 +9,7 @@ import { findClaudeBin, findCodexBin } from '@mobpilot/doctor';
 import { PathGrants, allowPermission, canNavigate, canOpenExternal, canOpenPath, canOpenTrace, canShowItem, isServerPage, serverAddress } from './policy';
 import { electronPdfRenderer } from './pdf';
 import { electronAnnotator } from './annotate';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { CloudSession, type FormResult } from './cloud-session';
 import { sessionStore, type StoreCodec } from './session-store';
 import { AccessController, type AccessView } from './access-controller';
@@ -94,16 +94,24 @@ function pushView(view: AccessView): void {
   sendView(view);
   const signedIn = view.state.kind === 'signed_in';
   if (signedIn && !wasSignedIn) void updater?.check();
+  // An admin ended the session (access off, disabled, deleted): the window shows why in a popup, and the
+  // taskbar button flashes when MobPilot is in the background so the person sees it.
+  const s = view.state;
+  if (wasSignedIn && s.kind === 'signed_out' && s.reason && ['access_off', 'suspended', 'deleted'].includes(s.reason)
+    && win && !win.isDestroyed() && !win.isFocused()) {
+    win.flashFrame(true);
+    win.once('focus', () => { if (win && !win.isDestroyed()) win.flashFrame(false); });
+  }
   wasSignedIn = signedIn;
 }
 
-/** The address chosen on the sign-in screen, else the one built in. */
+/**
+ * The server address built into this installer; people can't change it. Copies before 4.0.3 let the address
+ * be typed on the sign-in screen and kept it in account/server.json, where a typo locked the person out, so
+ * that file is removed and never read.
+ */
 async function loadServerUrl(): Promise<string> {
-  try {
-    const saved = JSON.parse(await readFile(join(accountDir(), 'server.json'), 'utf8')) as { url?: unknown };
-    const checked = typeof saved.url === 'string' ? serverAddress(saved.url) : null;
-    if (checked?.ok) return checked.url;
-  } catch { /* none saved */ }
+  await rm(join(accountDir(), 'server.json'), { force: true }).catch(() => undefined);
   const built = serverAddress(__MOBPILOT_SERVER_URL__);
   return built.ok ? built.url : '';
 }
@@ -367,19 +375,6 @@ ipcMain.handle('mobpilot:access:check', async (e) => {
   await cloud?.check();
   controller.update();
   return controller.view();
-});
-ipcMain.handle('mobpilot:access:set-server', async (e, input: unknown): Promise<FormResult> => {
-  if (!fromApp(e)) return NOT_ALLOWED;
-  if (!cloud) return NO_SIGN_IN;
-  const checked = serverAddress(text(input, 300) ?? '');
-  if (!checked.ok) return { ok: false, message: checked.problem };
-  serverUrl = checked.url;
-  await mkdir(accountDir(), { recursive: true });
-  await writeFile(join(accountDir(), 'server.json'), JSON.stringify({ url: serverUrl }));
-  controller.update();
-  void cloud.check();
-  void updater?.check();
-  return { ok: true };
 });
 
 // ─── IPC: updates. The window sees the state and asks to install; it never names a file. ───

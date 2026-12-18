@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { LOCK_MESSAGE, SIGNED_OUT_MESSAGE, type AccessAccount } from '@mobpilot/shared';
-import { Lock, LogOut, Mail, RefreshCw } from 'lucide-react';
+import { LOCK_MESSAGE, SIGNED_OUT_MESSAGE, type AccessAccount, type SignedOutReason } from '@mobpilot/shared';
+import { Lock, LogOut, Mail, RefreshCw, ShieldOff } from 'lucide-react';
 import type { AccessView, FormResult, UpdateView } from '../../../preload';
 import { UpdateNotice } from '../updates/Updates';
 import { BrandLoader } from '../../brand/Loader';
@@ -8,7 +8,10 @@ import { Alert, Button, Dialog, ErrorNote, Field, Input, PASSWORD_HINT, Password
 
 const bridge = () => window.mobpilot.access;
 
-/** Everything before MobPilot opens: the server address, signing in, choosing a password, and the locked screen. */
+/**
+ * Everything before MobPilot opens: signing in, choosing a password, and the locked screen. The server
+ * address is built into each installer and can't be changed here.
+ */
 export function AccessScreen({ view, updates = null }: { view: AccessView; updates?: UpdateView | null }) {
   const s = view.state;
   if (s.kind === 'starting' || s.kind === 'open' || s.kind === 'signed_in') {
@@ -16,9 +19,28 @@ export function AccessScreen({ view, updates = null }: { view: AccessView; updat
   }
   if (s.kind === 'choose_password') return <ChoosePassword account={s.account} />;
   if (s.kind === 'locked') return <Locked view={view} account={s.account} message={LOCK_MESSAGE[s.reason]} updates={updates} />;
-  if (!view.server) return <FirstServer />;
-  return <SignIn view={view} notice={s.reason ? SIGNED_OUT_MESSAGE[s.reason] : undefined} updates={updates} />;
+  if (!view.server) return <NoServer />;
+  return <SignIn reason={s.reason} memoryOnly={view.memoryOnly} updates={updates} />;
 }
+
+/**
+ * An admin's action that signed the person out (Admin → Users: Turn access off, Disable, Delete). The app
+ * finds out at its next check, within a minute, and says so in a popup the person has to close.
+ */
+export const ENDED_BY_ADMIN: Partial<Record<SignedOutReason, { title: string; body: string }>> = {
+  access_off: {
+    title: 'Your access to MobPilot was turned off',
+    body: 'Your admin turned off your access to the MobPilot app, so MobPilot signed you out on this computer. Your projects and work here are saved. Ask your admin to turn your access on again, then sign in.',
+  },
+  suspended: {
+    title: 'Your MobPilot account was disabled',
+    body: 'Your admin disabled your account, so MobPilot signed you out on this computer. Your projects and work here are saved. Ask your admin to enable your account again, then sign in.',
+  },
+  deleted: {
+    title: 'Your MobPilot account was removed',
+    body: 'This account is no longer active, so MobPilot signed you out on this computer. Your projects and work here are saved. Ask your admin if you still need MobPilot.',
+  },
+};
 
 /** Shows a form's answer: the field's own error, else a note under the form. */
 function useAnswer<F extends string>() {
@@ -33,12 +55,14 @@ function useAnswer<F extends string>() {
 
 // ─── Sign in ──────────────────────────────────────────────────────────────────
 
-function SignIn({ view, notice, updates }: { view: AccessView; notice?: string; updates: UpdateView | null }) {
+function SignIn({ reason, memoryOnly, updates }: { reason?: SignedOutReason; memoryOnly: boolean; updates: UpdateView | null }) {
+  const notice = reason ? SIGNED_OUT_MESSAGE[reason] : undefined;
+  // Shown once, when this screen appears because an admin ended the session; the note under it stays.
+  const [popup, setPopup] = useState(() => (reason ? ENDED_BY_ADMIN[reason] ?? null : null));
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [resetSent, setResetSent] = useState<string | null>(null);
-  const [changing, setChanging] = useState(false);
   const { setAnswer, fieldError, note } = useAnswer<'email' | 'password'>();
   const v = useValidation<'email' | 'password'>({
     email: first(rules.required(email, 'Email'), rules.email(email)),
@@ -68,13 +92,12 @@ function SignIn({ view, notice, updates }: { view: AccessView; notice?: string; 
     <SplitLayout
       headline="Your whole QA team."
       accent="One workspace."
-      lead="Sign in with the email from your invite. Your admin at the office decides who can use the app."
-      foot={<ServerLine server={view.server} onChange={() => setChanging(true)} />}
+      lead="Sign in with the email from your invite. Your admin decides who can use the app."
     >
       <SplitHeading title="Sign in">First time? Use the temporary password from your invite.</SplitHeading>
       <form className="mt-6 space-y-4" onSubmit={submit} noValidate>
         {notice && <Alert tone="warning" title={notice} />}
-        {view.memoryOnly && <Alert tone="info" title="You'll sign in each time you open MobPilot">This computer has no keyring, so MobPilot doesn't keep your sign-in after it closes.</Alert>}
+        {memoryOnly &&<Alert tone="info" title="You'll sign in each time you open MobPilot">This computer has no keyring, so MobPilot doesn't keep your sign-in after it closes.</Alert>}
         <ErrorNote error={note} />
         <Field label="Email" required error={v.err('email') ?? fieldError('email')}>
           <Input type="email" autoComplete="username" icon={<Mail />} placeholder="Enter your email" value={email} onChange={(e) => setEmail(e.target.value)} />
@@ -91,71 +114,22 @@ function SignIn({ view, notice, updates }: { view: AccessView; notice?: string; 
       </form>
       {resetSent && <Alert tone="success" className="mt-6" title="Check your email">If {resetSent} has an account, a link to choose a new password is on its way. It works for 60 minutes.</Alert>}
       <UpdateNotice view={updates} />
-      <ServerDialog open={changing} current={view.server} onClose={() => setChanging(false)} />
+      {popup && (
+        <Dialog open onClose={() => setPopup(null)} title={popup.title} icon={<ShieldOff size={20} />} width={520}
+          footer={<Button variant="primary" onClick={() => setPopup(null)}>OK</Button>}>
+          <p className="text-body text-fg-2">{popup.body}</p>
+        </Dialog>
+      )}
     </SplitLayout>
   );
 }
 
-/** In the form panel's bottom bar, where the website has its legal links. */
-function ServerLine({ server, onChange }: { server: string; onChange: () => void }) {
+/** Only a build made without a server address (development): installers always have one built in. */
+function NoServer() {
   return (
-    <span className="min-w-0">
-      Office server <span className="font-mono break-all text-fg-2">{server}</span>
-      {' · '}
-      <button type="button" onClick={onChange} className="text-fg-2 underline underline-offset-2 hover:text-fg">Change</button>
-    </span>
-  );
-}
-
-// ─── The server address ───────────────────────────────────────────────────────
-
-/** The server's address field and its save, shared by the first-run screen and the dialog. */
-function useServerForm(current: string, onSaved: () => void) {
-  const [value, setValue] = useState(current);
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | undefined>();
-  const save = async (e?: FormEvent) => {
-    e?.preventDefault();
-    setBusy(true);
-    const r = await bridge().setServer(value);
-    setBusy(false);
-    if (r.ok) onSaved();
-    else setProblem(r.message);
-  };
-  const field = (
-    <Field label="Server address" required error={problem} hint="Your admin gives you this address">
-      <Input value={value} placeholder="http://192.168.1.20:8790" spellCheck={false} autoCapitalize="off" onChange={(e) => { setValue(e.target.value); setProblem(undefined); }} />
-    </Field>
-  );
-  return { field, save, busy };
-}
-
-function FirstServer() {
-  const form = useServerForm('', () => undefined);
-  return (
-    <SplitLayout headline="Connect to your office." accent="Then sign in." lead="MobPilot asks the office server who you are. It keeps working for 7 days when the server is out of reach.">
-      <SplitHeading title="Server address" />
-      <form className="mt-6 space-y-4" onSubmit={(e) => void form.save(e)} noValidate>
-        {form.field}
-        <Button type="submit" variant="primary" size="lg" className="w-full" loading={form.busy}>Continue</Button>
-      </form>
+    <SplitLayout headline="MobPilot can't sign in." accent="No server is set." lead="This copy of MobPilot was built without the MobPilot server's address.">
+      <SplitHeading title="Install MobPilot again">Download the installer from the MobPilot download page your admin sent you, then install it over this copy. Your projects stay.</SplitHeading>
     </SplitLayout>
-  );
-}
-
-/** Change the address (the server PC got a new one). The session stays: the same server answers at the new address. */
-export function ServerDialog({ open, current, onClose }: { open: boolean; current: string; onClose: () => void }) {
-  // Mounted only while open, so it starts from the current address each time.
-  return open ? <ServerDialogBody current={current} onClose={onClose} /> : null;
-}
-
-function ServerDialogBody({ current, onClose }: { current: string; onClose: () => void }) {
-  const form = useServerForm(current, onClose);
-  return (
-    <Dialog open onClose={onClose} title="Change the server address" description="Use this when your admin tells you the office server has a new address" width={520}
-      footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button variant="primary" loading={form.busy} onClick={() => void form.save()}>Save</Button></>}>
-      <form onSubmit={(e) => void form.save(e)} noValidate>{form.field}</form>
-    </Dialog>
   );
 }
 
@@ -213,7 +187,7 @@ export function PasswordForm({ email, temporary, submitLabel, onDone, footer }: 
 
 function ChoosePassword({ account }: { account: AccessAccount }) {
   return (
-    <SplitLayout headline="One last step." accent="Your own password." lead="The password in your invite works only until you choose your own. Yours signs you in to MobPilot on any office computer.">
+    <SplitLayout headline="One last step." accent="Your own password." lead="The password in your invite works only until you choose your own. Yours signs you in to MobPilot on any computer.">
       <SplitHeading title="Choose your own password">Signed in as <b className="font-semibold break-all text-fg">{account.email}</b></SplitHeading>
       <div className="mt-6"><PasswordForm email={account.email} temporary submitLabel="Save and open MobPilot" /></div>
       <button type="button" onClick={() => void bridge().signOut()} className="mt-6 inline-flex items-center gap-1.5 text-label font-semibold text-fg-2 hover:text-fg">
@@ -228,7 +202,6 @@ function ChoosePassword({ account }: { account: AccessAccount }) {
 function Locked({ view, account, message, updates }: { view: AccessView; account: AccessAccount; message: string; updates: UpdateView | null }) {
   const [busy, setBusy] = useState(false);
   const [still, setStill] = useState(false);
-  const [changing, setChanging] = useState(false);
   const retry = async () => {
     setBusy(true);
     setStill(false);
@@ -238,15 +211,14 @@ function Locked({ view, account, message, updates }: { view: AccessView; account
     if (next?.state.kind === 'locked') setStill(true);
   };
   return (
-    <SplitLayout headline="MobPilot is locked." accent="Your work is saved." lead={message} foot={<ServerLine server={view.server} onChange={() => setChanging(true)} />}>
+    <SplitLayout headline="MobPilot is locked." accent="Your work is saved." lead={message}>
       <SplitHeading title="Connect to carry on">Signed in as <b className="font-semibold break-all text-fg">{account.email}</b></SplitHeading>
-      {still && <Alert tone="warning" className="mt-6" title={`Still can't reach the office server at ${view.server}`}>Check that this computer is on the office network, then try again.</Alert>}
+      {still && <Alert tone="warning" className="mt-6" title={`Still can't reach the MobPilot server at ${view.server}`}>Check that this computer is connected to the internet, then try again.</Alert>}
       <div className="mt-8 flex flex-wrap gap-3">
         <Button variant="primary" size="lg" icon={<RefreshCw size={16} />} loading={busy} onClick={() => void retry()}>Try again</Button>
         <Button variant="outline" size="lg" icon={<LogOut size={16} />} onClick={() => void bridge().signOut()}>Sign out</Button>
       </div>
       <UpdateNotice view={updates} />
-      <ServerDialog open={changing} current={view.server} onClose={() => setChanging(false)} />
     </SplitLayout>
   );
 }

@@ -1,24 +1,3 @@
 {
-  "downloads": [
-    {
-      "platform": "linux",
-      "arch": "x64",
-      "version": "4.0.1",
-      "file_name": "MobPilot-4.0.1-amd64.deb",
-      "size_bytes": 158678420,
-      "published_at": "2026-12-17T11:35:03.338Z",
-      "sha512": "9115255934559135615b043966c33e11310b2e1dd8b13deb3c94b79b4c690ab48a0c4c9cc5bb1e8f8d345f2a2aaa3ca51f15452d3febd25a291985f37578fe7c",
-      "download_path": "https://jqkzmfyqa4glscx4.public.blob.vercel-storage.com/downloads/4.0.1/MobPilot-4.0.1-amd64.deb?download=1"
-    },
-    {
-      "platform": "win32",
-      "arch": "x64",
-      "version": "4.0.1",
-      "file_name": "MobPilot-4.0.1-Setup-x64.exe",
-      "size_bytes": 333359467,
-      "published_at": "2026-12-17T11:51:13.902Z",
-      "sha512": "e53f0ef0ff30b624c48eddc766c000f6e2d5c5ac7caeaf65f86d136ca2860262421dbe3aface541bea3bda619976c58677f95394454006fabcf42cbf4045c3b1",
-      "download_path": "https://jqkzmfyqa4glscx4.public.blob.vercel-storage.com/downloads/4.0.1/MobPilot-4.0.1-Setup-x64.exe?download=1"
-    }
-  ]
+  "downloads": []
 }

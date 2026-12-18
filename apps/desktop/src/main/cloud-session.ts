@@ -195,7 +195,7 @@ export class CloudSession {
     const now = this.now();
     const data = r.data ?? {};
     const claims = verifyPermit(data['permit'], this.keys, now);
-    if (!claims || typeof data['refresh_token'] !== 'string') return { ok: false, message: "The server's answer could not be verified, so MobPilot did not sign in. Check the server address with your admin." };
+    if (!claims || typeof data['refresh_token'] !== 'string') return { ok: false, message: "The server's answer could not be verified, so MobPilot did not sign in. Try again, or ask your admin." };
     this.saved = { v: 1, refreshToken: data['refresh_token'], permit: data['permit'] as string, receivedAt: now, highWater: now, lastOkAt: now };
     this.claims = claims;
     this.signedOutReason = undefined;
@@ -325,7 +325,7 @@ export class CloudSession {
   }
 
   private unreachableMessage(): string {
-    return `Can't reach the MobPilot server at ${this.opts.server()}. Check that this computer is on the office network, or change the server address.`;
+    return `Can't reach the MobPilot server at ${this.opts.server()}. Check that this computer is connected to the internet, then try again.`;
   }
 
   private post(path: string, body: unknown, bearer?: string, timeoutMs?: number): Promise<Answer> {

@@ -37,14 +37,16 @@ const api = {
   openTrace: (path: string): Promise<void> => ipcRenderer.invoke('mobpilot:open-trace', path),
   /** Keeps the window's title bar and native menus on the app's theme. */
   setNativeTheme: (source: 'light' | 'dark' | 'system'): void => ipcRenderer.send('mobpilot:theme', source),
-  /** Signing in to the office server. The main process holds the tokens; the window sees the state. */
+  /**
+   * Signing in to the MobPilot server, whose address is built into the installer (there is no way to change it).
+   * The main process holds the tokens; the window sees the state.
+   */
   access: {
     get: (): Promise<AccessView | null> => ipcRenderer.invoke('mobpilot:access:get'),
     signIn: (email: string, password: string): Promise<FormResult> => ipcRenderer.invoke('mobpilot:access:sign-in', email, password),
     forgotPassword: (email: string): Promise<FormResult> => ipcRenderer.invoke('mobpilot:access:forgot-password', email),
     changePassword: (current: string, next: string): Promise<FormResult> => ipcRenderer.invoke('mobpilot:access:change-password', current, next),
     signOut: (): Promise<void> => ipcRenderer.invoke('mobpilot:access:sign-out'),
-    setServer: (url: string): Promise<FormResult> => ipcRenderer.invoke('mobpilot:access:set-server', url),
     /** Asks the server now ("Try again" on the locked screen). */
     check: (): Promise<AccessView | null> => ipcRenderer.invoke('mobpilot:access:check'),
     /** Called on every change; returns the unsubscribe. */
