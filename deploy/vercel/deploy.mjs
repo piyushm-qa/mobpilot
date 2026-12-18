@@ -36,13 +36,16 @@ const dryRun = args.has("--dry-run");
 /**
  * The admin panel's Content-Security-Policy. It talks only to its own address (/api goes to
  * Supabase through Vercel) and to Vercel Blob's upload API, where Publish update puts installers
- * (apps/admin/src/lib/blobUpload.ts).
+ * (apps/admin/src/lib/blobUpload.ts). Screenshots and videos of synced projects load from the
+ * Supabase project's Storage through 15-minute signed links (packages/project-views), so images
+ * and media may also come from that one address.
  */
-export const PANEL_CSP = [
+export const panelCsp = (origin) => [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self'",
-  "img-src 'self' data:",
+  `img-src 'self' data: ${origin}`,
+  `media-src 'self' ${origin}`,
   "font-src 'self'",
   "connect-src 'self' https://vercel.com",
   "object-src 'none'",
@@ -59,7 +62,7 @@ const SITE_HEADERS = {
   "Strict-Transport-Security": "max-age=63072000; includeSubDomains",
 };
 /** Headers on the admin panel's page, on top of the site's. */
-const PANEL_HEADERS = { "Content-Security-Policy": PANEL_CSP, "Cache-Control": "no-store" };
+const panelHeaders = (origin) => ({ "Content-Security-Policy": panelCsp(origin), "Cache-Control": "no-store" });
 const headerList = (headers) => Object.entries(headers).map(([key, value]) => ({ key, value }));
 
 /** The Supabase project's address, e.g. https://<ref>.supabase.co. */
@@ -102,12 +105,12 @@ export const vercelConfig = (origin) => ({
       // The "headers" list below doesn't reach these answers, so the route sets them itself.
       src: "^/admin/(?!assets/)[^.]*$",
       dest: "/admin",
-      headers: { ...SITE_HEADERS, ...PANEL_HEADERS },
+      headers: { ...SITE_HEADERS, ...panelHeaders(origin) },
     },
   ],
   headers: [
     { source: "/(.*)", headers: headerList(SITE_HEADERS) },
-    { source: "/admin(/.*)?", headers: headerList(PANEL_HEADERS) },
+    { source: "/admin(/.*)?", headers: headerList(panelHeaders(origin)) },
     {
       // Hashed bundles never change, so they may be cached for a year.
       source: "/admin/assets/(.*)",

@@ -76,7 +76,7 @@ describe("POST /api/auth/signup", () => {
     envelope(await post("/auth/reset-password", { token: tokenFrom(mail), password: PASSWORD }), 200);
     envelope(await post("/auth/signin", { email, password: "attacker chosen password" }), 401, "INVALID_CREDENTIALS");
     const owner = await login(email);
-    expect(expectUser(envelope(await self(owner.accessToken), 200)).email_verified).toBe(true);
+    expect(expectUser(envelope(await self(owner.accessToken), 200), { self: true }).email_verified).toBe(true);
   });
 
   it.each([
@@ -280,7 +280,9 @@ describe("GET /api/user/self (member authentication)", () => {
 
   it("returns the account in the documented shape", async () => {
     const email = await signupAndVerify();
-    const me = expectUser(envelope(await self((await login(email)).accessToken), 200));
+    const me = expectUser(envelope(await self((await login(email)).accessToken), 200), { self: true });
+    expect(me.organization).toBeNull();
+    expect(me.last_organization_uuid).toBeNull();
     expect(me.email).toBe(email);
     expect(me.name).toBe("Test Person");
     expect(me.desktop_access).toBe("waiting");

@@ -1,15 +1,19 @@
 import { jwtVerify, SignJWT } from "jose";
 import { env } from "../lib/env.ts";
-import { ADMIN_TOKEN_AUDIENCE, AUTH, MEMBER_TOKEN_AUDIENCE, TOKEN_ISSUER } from "../lib/constants.ts";
+import { ADMIN_TOKEN_AUDIENCE, AUTH, MEMBER_TOKEN_AUDIENCE, PORTAL_TOKEN_AUDIENCE, type SessionClient, TOKEN_ISSUER } from "../lib/constants.ts";
 
 export interface MemberClaims {
   userUuid: string;
   sessionUuid: string;
 }
 
-/** Which kind of access token: a MobPilot account's, or the admin panel's. */
-export type TokenAudience = "member" | "admin";
-const AUDIENCE: Record<TokenAudience, string> = { member: MEMBER_TOKEN_AUDIENCE, admin: ADMIN_TOKEN_AUDIENCE };
+/** Which kind of access token: a MobPilot account's, the admin panel's or the organization portal's. */
+export type TokenAudience = "member" | "admin" | "portal";
+const AUDIENCE: Record<TokenAudience, string> = { member: MEMBER_TOKEN_AUDIENCE, admin: ADMIN_TOKEN_AUDIENCE, portal: PORTAL_TOKEN_AUDIENCE };
+
+/** The audience of a session's access tokens: each panel's tokens work only on its own routes. */
+export const audienceOf = (client: SessionClient): TokenAudience =>
+  client === "admin_web" ? "admin" : client === "portal_web" ? "portal" : "member";
 
 let secret: Uint8Array | undefined;
 const key = () => (secret ??= new TextEncoder().encode(env.JWT_SECRET));

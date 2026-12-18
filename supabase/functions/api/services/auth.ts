@@ -2,12 +2,13 @@ import { type Db, sql, tx } from "../lib/db.ts";
 import { env } from "../lib/env.ts";
 import { createError } from "../lib/http.ts";
 import { randomToken, sameHex, sha256, sixDigits } from "../lib/crypto.ts";
-import { AUTH, type EmailTokenPurpose, type SessionClient, SIGNIN_CODE } from "../lib/constants.ts";
+import { AUTH, type CodeClient, type EmailTokenPurpose, type SessionClient, SIGNIN_CODE } from "../lib/constants.ts";
 import type { RequestMeta } from "../lib/context.ts";
 import { checkPassword as passwordIssues } from "../lib/passwordPolicy.ts";
 import { deliver, linkMail, type OutgoingMail } from "../lib/mail.ts";
 import * as identity from "./identity.ts";
-import { issueAccessToken } from "./tokens.ts";
+import { audienceOf, issueAccessToken } from "./tokens.ts";
+import { canUsePortal, loadMembership, type MembershipDto, membershipDto } from "./orgAccess.ts";
 import { type ClientInfo, createSession, findSessionByRefreshToken, revokeSessions, rotateRefreshToken, type SessionRow } from "./sessions.ts";
 import { writeAudit } from "./audit.ts";
 import { ADMIN_ROLE_KEYS, isAdmin, loadAdminPrincipal } from "./adminAccess.ts";
@@ -30,7 +31,7 @@ export interface UserDto {
   name: string;
   time_zone: string;
   email_verified: boolean;
-  /** Kept for older clients: there are no organizations, so always null. */
+  /** Kept for older clients: the person's organization on /user/self, null elsewhere. */
   last_organization_uuid: string | null;
   created_at: string;
   /** True while the password is a temporary one: the person must choose their own first. */
@@ -130,6 +131,12 @@ const ACCOUNT_ERRORS = {
   deleted: () => createError("This account is no longer active. Contact support.", "ACCOUNT_DELETED", 403),
   desktop_access_required: () =>
     createError("This account can't use the MobPilot app. Ask your admin to turn on access.", "DESKTOP_ACCESS_REQUIRED", 403),
+} as const;
+
+export const PORTAL_ERRORS = {
+  not_portal: () =>
+    createError("The organization portal is for organization owners and admins. Use the MobPilot app instead.", "PORTAL_ACCESS_REQUIRED", 403),
+  org_suspended: () => createError("Your organization is suspended. Contact MobPilot support.", "ORGANIZATION_SUSPENDED", 403),
 } as const;
 
 export const findUserById = async (t: Db, id: string, lock = false): Promise<UserRow | undefined> => {
@@ -448,6 +455,9 @@ export const signin = async (
     if (user.is_suspended === true) return { kind: "suspended" as const };
     if (user.is_active !== true) return { kind: "deleted" as const };
     if (input.client === "desktop" && user.desktop_access !== true) return { kind: "desktop_access_required" as const };
+    if (input.client === "desktop" && (await loadMembership(user.id, t))?.status === "suspended") {
+      return { kind: "desktop_access_required" as const };
+    }
     if (input.client === "admin_web" && !isAdmin(await loadAdminPrincipal(user.id, t))) {
       await writeAudit(
         { actorType: "user", actorUserUuid: user.uuid, action: "admin.login_refused", targetType: "user", targetUuid: user.uuid, ip: meta.ip },
@@ -455,11 +465,23 @@ export const signin = async (
       );
       return { kind: "not_admin" as const };
     }
+    if (input.client === "portal_web") {
+      const membership = await loadMembership(user.id, t);
+      if (!canUsePortal(membership)) {
+        await writeAudit(
+          { actorType: "user", actorUserUuid: user.uuid, action: "portal.login_refused", targetType: "user", targetUuid: user.uuid, ip: meta.ip },
+          t,
+        );
+        if (membership?.status === "suspended") return { kind: "org_suspended" as const };
+        return { kind: "not_portal" as const };
+      }
+    }
     const tempUntil = user.temp_password_expires_at ? new Date(user.temp_password_expires_at) : null;
     if (tempUntil && tempUntil <= now) return { kind: "temp_expired" as const };
-    // The admin panel is on the internet: the session waits for the code emailed now.
-    if (input.client === "admin_web") {
-      const issued = await issueSigninCode(t, user, meta);
+    // The admin panel and the organization portal are on the internet: the session waits for the
+    // code emailed now.
+    if (input.client === "admin_web" || input.client === "portal_web") {
+      const issued = await issueSigninCode(t, user, meta, input.client);
       return { kind: "code" as const, ...issued };
     }
     const { session, refreshToken } = await createSession(t, user.id, input.client, input.device_name, meta, clientInfo);
@@ -481,6 +503,8 @@ export const signin = async (
     throw ACCOUNT_ERRORS[outcome.kind]();
   }
   if (outcome.kind === "not_admin") throw createError("This account has no admin access.", "ADMIN_ACCESS_REQUIRED", 403);
+  if (outcome.kind === "not_portal") throw PORTAL_ERRORS.not_portal();
+  if (outcome.kind === "org_suspended") throw PORTAL_ERRORS.org_suspended();
   if (outcome.kind === "temp_expired") {
     throw createError(
       "Your temporary password has expired. Ask your admin to send a new one, or reset your password.",
@@ -503,7 +527,7 @@ export const signin = async (
 };
 
 const issuedSession = async (user: UserRow, session: SessionRow, refreshToken: string, client: SessionClient): Promise<IssuedSession> => {
-  const access = await issueAccessToken({ userUuid: user.uuid, sessionUuid: session.uuid }, client === "admin_web" ? "admin" : "member");
+  const access = await issueAccessToken({ userUuid: user.uuid, sessionUuid: session.uuid }, audienceOf(client));
   return {
     access_token: access.token,
     token_type: "Bearer",
@@ -530,16 +554,21 @@ export const maskEmail = (email: string): string => {
   return `${email.slice(0, 1)}•••${email.slice(at)}`;
 };
 
-const codeMail = (user: UserRow, code: string, meta: RequestMeta): OutgoingMail => ({
+const CODE_PLACES: Record<CodeClient, { name: string; place: string }> = {
+  admin_web: { name: "admin", place: "the MobPilot admin panel" },
+  portal_web: { name: "organization portal", place: "the MobPilot organization portal" },
+};
+
+const codeMail = (user: UserRow, code: string, meta: RequestMeta, client: CodeClient): OutgoingMail => ({
   to: user.email,
-  subject: `${code} is your MobPilot admin sign-in code`,
+  subject: `${code} is your MobPilot ${CODE_PLACES[client].name} sign-in code`,
   // The code stays out of queue_logs, like its stored hash keeps it out of sign_in_codes.
-  logSubject: "•••••• is your MobPilot admin sign-in code",
+  logSubject: `•••••• is your MobPilot ${CODE_PLACES[client].name} sign-in code`,
   template: "sign-in-code",
   context: {
     title: "Your sign-in code",
     first_name: user.first_name,
-    message: "Enter this code in the MobPilot admin panel to finish signing in.",
+    message: `Enter this code in ${CODE_PLACES[client].place} to finish signing in.`,
     code,
     minutes: SIGNIN_CODE.ttlMin,
     requested_at: new Date().toUTCString(),
@@ -547,25 +576,28 @@ const codeMail = (user: UserRow, code: string, meta: RequestMeta): OutgoingMail 
   },
 });
 
-/** Inside the sign-in transaction: a new challenge and code for this admin. */
-const issueSigninCode = async (t: Db, user: UserRow, meta: RequestMeta) => {
+/** The audit actions of each panel's sign-in ("admin.login", "portal.login_code_sent", ...). */
+const codeAction = (client: CodeClient, what: string) => `${client === "admin_web" ? "admin" : "portal"}.${what}`;
+
+/** Inside the sign-in transaction: a new challenge and code for this admin or portal sign-in. */
+const issueSigninCode = async (t: Db, user: UserRow, meta: RequestMeta, client: CodeClient) => {
   const challenge = randomToken();
   const code = sixDigits();
   const now = new Date();
   await t`
     insert into sign_in_codes (user_id, client, challenge_hash, code_hash, attempts, sends, last_sent_at, expires_at, ip, created_at)
-    values (${user.id}, 'admin_web', ${sha256(challenge)}, ${codeHash(challenge, code)}, 0, 1, ${now},
+    values (${user.id}, ${client}, ${sha256(challenge)}, ${codeHash(challenge, code)}, 0, 1, ${now},
             ${new Date(now.getTime() + SIGNIN_CODE.ttlMin * 60_000)}, ${meta.ip ? String(meta.ip).slice(0, 64) : null}, ${now})`;
   await writeAudit(
-    { actorType: "user", actorUserUuid: user.uuid, action: "admin.login_code_sent", targetType: "user", targetUuid: user.uuid, ip: meta.ip },
+    { actorType: "user", actorUserUuid: user.uuid, action: codeAction(client, "login_code_sent"), targetType: "user", targetUuid: user.uuid, ip: meta.ip },
     t,
   );
-  return { challenge, mail: codeMail(user, code, meta), emailHint: maskEmail(user.email) };
+  return { challenge, mail: codeMail(user, code, meta, client), emailHint: maskEmail(user.email) };
 };
 
 const lockChallenge = async (t: Db, challenge: string) => {
   const [row] = await t`
-    select id, user_id, code_hash, attempts, sends, last_sent_at, expires_at, used_at
+    select id, user_id, client, code_hash, attempts, sends, last_sent_at, expires_at, used_at
       from sign_in_codes where challenge_hash = ${sha256(challenge)} for update`;
   const usable = row && !row.used_at && new Date(row.expires_at) > new Date() && Number(row.attempts) < SIGNIN_CODE.maxAttempts;
   return usable ? row : null;
@@ -573,12 +605,20 @@ const lockChallenge = async (t: Db, challenge: string) => {
 
 const codeExpired = () => createError("This code has expired. Sign in again to get a new one.", "CODE_EXPIRED", 400);
 
-/** Checks the code; a right one opens the admin session, as a password-only sign-in would. */
-export const verifySigninCode = async (input: { challenge: string; code: string }, meta: RequestMeta): Promise<IssuedSession> => {
+/**
+ * Checks the code; a right one opens the admin or portal session (whichever the password step was
+ * for), as a password-only sign-in would. A challenge only works for the client it was made for.
+ */
+export const verifySigninCode = async (
+  input: { challenge: string; code: string; client?: CodeClient },
+  meta: RequestMeta,
+): Promise<IssuedSession & { client: CodeClient }> => {
   const now = new Date();
   const outcome = await tx(async (t) => {
     const row = await lockChallenge(t, input.challenge);
     if (!row) return { kind: "expired" as const };
+    const client = row.client as CodeClient;
+    if (input.client && input.client !== client) return { kind: "expired" as const };
     const user = await findUserById(t, row.user_id);
     if (!sameHex(codeHash(input.challenge, input.code), row.code_hash)) {
       const attempts = Number(row.attempts) + 1;
@@ -586,7 +626,7 @@ export const verifySigninCode = async (input: { challenge: string; code: string 
       await t`update sign_in_codes set attempts = ${attempts}, used_at = ${dead ? now : null} where id = ${row.id}`;
       if (user) {
         await writeAudit(
-          { actorType: "anonymous", action: "admin.login_code_wrong", targetType: "user", targetUuid: user.uuid, ip: meta.ip, details: { attempts } },
+          { actorType: "anonymous", action: codeAction(client, "login_code_wrong"), targetType: "user", targetUuid: user.uuid, ip: meta.ip, details: { attempts } },
           t,
         );
       }
@@ -596,23 +636,28 @@ export const verifySigninCode = async (input: { challenge: string; code: string 
     // The account may have changed in the minutes since the password step.
     if (!user || user.is_active !== true) return { kind: "deleted" as const };
     if (user.is_suspended === true) return { kind: "suspended" as const };
-    if (!isAdmin(await loadAdminPrincipal(user.id, t))) return { kind: "not_admin" as const };
+    if (client === "admin_web" && !isAdmin(await loadAdminPrincipal(user.id, t))) return { kind: "not_admin" as const };
+    if (client === "portal_web") {
+      const membership = await loadMembership(user.id, t);
+      if (membership?.status === "suspended") return { kind: "org_suspended" as const };
+      if (!canUsePortal(membership)) return { kind: "not_portal" as const };
+    }
     const tempUntil = user.temp_password_expires_at ? new Date(user.temp_password_expires_at) : null;
     if (tempUntil && tempUntil <= now) return { kind: "temp_expired" as const };
-    const { session, refreshToken } = await createSession(t, user.id, "admin_web", undefined, meta, {});
+    const { session, refreshToken } = await createSession(t, user.id, client, undefined, meta, {});
     await writeAudit(
       {
         actorType: "user",
         actorUserUuid: user.uuid,
-        action: "admin.login",
+        action: codeAction(client, "login"),
         targetType: "session",
         targetUuid: session.uuid,
         ip: meta.ip,
-        details: { client: "admin_web", code: true },
+        details: { client, code: true },
       },
       t,
     );
-    return { kind: "ok" as const, user, session, refreshToken };
+    return { kind: "ok" as const, user, session, refreshToken, client };
   });
   if (outcome.kind === "expired") throw codeExpired();
   if (outcome.kind === "wrong") {
@@ -622,8 +667,10 @@ export const verifySigninCode = async (input: { challenge: string; code: string 
   }
   if (outcome.kind === "suspended" || outcome.kind === "deleted") throw ACCOUNT_ERRORS[outcome.kind]();
   if (outcome.kind === "not_admin") throw createError("This account has no admin access.", "ADMIN_ACCESS_REQUIRED", 403);
+  if (outcome.kind === "not_portal") throw PORTAL_ERRORS.not_portal();
+  if (outcome.kind === "org_suspended") throw PORTAL_ERRORS.org_suspended();
   if (outcome.kind === "temp_expired") throw createError("Your temporary password has expired. Reset your password.", "TEMP_PASSWORD_EXPIRED", 403);
-  return issuedSession(outcome.user, outcome.session, outcome.refreshToken, "admin_web");
+  return { ...(await issuedSession(outcome.user, outcome.session, outcome.refreshToken, outcome.client)), client: outcome.client };
 };
 
 /** A new code for the same challenge: at most once a minute and 3 times; the tries start again. */
@@ -637,6 +684,7 @@ export const resendSigninCode = async (challenge: string, meta: RequestMeta): Pr
     if (Number(row.sends) >= SIGNIN_CODE.maxSends) return { kind: "too_many" as const };
     const user = await findUserById(t, row.user_id);
     if (!user || user.is_active !== true || user.is_suspended) return { kind: "expired" as const };
+    const client = row.client as CodeClient;
     const code = sixDigits();
     await t`
       update sign_in_codes set code_hash = ${codeHash(challenge, code)}, attempts = 0, sends = sends + 1,
@@ -646,7 +694,7 @@ export const resendSigninCode = async (challenge: string, meta: RequestMeta): Pr
       {
         actorType: "user",
         actorUserUuid: user.uuid,
-        action: "admin.login_code_sent",
+        action: codeAction(client, "login_code_sent"),
         targetType: "user",
         targetUuid: user.uuid,
         ip: meta.ip,
@@ -654,7 +702,7 @@ export const resendSigninCode = async (challenge: string, meta: RequestMeta): Pr
       },
       t,
     );
-    return { kind: "sent" as const, mail: codeMail(user, code, meta) };
+    return { kind: "sent" as const, mail: codeMail(user, code, meta, client) };
   });
   if (outcome.kind === "expired") throw codeExpired();
   if (outcome.kind === "too_many") throw createError("Too many codes for this sign-in. Sign in again.", "CODE_EXPIRED", 400);
@@ -678,7 +726,7 @@ export const refresh = async (presented: string, client: SessionClient, meta: Re
     throw ACCOUNT_ERRORS[result.kind]();
   }
   if (result.kind !== "ok") throw createError("Your session has ended. Sign in again.", "UNAUTHENTICATED", 401);
-  const access = await issueAccessToken({ userUuid: result.userUuid, sessionUuid: result.sessionUuid }, client === "admin_web" ? "admin" : "member");
+  const access = await issueAccessToken({ userUuid: result.userUuid, sessionUuid: result.sessionUuid }, audienceOf(client));
   let permit: string | null = null;
   if (client === "desktop") {
     const user = await findUserById(sql, result.userId);
@@ -780,9 +828,10 @@ export const logoutAll = (user: { id: string; uuid: string }, meta: RequestMeta)
     return count;
   });
 
-/** The signed-in account, as the /user/self route returns it. */
-export const getSelf = async (userId: string): Promise<UserDto> => {
+/** The signed-in account, as the /user/self route returns it, with the organization it belongs to (or null). */
+export const getSelf = async (userId: string): Promise<UserDto & { organization: MembershipDto | null }> => {
   const user = await findUserById(sql, userId);
   if (!user) throw createError("Sign in to continue.", "UNAUTHENTICATED", 401);
-  return toUserDto(user);
+  const membership = await loadMembership(user.id);
+  return { ...toUserDto(user), last_organization_uuid: membership?.organization_uuid ?? null, organization: membershipDto(membership) };
 };

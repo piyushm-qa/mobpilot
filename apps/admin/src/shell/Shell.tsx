@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Button, IconButton, LogoLockup, cx } from '@mobpilot/ui';
-import { CircleUserRound, Download, LogOut, Users as UsersIcon } from 'lucide-react';
+import { Building2, CircleUserRound, Download, LogOut, Users as UsersIcon } from 'lucide-react';
 import { can, useMe, useSession } from '../lib/session';
 import { Link, usePath } from '../lib/router';
 
@@ -13,6 +13,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const { signOut } = useSession();
   const path = usePath();
   const items = [
+    { to: '/organizations', label: 'Organizations', icon: <Building2 size={18} />, show: can(me, 'organizations.read') },
     { to: '/users', label: 'Users', icon: <UsersIcon size={18} />, show: can(me, 'user_management.read') },
     { to: '/updates', label: 'Updates', icon: <Download size={18} />, show: can(me, 'releases.read') },
     { to: '/account', label: 'My account', icon: <CircleUserRound size={18} />, show: true },

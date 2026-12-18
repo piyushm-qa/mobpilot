@@ -10,6 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@mobpilot/project-views": "0.1.0",
     "@mobpilot/ui": "0.1.0",
     "@vercel/blob": "^2.9.0",
     "lucide-react": "^0.460.0",

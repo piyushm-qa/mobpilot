@@ -8,6 +8,8 @@ export interface AuditEntry {
   action: string;
   targetType?: string | null;
   targetUuid?: string | null;
+  /** The organization the change belongs to, so its own trail can be listed. */
+  organizationUuid?: string | null;
   ip?: string | null;
   /** Never put tokens, passwords, links or email contents here. */
   details?: Record<string, unknown>;
@@ -50,7 +52,7 @@ export const writeAudit = (entry: AuditEntry, t?: Db): Promise<void> => {
       action: entry.action,
       target_type: entry.targetType ?? null,
       target_uuid: entry.targetUuid ?? null,
-      organization_uuid: null,
+      organization_uuid: entry.organizationUuid ?? null,
       ip: entry.ip ? String(entry.ip).slice(0, 64) : null,
       details: entry.details ?? {},
       created_at: new Date(),
@@ -61,7 +63,7 @@ export const writeAudit = (entry: AuditEntry, t?: Db): Promise<void> => {
       insert into audit_logs (uuid, chain_key, actor_type, actor_user_uuid, action, target_type, target_uuid,
                               organization_uuid, ip, details, created_at, prev_hash, hash)
       values (${row.uuid}, ${row.chain_key}, ${row.actor_type}, ${row.actor_user_uuid}, ${row.action}, ${row.target_type},
-              ${row.target_uuid}, null, ${row.ip}, ${db.json(row.details)}, ${row.created_at}, ${row.prev_hash}, ${hash})`;
+              ${row.target_uuid}, ${row.organization_uuid}, ${row.ip}, ${db.json(row.details)}, ${row.created_at}, ${row.prev_hash}, ${hash})`;
   };
   return t ? write(t) : tx(write);
 };

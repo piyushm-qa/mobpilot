@@ -4,7 +4,16 @@ import type { AppContext, AppEnv } from "../lib/context.ts";
 import { metaOf, userOf } from "../lib/context.ts";
 import { env } from "../lib/env.ts";
 import { reply } from "../lib/http.ts";
-import { ADMIN_REFRESH_COOKIE, AUTH, BODY_CHANNEL_CLIENTS, REFRESH_COOKIE, REFRESH_COOKIE_PATH, type SessionClient } from "../lib/constants.ts";
+import {
+  ADMIN_REFRESH_COOKIE,
+  AUTH,
+  BODY_CHANNEL_CLIENTS,
+  type CodeClient,
+  PORTAL_REFRESH_COOKIE,
+  REFRESH_COOKIE,
+  REFRESH_COOKIE_PATH,
+  type SessionClient,
+} from "../lib/constants.ts";
 import { authLimiter, changePasswordLimiter, refreshIpLimiter, refreshTokenLimiter, signinEmailLimiter } from "../lib/rateLimit.ts";
 import {
   ChangePasswordSchema,
@@ -44,9 +53,16 @@ const setRefreshCookie = (c: AppContext, token: string) =>
 const clearRefreshCookie = (c: AppContext) =>
   deleteCookie(c, REFRESH_COOKIE, { httpOnly: true, secure: env.COOKIE_SECURE, sameSite: "Lax", path: REFRESH_COOKIE_PATH });
 
-/** The admin panel's own cookie: Strict, so no other site's page can make the browser send it. */
-const setAdminRefreshCookie = (c: AppContext, token: string) =>
-  setCookie(c, ADMIN_REFRESH_COOKIE, token, {
+/**
+ * The admin panel's and the organization portal's own cookies: Strict, so no other site's page can
+ * make the browser send them, and one per app, so signing in to one never signs in to the other.
+ */
+const CODE_CLIENT_COOKIE: Record<CodeClient, string> = { admin_web: ADMIN_REFRESH_COOKIE, portal_web: PORTAL_REFRESH_COOKIE };
+
+const isCodeClient = (client: unknown): client is CodeClient => client === "admin_web" || client === "portal_web";
+
+const setCodeClientCookie = (c: AppContext, client: CodeClient, token: string) =>
+  setCookie(c, CODE_CLIENT_COOKIE[client], token, {
     httpOnly: true,
     secure: env.COOKIE_SECURE,
     sameSite: "Strict",
@@ -55,8 +71,8 @@ const setAdminRefreshCookie = (c: AppContext, token: string) =>
     expires: new Date(Date.now() + AUTH.adminAbsoluteHours * 3_600_000),
   });
 
-const clearAdminRefreshCookie = (c: AppContext) =>
-  deleteCookie(c, ADMIN_REFRESH_COOKIE, { httpOnly: true, secure: env.COOKIE_SECURE, sameSite: "Strict", path: REFRESH_COOKIE_PATH });
+const clearCodeClientCookie = (c: AppContext, client: CodeClient) =>
+  deleteCookie(c, CODE_CLIENT_COOKIE[client], { httpOnly: true, secure: env.COOKIE_SECURE, sameSite: "Strict", path: REFRESH_COOKIE_PATH });
 
 const usesBodyChannel = (client: unknown): boolean => (BODY_CHANNEL_CLIENTS as readonly unknown[]).includes(client);
 
@@ -66,8 +82,9 @@ const usesBodyChannel = (client: unknown): boolean => (BODY_CHANNEL_CLIENTS as r
  */
 const presentedRefreshToken = (c: AppContext): { token?: string; client: SessionClient } => {
   const body = c.get("body") ?? {};
-  // The admin panel names its client and always uses its own cookie, never the body.
-  if (body.client === "admin_web") return { token: getCookie(c, ADMIN_REFRESH_COOKIE), client: "admin_web" };
+  // The admin panel and the portal name their client and always use their own cookie, never the body.
+  const named: unknown = body.client;
+  if (isCodeClient(named)) return { token: getCookie(c, CODE_CLIENT_COOKIE[named]), client: named };
   if (typeof body.refresh_token === "string" && body.refresh_token) {
     return { token: body.refresh_token, client: body.client ?? "desktop" };
   }
@@ -117,7 +134,7 @@ authRoutes.post("/reset-password", authLimiter(), valid("body", ResetPasswordSch
 authRoutes.post("/signin", authLimiter(), signinEmailLimiter(), valid("body", SigninSchema), async (c) => {
   const body = c.get("valid").body;
   const result = await auth.signin(body, metaOf(c));
-  // Admin sign-in: no session yet, the emailed code comes next.
+  // Admin panel and portal sign-in: no session yet, the emailed code comes next.
   if ("code_required" in result) return reply(c, result, "Enter the code we emailed you.", "success", 200);
   // Only the desktop app gets the permit; other clients keep their answer as it was.
   const { refresh_token, permit, ...base } = result;
@@ -127,10 +144,10 @@ authRoutes.post("/signin", authLimiter(), signinEmailLimiter(), valid("body", Si
   return reply(c, rest, "Signed in", "success", 200);
 });
 
-/** Admin sign-in, second step: the emailed code opens the session and sets the admin cookie. */
+/** Admin panel or portal sign-in, second step: the emailed code opens the session and sets that app's cookie. */
 authRoutes.post("/signin/verify-code", authLimiter(), valid("body", SigninCodeSchema), async (c) => {
-  const { refresh_token, permit: _permit, ...rest } = await auth.verifySigninCode(c.get("valid").body, metaOf(c));
-  setAdminRefreshCookie(c, refresh_token);
+  const { refresh_token, permit: _permit, client, ...rest } = await auth.verifySigninCode(c.get("valid").body, metaOf(c));
+  setCodeClientCookie(c, client, refresh_token);
   return reply(c, rest, "Signed in", "success", 200);
 });
 
@@ -149,15 +166,15 @@ authRoutes.post("/refresh-token", refreshIpLimiter(), refreshTokenLimiter(), val
     const { refresh_token, permit, must_change_password, ...base } = result;
     const rest = client === "desktop" ? { ...base, must_change_password, permit } : base;
     if (usesBodyChannel(client)) return reply(c, { ...rest, refresh_token }, "", "success", 200);
-    if (client === "admin_web") {
-      setAdminRefreshCookie(c, refresh_token);
+    if (isCodeClient(client)) {
+      setCodeClientCookie(c, client, refresh_token);
       return reply(c, rest, "", "success", 200);
     }
     setRefreshCookie(c, refresh_token);
     return reply(c, rest, "", "success", 200);
   } catch (error) {
     if (client === "web") clearRefreshCookie(c);
-    if (client === "admin_web") clearAdminRefreshCookie(c);
+    if (isCodeClient(client)) clearCodeClientCookie(c, client);
     throw error;
   }
 });
@@ -168,7 +185,7 @@ authRoutes.post("/logout", valid("body", RefreshTokenSchema), async (c) => {
   const { token, client } = presentedRefreshToken(c);
   if (token) await auth.logoutByRefreshToken(token, metaOf(c));
   if (client === "web") clearRefreshCookie(c);
-  if (client === "admin_web") clearAdminRefreshCookie(c);
+  if (isCodeClient(client)) clearCodeClientCookie(c, client);
   return reply(c, { ok: true }, "Signed out", "success", 200);
 });
 

@@ -10,6 +10,8 @@ import { writeAudit } from "./audit.ts";
 import { type InviteReason, queueInvite } from "./invites.ts";
 import { grantMemberRole, normalizeEmail } from "./auth.ts";
 import { roleRank } from "./adminAccess.ts";
+import type { OrgRole } from "../lib/constants.ts";
+import { currentMembership, insertMembership, insertOrganization, lockOrganization, type OrgRow } from "./orgStore.ts";
 
 /**
  * The admin panel's people: add, edit, send a new temporary password, desktop access on/off,
@@ -55,6 +57,10 @@ export interface AdminUserDto {
   device_name: string | null;
   client_platform: string | null;
   client_version: string | null;
+  /** The person's organization and their role in it; null for MobPilot's own staff or before approval. */
+  organization: { uuid: string; name: string; role: OrgRole; status: string } | null;
+  /** The organization name they gave when asking for a free trial. */
+  signup_org_name: string | null;
   created_at: string;
 }
 
@@ -128,6 +134,8 @@ const toDto = (row: UserListRow): AdminUserDto => {
     device_name: row.device_name ?? null,
     client_platform: row.client_platform ?? null,
     client_version: row.client_version ?? null,
+    organization: row.org_uuid ? { uuid: row.org_uuid, name: row.org_name, role: row.org_role, status: row.org_status } : null,
+    signup_org_name: row.signup_org_name ?? null,
     created_at: iso(row.created_at)!,
   };
 };
@@ -136,8 +144,10 @@ const selectUsers = (t: Db) => t`
   select u.id, u.uuid, u.auth_user_id, u.first_name, u.last_name, u.email, u.phone, u.team, u.job_title,
          u.desktop_access, u.is_active, u.is_suspended, u.temp_password_expires_at,
          u.invite_status, u.invited_at, u.invited_by, u.desktop_access_at, u.email_verified_at, u.created_at,
+         u.signup_org_name,
          s.created_at as last_sign_in_at, s.last_seen_at, s.device_name, s.client_platform, s.client_version,
-         coalesce(r.roles, '{}') as roles
+         coalesce(r.roles, '{}') as roles,
+         om.org_uuid, om.org_name, om.org_role, om.org_status
     from users u
     left join lateral (
       select us.created_at, us.last_seen_at, us.device_name, us.client_platform, us.client_version
@@ -151,16 +161,24 @@ const selectUsers = (t: Db) => t`
         from user_roles ur
         join roles ro on ro.id = ur.role_id and ro.deleted_at is null and ro.is_active = true
        where ur.user_id = u.id and ur.deleted_at is null
-    ) r on true`;
+    ) r on true
+    left join lateral (
+      select o.uuid as org_uuid, o.name as org_name, m.role as org_role, o.status as org_status
+        from organization_members m
+        join organizations o on o.id = m.organization_id and o.deleted_at is null
+       where m.user_id = u.id and m.removed_at is null
+       limit 1
+    ) om on true`;
 
 /** % and _ are wildcards in ILIKE; the search matches them as plain characters. */
 const escapeLike = (value: string) => value.replace(/[\\%_]/g, (m) => `\\${m}`);
 
 /**
  * People who are not deleted, newest first. Search matches the first or last name, the full
- * name, the email or the team, anywhere in the text, case ignored.
+ * name, the email or the team, anywhere in the text, case ignored. `organization` is an
+ * organization's uuid, or "none" for people in no organization.
  */
-export const listUsers = async (query: { search?: string; status?: AdminUserStatus; page?: number; limit?: number }) => {
+export const listUsers = async (query: { search?: string; status?: AdminUserStatus; organization?: string; page?: number; limit?: number }) => {
   const page = Math.max(1, query.page ?? 1);
   const limit = Math.min(100, Math.max(1, query.limit ?? 25));
   const search = (query.search ?? "").trim();
@@ -172,6 +190,12 @@ export const listUsers = async (query: { search?: string; status?: AdminUserStat
         or (u.first_name || ' ' || coalesce(u.last_name, '')) ilike ${pattern} or u.team ilike ${pattern})`;
     }
     if (query.status) clause = t`${clause} and (${t.unsafe(STATUS_SQL[query.status])})`;
+    if (query.organization === "none") {
+      clause = t`${clause} and not exists (select 1 from organization_members m where m.user_id = u.id and m.removed_at is null)`;
+    } else if (query.organization) {
+      clause = t`${clause} and exists (select 1 from organization_members m join organizations o on o.id = m.organization_id
+        where m.user_id = u.id and m.removed_at is null and o.uuid = ${query.organization} and o.deleted_at is null)`;
+    }
     return clause;
   };
   const rows = await sql`${selectUsers(sql)} where ${where(sql)} order by u.created_at desc, u.id desc limit ${limit} offset ${(page - 1) * limit}`;
@@ -213,7 +237,7 @@ export const getUser = async (uuid: string) => {
 const actorType = (actor: AdminActor) => (actor.is_super_admin ? ("super_admin" as const) : ("user" as const));
 
 /** Loads the target under a row lock and applies the guards (not yourself unless allowed, rank). */
-const lockTarget = async (actor: AdminActor, uuid: string, t: Db, options: { allowSelf?: boolean } = {}) => {
+export const lockTarget = async (actor: AdminActor, uuid: string, t: Db, options: { allowSelf?: boolean } = {}) => {
   // Lock first, then read, so two admins acting at once see each other's change.
   const [locked] = await t`select id from users where uuid = ${uuid} and deleted_at is null for update`;
   if (!locked) throw notFound();
@@ -261,6 +285,27 @@ export interface UserDetailsInput {
   job_title?: string | null;
 }
 
+export interface AddUserInput extends UserDetailsInput {
+  /** The organization the person joins; none for MobPilot's own staff. */
+  organization_uuid?: string | null;
+  organization_role?: OrgRole;
+}
+
+const memberAudit = (actor: AdminActor, action: string, org: { uuid: string }, person: { uuid: string }, meta: RequestMeta, t: Db, details?: Record<string, unknown>) =>
+  writeAudit(
+    {
+      actorType: actorType(actor),
+      actorUserUuid: actor.uuid,
+      action,
+      targetType: "user",
+      targetUuid: person.uuid,
+      organizationUuid: org.uuid,
+      ip: meta.ip,
+      details,
+    },
+    t,
+  );
+
 const blankToNull = (value: string | null | undefined) => (value && value.trim() ? value.trim() : null);
 
 const activeUuidByEmail = async (t: Db, email: string, exceptId?: string): Promise<string | null> => {
@@ -271,10 +316,15 @@ const activeUuidByEmail = async (t: Db, email: string, exceptId?: string): Promi
   return row?.uuid ?? null;
 };
 
-/** Adds a person with desktop access and sends their invite (temporary password) after commit. */
-export const addUser = async (actor: AdminActor, input: UserDetailsInput, meta: RequestMeta): Promise<AdminUserDto> => {
+/**
+ * Adds a person with desktop access, in the organization when one is named, and sends their invite
+ * (temporary password) after commit.
+ */
+export const addUser = async (actor: AdminActor, input: AddUserInput, meta: RequestMeta): Promise<AdminUserDto> => {
   const known = await activeUuidByEmail(sql, input.email);
   if (known) throw emailTaken(known);
+  // Checked before the Auth account is made; checked again, locked, inside the transaction.
+  if (input.organization_uuid) await tx((t) => lockOrganization(t, input.organization_uuid!));
   const uuid = await identity.withNewAuthAccount(input.email, (authUserId) =>
     tx(async (t) => {
       const now = new Date();
@@ -298,6 +348,12 @@ export const addUser = async (actor: AdminActor, input: UserDetailsInput, meta: 
       await identity.setPassword(t, user.id, randomToken());
       await grantMemberRole(t, user.id, actor.id);
       await audit(actor, "admin.user_created", user, meta, t);
+      if (input.organization_uuid) {
+        const org = await lockOrganization(t, input.organization_uuid);
+        const role = input.organization_role ?? "member";
+        await insertMembership(t, org, user.id, role, actor.id, now);
+        await memberAudit(actor, "organization.member_added", org, user, meta, t, { role });
+      }
       return user.uuid as string;
     })
   );
@@ -383,6 +439,44 @@ const approvedMail = (row: UserListRow) =>
     illustration: "welcome",
   });
 
+interface AccessOutcome {
+  /** The temporary-password email to send after commit, if any. */
+  reason: InviteReason | null;
+  /** They signed up themselves and chose their own password: tell them they can sign in. */
+  approved: boolean;
+}
+
+/**
+ * Turns desktop access on or off inside the caller's transaction (the person locked by
+ * lockTarget). Null when it is already so.
+ */
+const applyDesktopAccess = async (actor: AdminActor, row: UserListRow, enabled: boolean, meta: RequestMeta, t: Db): Promise<AccessOutcome | null> => {
+  if (Boolean(row.desktop_access) === enabled) return null;
+  const now = new Date();
+  const firstApproval = enabled && !row.invited_by && !row.desktop_access_at;
+  await t`
+    update users set desktop_access = ${enabled},
+           desktop_access_at = ${enabled && !row.desktop_access_at ? now : row.desktop_access_at},
+           updated_at = ${now}
+     where id = ${row.id}`;
+  let reason: InviteReason | null = null;
+  let approved = false;
+  const active = !row.is_suspended && row.is_active !== false;
+  if (enabled) {
+    if (!row.email_verified_at || row.temp_password_expires_at) {
+      await revokeSessions(t, { userId: row.id }, "access_granted_new_password");
+      if (active) reason = row.invited_at ? "new_password" : "invite";
+    } else if (firstApproval && active) {
+      approved = true;
+    }
+  } else {
+    await revokeSessions(t, { userId: row.id, client: "desktop" }, REVOKE_REASONS.desktopAccessOff);
+    await t`update users set invite_status = null where id = ${row.id}`;
+  }
+  await audit(actor, enabled ? (firstApproval ? "admin.signup_approved" : "admin.desktop_access_on") : "admin.desktop_access_off", row, meta, t);
+  return { reason, approved };
+};
+
 /**
  * Turns the person's access to the desktop app on or off. Turning it off ends their desktop
  * sessions at once (the app locks and says why). Turning it on sends a temporary password when
@@ -392,34 +486,84 @@ const approvedMail = (row: UserListRow) =>
 export const setDesktopAccess = async (actor: AdminActor, uuid: string, enabled: boolean, meta: RequestMeta) => {
   const outcome = await tx(async (t) => {
     const row = await lockTarget(actor, uuid, t);
-    if (Boolean(row.desktop_access) === enabled) return null;
-    const now = new Date();
-    const firstApproval = enabled && !row.invited_by && !row.desktop_access_at;
-    await t`
-      update users set desktop_access = ${enabled},
-             desktop_access_at = ${enabled && !row.desktop_access_at ? now : row.desktop_access_at},
-             updated_at = ${now}
-       where id = ${row.id}`;
-    let reason: InviteReason | null = null;
-    let approved = false;
-    const active = !row.is_suspended && row.is_active !== false;
-    if (enabled) {
-      if (!row.email_verified_at || row.temp_password_expires_at) {
-        await revokeSessions(t, { userId: row.id }, "access_granted_new_password");
-        if (active) reason = row.invited_at ? "new_password" : "invite";
-      } else if (firstApproval && active) {
-        // They signed up themselves and chose their own password: tell them they can sign in.
-        approved = true;
-      }
-    } else {
-      await revokeSessions(t, { userId: row.id, client: "desktop" }, REVOKE_REASONS.desktopAccessOff);
-      await t`update users set invite_status = null where id = ${row.id}`;
-    }
-    await audit(actor, enabled ? (firstApproval ? "admin.signup_approved" : "admin.desktop_access_on") : "admin.desktop_access_off", row, meta, t);
-    return { reason, approved, row };
+    const access = await applyDesktopAccess(actor, row, enabled, meta, t);
+    return access ? { ...access, row } : null;
   });
   if (outcome?.reason) await queueInvite(uuid, outcome.reason);
   if (outcome?.approved) deliver(approvedMail(outcome.row));
+  return toDto(await loadRow(sql, uuid));
+};
+
+const longDate = (date: Date) => date.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+
+/** "Your MobPilot organization is ready": a trial request was approved and the person owns it. */
+const organizationReadyMail = (row: UserListRow, org: OrgRow, temporaryPassword: boolean) =>
+  linkMail(row.email, "Your MobPilot organization is ready", {
+    title: "Your organization is ready",
+    firstName: row.first_name,
+    message: `${org.name} is set up on MobPilot${org.trial_ends_at ? `, with a free trial until ${longDate(new Date(org.trial_ends_at))}` : ""}. ` +
+      "Sign in to the organization portal to add your team: each person gets an email with a temporary password and a link to download MobPilot. " +
+      "Everything they test in the app shows in the portal.",
+    buttonText: "Open the organization portal",
+    buttonLink: `${env.PORTAL_URL}/`,
+    note: temporaryPassword
+      ? "Your temporary password is in a separate email. You'll choose your own the first time you sign in."
+      : "Sign in with your email and the password you chose.",
+    illustration: "welcome",
+  });
+
+export interface ApproveInput {
+  /** A new organization the person will own (their free trial starts now). */
+  organization_name?: string;
+  /** Or an existing organization they join. */
+  organization_uuid?: string;
+  organization_role?: OrgRole;
+}
+
+/**
+ * Approves someone who asked for a free trial on the website: creates their organization (they
+ * own it, trial of 14 days) or adds them to an existing one, and turns on desktop access. Someone
+ * already in an organization only gets access.
+ */
+export const approveSignup = async (actor: AdminActor, uuid: string, input: ApproveInput, meta: RequestMeta) => {
+  const outcome = await tx(async (t) => {
+    const row = await lockTarget(actor, uuid, t);
+    if (row.is_suspended || row.is_active === false) throw createError("This account is disabled. Enable it first.", "ACCOUNT_DISABLED", 409);
+    if (row.desktop_access) throw createError("This person can already use MobPilot.", "ALREADY_APPROVED", 409);
+    let created: OrgRow | null = null;
+    if (!(await currentMembership(t, row.id))) {
+      if (input.organization_uuid) {
+        const org = await lockOrganization(t, input.organization_uuid);
+        const role = input.organization_role ?? "member";
+        await insertMembership(t, org, row.id, role, actor.id);
+        await memberAudit(actor, "organization.member_added", org, row, meta, t, { role });
+      } else {
+        const name = input.organization_name?.trim() || row.signup_org_name?.trim();
+        if (!name) throw createError("Enter the organization's name.", "ORGANIZATION_NAME_REQUIRED", 400);
+        created = await insertOrganization(t, name, actor.id);
+        await writeAudit(
+          {
+            actorType: actorType(actor),
+            actorUserUuid: actor.uuid,
+            action: "organization.created",
+            targetType: "organization",
+            targetUuid: created.uuid,
+            organizationUuid: created.uuid,
+            ip: meta.ip,
+            details: { name: created.name, from_signup: true },
+          },
+          t,
+        );
+        await insertMembership(t, created, row.id, "owner", actor.id);
+        await memberAudit(actor, "organization.member_added", created, row, meta, t, { role: "owner" });
+      }
+    }
+    const access = await applyDesktopAccess(actor, row, true, meta, t);
+    return { reason: access?.reason ?? null, approved: access?.approved ?? false, created, row };
+  });
+  if (outcome.reason) await queueInvite(uuid, outcome.reason);
+  if (outcome.created) deliver(organizationReadyMail(outcome.row, outcome.created, Boolean(outcome.reason)));
+  else if (outcome.approved) deliver(approvedMail(outcome.row));
   return toDto(await loadRow(sql, uuid));
 };
 

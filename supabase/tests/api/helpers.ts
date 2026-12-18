@@ -10,6 +10,7 @@ export const API = process.env.MOBPILOT_TEST_API ?? "http://127.0.0.1:54321/func
 export const WEB = "http://localhost:5500";
 export const MAILPIT = "http://127.0.0.1:54324";
 export const BLOB = "http://127.0.0.1:54399";
+export const STORAGE = "http://127.0.0.1:54398";
 export const PASSWORD = "Correct horse 42!";
 
 export const keys: {
@@ -116,11 +117,13 @@ export const REFRESH_TOKEN = /^[A-Za-z0-9_-]{43}$/;
 
 /** The account as the apps receive it: exactly these keys. */
 // deno-lint-ignore no-explicit-any
-export const expectUser = (u: any) => {
+export const expectUser = (u: any, options: { self?: boolean } = {}) => {
   expect(Object.keys(u).sort()).toEqual(
     [
       "created_at", "desktop_access", "email", "email_verified", "first_name", "last_name", "last_organization_uuid",
       "must_change_password", "name", "time_zone", "uuid",
+      // /user/self also names the person's organization.
+      ...(options.self ? ["organization"] : []),
     ].sort(),
   );
   expect(u.uuid).toMatch(UUID);
@@ -129,7 +132,7 @@ export const expectUser = (u: any) => {
   expect(typeof u.email_verified).toBe("boolean");
   expect(typeof u.must_change_password).toBe("boolean");
   expect(u.created_at).toMatch(ISO);
-  expect(u.last_organization_uuid).toBeNull();
+  if (!options.self) expect(u.last_organization_uuid).toBeNull();
   return u;
 };
 

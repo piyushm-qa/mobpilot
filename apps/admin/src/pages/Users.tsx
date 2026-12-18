@@ -1,14 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState, type FormEvent } from 'react';
 import {
-  Button, DataTable, EmptyState, ErrorNote, Input, PageHeader, Pagination, RefreshButton, RowMenu, Select, StatusDot,
-  confirmDialog, invalidate, toast, useQuery, type Column, type MenuItem, type Tone,
+  Button, DataTable, Dialog, EmptyState, ErrorNote, Field, Input, PageHeader, Pagination, RefreshButton, RowMenu, Select, StatusDot, Tabs,
+  confirmDialog, first, invalidate, rules, toast, useQuery, useValidation, type Column, type MenuItem, type Tone,
 } from '@mobpilot/ui';
 import { KeyRound, LogOut, Pencil, Plus, Search, ShieldCheck, ShieldOff, Trash2, UserCheck, UserX, Users as UsersIcon } from 'lucide-react';
-import { api, errorMessage } from '../lib/http';
+import { api, ApiError, errorMessage } from '../lib/http';
 import { can, useMe } from '../lib/session';
-import { useTitle } from '../lib/router';
-import { STATUS, formatDate, platformName, timeAgo } from '../lib/format';
-import type { AdminUser, Me, Page, UserStatus } from '../lib/types';
+import { Link, useTitle } from '../lib/router';
+import { ORG_ROLE, STATUS, formatDate, platformName, timeAgo } from '../lib/format';
+import type { AdminUser, Me, OrganizationPage, OrgRole, Page, UserStatus } from '../lib/types';
 import { UserDialog } from './UserDialog';
 
 const LIMIT = 25;
@@ -17,8 +17,8 @@ const USERS = '/api/admin/user-management/users';
 const ROLE_NAME: Record<string, string> = { super_admin: 'Super admin', admin: 'Admin' };
 const roleName = (key: string) => ROLE_NAME[key] ?? key.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 
-type Action = 'approve' | 'send' | 'access_off' | 'access_on' | 'sign_out' | 'disable' | 'enable' | 'delete';
-export type RowAction = 'edit' | Action;
+type Action = 'send' | 'access_off' | 'access_on' | 'sign_out' | 'disable' | 'enable' | 'delete';
+export type RowAction = 'edit' | 'approve' | Action;
 
 /**
  * Which actions a person's row offers this admin. The server enforces the same rules; the menu
@@ -32,7 +32,8 @@ export const rowActions = (me: Me, u: AdminUser): RowAction[] => {
   const actions: RowAction[] = [];
   if (update) {
     // Someone who signed up on the website and confirmed their email: approving is the next step.
-    if (u.status === 'pending') actions.push('approve');
+    // It creates their organization, so it needs that permission too.
+    if (u.status === 'pending' && can(me, 'organizations.create')) actions.push('approve');
     actions.push('edit');
     if (u.desktop_access && u.status !== 'disabled') actions.push('send');
     if (u.status !== 'pending') actions.push(u.desktop_access ? 'access_off' : 'access_on');
@@ -46,14 +47,6 @@ export const rowActions = (me: Me, u: AdminUser): RowAction[] => {
 const ACTIONS: Record<Action, (u: AdminUser) => {
   title: string; body: string; confirm: string; danger?: boolean; done: string; failed: string; request: () => Promise<unknown>;
 }> = {
-  approve: (u) => ({
-    title: `Approve ${u.name}?`,
-    body: `They can sign in to the MobPilot app with the password they chose when they signed up. An email tells ${u.email} they're approved, with the download link.`,
-    confirm: 'Approve',
-    done: `${u.name} is approved`,
-    failed: `Could not approve ${u.name}`,
-    request: () => api(`${USERS}/${u.uuid}/desktop-access`, { method: 'PUT', body: { enabled: true } }),
-  }),
   send: (u) => ({
     title: `Send a new password to ${u.name}?`,
     body: `Their current password stops working and they are signed out of the MobPilot app. A new temporary password goes to ${u.email}, and they choose their own when they sign in.`,
@@ -133,8 +126,13 @@ export function Users() {
     const wanted = new URLSearchParams(window.location.search).get('status');
     return wanted && wanted in STATUS ? (wanted as UserStatus) : '';
   });
+  const [organization, setOrganization] = useState('');
   const [page, setPage] = useState(1);
   const [dialog, setDialog] = useState<{ user?: AdminUser } | null>(null);
+  const [approving, setApproving] = useState<AdminUser | null>(null);
+  const canSeeOrgs = can(me, 'organizations.read');
+  const orgs = useQuery(canSeeOrgs ? 'organizations?page=1&limit=100' : 'organizations-not-needed', () =>
+    canSeeOrgs ? api<OrganizationPage>('/api/admin/organizations?page=1&limit=100') : Promise.resolve(null));
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -147,8 +145,9 @@ export function Users() {
   const params = new URLSearchParams({ page: String(page), limit: String(LIMIT) });
   if (query) params.set('search', query);
   if (status) params.set('status', status);
+  if (organization) params.set('organization', organization);
   const { data, error, loading, refetch } = useQuery(`users?${params}`, () => api<Page<AdminUser>>(`${USERS}?${params}`));
-  const filtered = !!query || !!status;
+  const filtered = !!query || !!status || !!organization;
 
   const run = async (u: AdminUser, action: Action) => {
     const spec = ACTIONS[action](u);
@@ -163,7 +162,7 @@ export function Users() {
   };
 
   const ITEM: Record<RowAction, (u: AdminUser) => MenuItem> = {
-    approve: (u) => ({ label: 'Approve', icon: <UserCheck size={16} />, run: () => void run(u, 'approve') }),
+    approve: (u) => ({ label: 'Approve', icon: <UserCheck size={16} />, run: () => setApproving(u) }),
     edit: (u) => ({ label: 'Edit details', icon: <Pencil size={16} />, run: () => setDialog({ user: u }) }),
     send: (u) => ({ label: 'Send new password', icon: <KeyRound size={16} />, run: () => void run(u, 'send') }),
     access_off: (u) => ({ label: 'Turn access off', icon: <ShieldOff size={16} />, run: () => void run(u, 'access_off') }),
@@ -194,6 +193,26 @@ export function Users() {
       },
     },
     { key: 'email', header: 'Email', className: 'min-w-56', cell: (u) => <span className="break-all text-fg-2">{u.email}</span> },
+    {
+      key: 'organization',
+      header: 'Organization',
+      className: 'min-w-44',
+      cell: (u) => {
+        if (u.organization) {
+          return (
+            <div className="py-2">
+              {canSeeOrgs
+                ? <Link to={`/organizations/${u.organization.uuid}`} className="break-words hover:text-accent-text hover:underline">{u.organization.name}</Link>
+                : <span className="break-words">{u.organization.name}</span>}
+              <div className="text-caption text-fg-3">{ORG_ROLE[u.organization.role]}</div>
+            </div>
+          );
+        }
+        if (u.is_admin) return <span className="text-fg-3">MobPilot staff</span>;
+        if (u.signup_org_name) return <span className="text-fg-3 break-words" title="The organization they asked a free trial for">Asked for {u.signup_org_name}</span>;
+        return <span className="text-fg-3">—</span>;
+      },
+    },
     {
       key: 'status',
       header: 'Status',
@@ -230,7 +249,7 @@ export function Users() {
         const approvable = rowActions(me, u).includes('approve');
         return (
           <div className="inline-flex items-center gap-2">
-            {approvable && <Button size="sm" variant="outline" onClick={() => void run(u, 'approve')}>Approve</Button>}
+            {approvable && <Button size="sm" variant="outline" onClick={() => setApproving(u)}>Approve</Button>}
             <RowMenu name={u.name} items={items} />
           </div>
         );
@@ -258,6 +277,14 @@ export function Users() {
           <option value="">All statuses</option>
           {(Object.keys(STATUS) as UserStatus[]).map((s) => <option key={s} value={s}>{STATUS[s].label}</option>)}
         </Select>
+        {orgs.data && (
+          <Select compact aria-label="Organization" value={organization} className="w-full sm:w-64"
+            onChange={(e) => { setOrganization(e.target.value); setPage(1); }}>
+            <option value="">All organizations</option>
+            <option value="none">No organization</option>
+            {orgs.data.organizations.map((o) => <option key={o.uuid} value={o.uuid}>{o.name}</option>)}
+          </Select>
+        )}
         <RefreshButton onRefresh={refetch} className="sm:ml-auto" />
       </div>
 
@@ -279,7 +306,7 @@ export function Users() {
                 icon={<Search size={22} />}
                 title="No one matches"
                 body="Try another name or email, or show every status."
-                action={<Button variant="outline" onClick={() => { setSearch(''); setQuery(''); setStatus(''); setPage(1); }}>Clear search and filter</Button>}
+                action={<Button variant="outline" onClick={() => { setSearch(''); setQuery(''); setStatus(''); setOrganization(''); setPage(1); }}>Clear search and filters</Button>}
               />
             ) : (
               <EmptyState
@@ -297,6 +324,21 @@ export function Users() {
         </>
       )}
 
+      {approving && (
+        <ApproveDialog
+          user={approving}
+          organizations={orgs.data?.organizations.map((o) => ({ uuid: o.uuid, name: o.name })) ?? []}
+          onClose={() => setApproving(null)}
+          onApproved={(u) => {
+            setApproving(null);
+            invalidate('users');
+            invalidate('organizations');
+            toast('success', `${u.name} is approved`, u.organization?.role === 'owner'
+              ? `${u.organization.name} is created with a 14-day free trial. An email with the portal link is on its way.`
+              : `An email tells ${u.email} they can sign in.`);
+          }}
+        />
+      )}
       {dialog && (
         <UserDialog
           user={dialog.user}
@@ -311,5 +353,93 @@ export function Users() {
         />
       )}
     </>
+  );
+}
+
+/**
+ * Approving a free-trial request: by default it creates the organization they asked for (the name
+ * can be corrected) with them as owner; or they join an existing organization.
+ */
+function ApproveDialog({ user, organizations, onClose, onApproved }: {
+  user: AdminUser;
+  organizations: { uuid: string; name: string }[];
+  onClose: () => void;
+  onApproved: (u: AdminUser) => void;
+}) {
+  const formId = useId();
+  const [mode, setMode] = useState<'new' | 'existing'>('new');
+  const [name, setName] = useState(user.signup_org_name ?? '');
+  const [orgUuid, setOrgUuid] = useState('');
+  const [role, setRole] = useState<OrgRole>('member');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [nameError, setNameError] = useState<string | undefined>();
+  const v = useValidation<'name' | 'org'>({
+    name: mode === 'new' ? first(rules.required(name, 'Organization name'), name.trim().length < 2 ? 'Use at least 2 characters' : undefined, rules.max(name, 80, 'Organization name')) : undefined,
+    org: mode === 'existing' && !orgUuid ? 'Choose an organization' : undefined,
+  });
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!v.check()) return;
+    setBusy(true);
+    try {
+      const body = mode === 'new' ? { organization_name: name.trim() } : { organization_uuid: orgUuid, organization_role: role };
+      const data = await api<{ user: AdminUser }>(`${USERS}/${user.uuid}/approve`, { method: 'POST', body });
+      onApproved(data.user);
+    } catch (caught) {
+      if (caught instanceof ApiError && (caught.code === 'ORGANIZATION_NAME_TAKEN' || caught.fields.organization_name)) {
+        setNameError(caught.fields.organization_name ?? `${caught.message} Choose "Existing organization" to add them to it.`);
+      } else {
+        setError(errorMessage(caught));
+      }
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      width={580}
+      title={`Approve ${user.name}?`}
+      description={mode === 'new'
+        ? `They become the owner of a new organization on a 14-day free trial, and can sign in to the MobPilot app and the organization portal. An email tells ${user.email}, with the portal link.`
+        : `They join the organization and can sign in to the MobPilot app with the password they chose. An email tells ${user.email}.`}
+      footer={<>
+        <Button variant="outline" onClick={onClose}>Cancel</Button>
+        <Button type="submit" form={formId} variant="primary" loading={busy}>Approve</Button>
+      </>}
+    >
+      <form id={formId} onSubmit={submit} noValidate className="grid gap-5">
+        {organizations.length > 0 && (
+          <Tabs variant="segmented" value={mode} onChange={setMode} items={[
+            { value: 'new', label: 'New organization' },
+            { value: 'existing', label: 'Existing organization' },
+          ]} />
+        )}
+        {mode === 'new' ? (
+          <Field label="Organization name" required error={v.err('name') ?? nameError}
+            hint={user.signup_org_name ? 'As they typed it when they asked for the trial. Correct it if needed.' : undefined}>
+            <Input autoComplete="off" value={name} maxLength={80} onChange={(e) => { setName(e.target.value); setNameError(undefined); }} />
+          </Field>
+        ) : (
+          <>
+            <Field label="Organization" required error={v.err('org')}>
+              <Select value={orgUuid} onChange={(e) => setOrgUuid(e.target.value)}>
+                <option value="">Choose</option>
+                {organizations.map((o) => <option key={o.uuid} value={o.uuid}>{o.name}</option>)}
+              </Select>
+            </Field>
+            <Field label="Role" hint="Owners and admins use the organization portal; members use the app.">
+              <Select value={role} onChange={(e) => setRole(e.target.value as OrgRole)}>
+                <option value="member">Member</option>
+                <option value="admin">Admin</option>
+              </Select>
+            </Field>
+          </>
+        )}
+        {error && <ErrorNote error={error} />}
+      </form>
+    </Dialog>
   );
 }

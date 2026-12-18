@@ -4,6 +4,7 @@ import { AUTH, type SessionClient } from "../lib/constants.ts";
 import type { RequestMeta } from "../lib/context.ts";
 import { writeAudit } from "./audit.ts";
 import { isAdmin, loadAdminPrincipal } from "./adminAccess.ts";
+import { canUsePortal, loadMembership } from "./orgAccess.ts";
 
 /** What the desktop app reports about itself at sign-in. */
 export interface ClientInfo {
@@ -15,9 +16,9 @@ export interface ClientInfo {
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
-/** Admin panel sessions are short; every other kind uses the member lifetimes. */
+/** Admin panel and organization portal sessions are short; every other kind uses the member lifetimes. */
 const lifetimes = (client: SessionClient) =>
-  client === "admin_web"
+  client === "admin_web" || client === "portal_web"
     ? { slidingMs: AUTH.adminSlidingHours * HOUR, absoluteMs: AUTH.adminAbsoluteHours * HOUR }
     : { slidingMs: AUTH.refreshSlidingDays * DAY, absoluteMs: AUTH.refreshAbsoluteDays * DAY };
 
@@ -45,13 +46,21 @@ interface AccountState {
   is_suspended: boolean;
   deleted_at: Date | null;
   desktop_access: boolean;
+  /** The status of the person's organization, null when they have none. */
+  org_status?: string | null;
 }
 
-/** The account's own state for a session of this client, or null when it may be used. */
+/**
+ * The account's own state for a session of this client, or null when it may be used. A suspended
+ * organization locks its members' desktop apps with the same answer as access turned off, which
+ * every released app already understands (it signs out and says to ask the admin). Admin panel
+ * sessions never depend on an organization: a super admin can belong to one.
+ */
 const accountBlock = (user: AccountState | undefined, client: SessionClient): AccountBlock | null => {
   if (!user || user.deleted_at || user.is_active !== true) return "deleted";
   if (user.is_suspended === true) return "suspended";
   if (client === "desktop" && user.desktop_access !== true) return "desktop_access_required";
+  if (client === "desktop" && user.org_status === "suspended") return "desktop_access_required";
   return null;
 };
 
@@ -156,7 +165,10 @@ export const rotateRefreshToken = (presented: string, client: SessionClient, met
     const [row] = await t`
       select s.id, s.uuid, s.client, s.revoked_at, s.revoked_reason, s.absolute_expires_at,
              u.id as user_id, u.uuid as user_uuid, u.is_active, u.is_suspended, u.deleted_at, u.desktop_access,
-             u.temp_password_expires_at
+             u.temp_password_expires_at,
+             (select o.status from organization_members m
+                join organizations o on o.id = m.organization_id and o.deleted_at is null
+               where m.user_id = u.id and m.removed_at is null limit 1) as org_status
         from user_sessions s join users u on u.id = s.user_id
        where s.id = ${token.session_id}
          for update of s`;
@@ -171,6 +183,11 @@ export const rotateRefreshToken = (presented: string, client: SessionClient, met
     const ok = async (next: string): Promise<RefreshOutcome> => {
       if (client === "admin_web" && !isAdmin(await loadAdminPrincipal(row.user_id, t))) {
         await revokeSessions(t, { userId: row.user_id, sessionId: row.id }, "admin_role_removed");
+        return { kind: "invalid" };
+      }
+      // The portal is for owners and admins of an organization that is not suspended.
+      if (client === "portal_web" && !canUsePortal(await loadMembership(row.user_id, t))) {
+        await revokeSessions(t, { userId: row.user_id, sessionId: row.id }, "portal_access_removed");
         return { kind: "invalid" };
       }
       return {
@@ -259,7 +276,10 @@ export const authenticateSession = async (claims: { userUuid: string; sessionUui
   const [row] = await sql`
     select s.id as session_id, s.uuid as session_uuid, s.client, s.revoked_at, s.revoked_reason, s.absolute_expires_at,
            u.id, u.uuid, u.email, u.first_name, u.last_name, u.email_verified_at, u.is_active, u.is_verified,
-           u.is_suspended, u.deleted_at, u.desktop_access, u.temp_password_expires_at
+           u.is_suspended, u.deleted_at, u.desktop_access, u.temp_password_expires_at,
+           (select o.status from organization_members m
+              join organizations o on o.id = m.organization_id and o.deleted_at is null
+             where m.user_id = u.id and m.removed_at is null limit 1) as org_status
       from user_sessions s
       join users u on u.id = s.user_id and u.uuid = ${claims.userUuid}
      where s.uuid = ${claims.sessionUuid}`;

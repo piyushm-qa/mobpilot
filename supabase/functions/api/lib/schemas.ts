@@ -1,5 +1,15 @@
 import Joi from "joi";
-import { BODY_CHANNEL_CLIENTS, CLIENT_PLATFORMS, RELEASE_UPDATE_TYPES, SESSION_CLIENTS } from "./constants.ts";
+import {
+  BODY_CHANNEL_CLIENTS,
+  CLIENT_PLATFORMS,
+  CODE_CLIENTS,
+  FILE_KINDS,
+  ORG_ROLES,
+  ORG_STATUSES,
+  RECORD_KINDS,
+  RELEASE_UPDATE_TYPES,
+  SESSION_CLIENTS,
+} from "./constants.ts";
 import { VERSION_PATTERN } from "./versions.ts";
 import { checkPassword } from "./passwordPolicy.ts";
 import { USER_STATUSES } from "../services/adminUsers.ts";
@@ -49,12 +59,13 @@ export const SigninCodeSchema = Joi.object({
     "string.empty": "Enter the 6-digit code",
     "string.pattern.base": "Enter the 6-digit code from the email",
   }),
-  client: Joi.string().valid("admin_web").default("admin_web"),
+  // The admin panel may leave it out; the organization portal names portal_web.
+  client: Joi.string().valid(...CODE_CLIENTS).default("admin_web"),
 });
 
 export const SigninCodeResendSchema = Joi.object({
   challenge,
-  client: Joi.string().valid("admin_web").default("admin_web"),
+  client: Joi.string().valid(...CODE_CLIENTS).default("admin_web"),
 });
 
 export const SignupSchema = Joi.object({
@@ -92,17 +103,17 @@ export const ChangePasswordSchema = Joi.object({
 
 /**
  * Body-channel clients (desktop, web_bff) send the refresh token in the body and name their
- * client (default desktop); web clients send the cookie instead; the admin panel names its client
- * (admin_web) and sends its own cookie. The session pins its client, so naming the wrong one
- * fails like an invalid token.
+ * client (default desktop); web clients send the cookie instead; the admin panel (admin_web) and
+ * the organization portal (portal_web) name their client and send their own cookie. The session
+ * pins its client, so naming the wrong one fails like an invalid token.
  */
 export const RefreshTokenSchema = Joi.object({
   refresh_token: Joi.string().min(20).max(200).optional(),
-  client: Joi.string().valid(...BODY_CHANNEL_CLIENTS, "admin_web").optional(),
+  client: Joi.string().valid(...BODY_CHANNEL_CLIENTS, ...CODE_CLIENTS).optional(),
 }).custom((value, helpers) => {
-  // The admin panel uses its own cookie only, never a token in the body.
-  if (value.client === "admin_web") {
-    return value.refresh_token ? helpers.message({ custom: "The admin panel sends no refresh_token" }) : value;
+  // The admin panel and the portal use their own cookie only, never a token in the body.
+  if ((CODE_CLIENTS as readonly string[]).includes(value.client)) {
+    return value.refresh_token ? helpers.message({ custom: "This client sends no refresh_token" }) : value;
   }
   if (value.client && !value.refresh_token) return helpers.message({ custom: "refresh_token is required" });
   return value;
@@ -131,11 +142,15 @@ export const UserUuidSchema = Joi.object({
   uuid: Joi.string().guid({ version: ["uuidv4"] }).required().messages({ "string.guid": "Unknown person" }),
 });
 
+const uuidOf = (what: string) => Joi.string().guid({ version: ["uuidv4"] }).messages({ "string.guid": `Unknown ${what}` });
+
 export const ListUsersQuerySchema = Joi.object({
   page: Joi.number().integer().min(1).max(10000).default(1),
   limit: Joi.number().integer().min(1).max(100).default(25),
   search: Joi.string().trim().max(100).allow("").default(""),
   status: Joi.string().valid(...USER_STATUSES).optional(),
+  // An organization's uuid, or "none" for people in no organization.
+  organization: Joi.alternatives(uuidOf("organization"), Joi.string().valid("none")).optional(),
 });
 
 export const AddUserSchema = Joi.object({
@@ -145,6 +160,9 @@ export const AddUserSchema = Joi.object({
   phone,
   team: optionalText(80),
   job_title: optionalText(80),
+  // None: MobPilot's own staff.
+  organization_uuid: uuidOf("organization").allow(null).optional(),
+  organization_role: Joi.string().valid(...ORG_ROLES).default("member"),
 });
 
 export const EditUserSchema = Joi.object({
@@ -159,6 +177,105 @@ export const EditUserSchema = Joi.object({
 export const DesktopAccessSchema = Joi.object({ enabled: Joi.boolean().strict().required() });
 
 export const DisabledSchema = Joi.object({ disabled: Joi.boolean().strict().required() });
+
+const organizationName = Joi.string().trim().min(2).max(80).messages({
+  "string.empty": "Enter the organization's name",
+  "string.min": "Use at least 2 characters",
+  "string.max": "Use at most 80 characters",
+  "any.required": "Enter the organization's name",
+});
+
+/** Approving a free-trial request: a new organization (name), or an existing one to join. */
+export const ApproveSignupSchema = Joi.object({
+  organization_name: organizationName.optional(),
+  organization_uuid: uuidOf("organization").optional(),
+  organization_role: Joi.string().valid(...ORG_ROLES).optional(),
+}).oxor("organization_name", "organization_uuid");
+
+// ------------------------------------------------------------------ admin: organizations
+
+export const OrganizationUuidSchema = Joi.object({ uuid: uuidOf("organization").required() });
+
+export const OrganizationMemberParamsSchema = Joi.object({
+  uuid: uuidOf("organization").required(),
+  userUuid: uuidOf("person").required(),
+});
+
+export const ListOrganizationsQuerySchema = Joi.object({
+  page: Joi.number().integer().min(1).max(10000).default(1),
+  limit: Joi.number().integer().min(1).max(100).default(25),
+  search: Joi.string().trim().max(100).allow("").default(""),
+  status: Joi.string().valid(...ORG_STATUSES).optional(),
+});
+
+export const CreateOrganizationSchema = Joi.object({
+  name: organizationName.required(),
+  owner_uuid: uuidOf("person").allow(null).optional(),
+});
+
+export const RenameOrganizationSchema = Joi.object({ name: organizationName.required() });
+
+export const OrganizationStatusSchema = Joi.object({
+  status: Joi.string().valid(...ORG_STATUSES).required(),
+  reason: Joi.string().trim().max(200).allow("", null).optional(),
+  trial_days: Joi.number().integer().min(1).max(90).when("status", { is: "trial", then: Joi.required(), otherwise: Joi.forbidden() })
+    .messages({ "any.required": "Choose how many days to add", "number.max": "Add at most 90 days at a time" }),
+});
+
+export const AddMemberSchema = Joi.object({
+  user_uuid: uuidOf("person").required(),
+  role: Joi.string().valid(...ORG_ROLES).default("member"),
+  move: Joi.boolean().default(false),
+});
+
+export const MemberRoleSchema = Joi.object({ role: Joi.string().valid(...ORG_ROLES).required() });
+
+// ------------------------------------------------------------------ synced projects (admin panel and portal)
+
+export const ProjectParamsSchema = Joi.object({
+  uuid: uuidOf("organization").optional(),
+  projectUuid: uuidOf("project").required(),
+});
+
+export const RecordParamsSchema = Joi.object({
+  uuid: uuidOf("organization").optional(),
+  projectUuid: uuidOf("project").required(),
+  recordUuid: uuidOf("item").required(),
+});
+
+export const FileParamsSchema = Joi.object({
+  uuid: uuidOf("organization").optional(),
+  fileUuid: uuidOf("file").required(),
+});
+
+export const ListProjectsQuerySchema = Joi.object({
+  page: Joi.number().integer().min(1).max(10000).default(1),
+  limit: Joi.number().integer().min(1).max(100).default(25),
+  search: Joi.string().trim().max(100).allow("").default(""),
+  owner: uuidOf("person").optional(),
+  deleted: Joi.boolean().default(false),
+});
+
+const facet = Joi.string().trim().max(120).optional();
+
+export const ListRecordsQuerySchema = Joi.object({
+  kind: Joi.string().valid(...RECORD_KINDS).required(),
+  page: Joi.number().integer().min(1).max(10000).default(1),
+  limit: Joi.number().integer().min(1).max(200).default(50),
+  search: Joi.string().trim().max(100).allow("").default(""),
+  status: facet,
+  severity: facet,
+  priority: facet,
+  module: facet,
+});
+
+export const ListFilesQuerySchema = Joi.object({
+  kind: Joi.string().valid(...FILE_KINDS).optional(),
+  page: Joi.number().integer().min(1).max(10000).default(1),
+  limit: Joi.number().integer().min(1).max(200).default(50),
+});
+
+export const FileUrlQuerySchema = Joi.object({ download: Joi.boolean().default(false) });
 
 // ------------------------------------------------------------------ releases
 

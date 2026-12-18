@@ -49,6 +49,20 @@ export const env = {
   SIGNUP_MODE: raw("SIGNUP_MODE", "open") === "invite_only" ? ("invite_only" as const) : ("open" as const),
   ADMIN_PANEL_URL: withoutSlash(raw("ADMIN_PANEL_URL") || `${PUBLIC_WEB_URL}/admin`),
   DOWNLOAD_URL: withoutSlash(raw("DOWNLOAD_URL") || `${PUBLIC_WEB_URL}/download`),
+  /** The organization portal, for its owners and admins. */
+  PORTAL_URL: withoutSlash(raw("PORTAL_URL") || `${PUBLIC_WEB_URL}/portal`),
+  /** Tests only: a fake Storage API in place of <SUPABASE_URL>/storage/v1. */
+  STORAGE_API_URL: withoutSlash(raw("STORAGE_API_URL")),
+  /**
+   * Development and tests only: the Storage address browsers open signed links at, when it is not
+   * the one this function calls (locally the function reaches Storage inside Docker).
+   */
+  STORAGE_PUBLIC_URL: withoutSlash(raw("STORAGE_PUBLIC_URL")),
+  /**
+   * Files synced from desktop apps stop uploading above this many bytes in all (STORAGE_FULL); text
+   * keeps syncing. 900 MB while the Supabase project is on the free plan (1 GB of Storage).
+   */
+  FILE_STORAGE_LIMIT_BYTES: number("FILE_STORAGE_LIMIT_BYTES", 900 * 1024 * 1024),
   /** Installers listed elsewhere (a downloads.json), merged into /api/app/downloads (empty = off). */
   DOWNLOAD_LIST_URL: raw("DOWNLOAD_LIST_URL"),
   /** Ed25519 key (base64 PKCS#8 DER) that signs the desktop app's permit. */
@@ -88,6 +102,8 @@ export const configProblems = (): string[] => {
     if (env.BCRYPT_COST < 10) problems.push("BCRYPT_COST must be at least 10");
     if (env.BLOB_API_URL) problems.push("VERCEL_BLOB_API_URL is for tests only");
     if (env.AUTH_RATE_LIMIT_MAX) problems.push("AUTH_RATE_LIMIT_MAX is for tests only");
+    if (env.STORAGE_API_URL) problems.push("STORAGE_API_URL is for tests only");
+    if (env.STORAGE_PUBLIC_URL) problems.push("STORAGE_PUBLIC_URL is for development and tests only");
   }
   if (env.CRON_SECRET && env.CRON_SECRET.length < 16) problems.push("CRON_SECRET must be at least 16 characters");
   if (env.PROXY_SECRET && env.PROXY_SECRET.length < 32) problems.push("PROXY_SECRET must be at least 32 characters");

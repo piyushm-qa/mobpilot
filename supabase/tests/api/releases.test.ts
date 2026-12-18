@@ -137,7 +137,8 @@ describe("the installer upload through Vercel Blob", () => {
       addRandomSuffix: false, allowOverwrite: false,
     });
     expect(scope.validUntil).toBeGreaterThan(now + 59 * 60_000);
-    expect(scope.validUntil).toBeLessThanOrEqual(Date.now() + 60 * 60_000);
+    // A second of slack: the function's clock runs in Docker, not on this machine.
+    expect(scope.validUntil).toBeLessThanOrEqual(Date.now() + 60 * 60_000 + 1_000);
     // The read-write token itself never reaches the panel.
     expect(JSON.stringify(ticket)).not.toContain(keys.blobToken);
     // Every request gets a fresh path, so a refused file is never served from a cache.

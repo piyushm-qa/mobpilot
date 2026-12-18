@@ -1,5 +1,5 @@
 import type { Tone } from '@mobpilot/ui';
-import type { Release, UserStatus } from './types';
+import type { Organization, OrgRole, OrgStatus, Release, UserStatus } from './types';
 
 export const STATUS: Record<UserStatus, { label: string; tone: Tone; hint: string }> = {
   active: { label: 'Active', tone: 'success', hint: 'Signed in and chose their own password' },
@@ -57,4 +57,22 @@ export const compareVersions = (a: string | null | undefined, b: string | null |
     if (d !== 0) return Math.sign(d);
   }
   return 0;
+};
+
+export const ORG_STATUS: Record<OrgStatus, string> = { trial: 'Free trial', active: 'Active', suspended: 'Suspended' };
+export const ORG_ROLE: Record<OrgRole, string> = { owner: 'Owner', admin: 'Admin', member: 'Member' };
+
+/**
+ * An organization's status as one line: "Free trial · 9 days left", "Free trial ended 3 days ago",
+ * "Active", "Suspended". The trial end is shown, never enforced: the admin decides.
+ */
+export const orgState = (o: Pick<Organization, 'status' | 'trial_days_left' | 'trial_ends_at'>): { label: string; tone: Tone } => {
+  if (o.status === 'suspended') return { label: 'Suspended', tone: 'danger' };
+  if (o.status === 'active') return { label: 'Active', tone: 'success' };
+  const left = o.trial_days_left;
+  if (left === null) return { label: 'Free trial', tone: 'info' };
+  if (left > 1) return { label: `Free trial · ${left} days left`, tone: left <= 3 ? 'warning' : 'info' };
+  if (left === 1) return { label: 'Free trial · last day', tone: 'warning' };
+  const ago = Math.max(0, -left);
+  return { label: ago === 0 ? 'Free trial ended today' : `Free trial ended ${plural(ago, 'day')} ago`, tone: 'warning' };
 };

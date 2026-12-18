@@ -1,8 +1,11 @@
 import { useId, useState, type FormEvent } from 'react';
-import { Alert, Button, Dialog, ErrorNote, Field, Input, first, rules, useValidation } from '@mobpilot/ui';
+import { Alert, Button, Dialog, ErrorNote, Field, Input, Select, first, rules, useQuery, useValidation } from '@mobpilot/ui';
 import { api, ApiError, errorMessage } from '../lib/http';
-import { useMe } from '../lib/session';
-import type { AdminUser } from '../lib/types';
+import { can, useMe } from '../lib/session';
+import type { AdminUser, OrganizationPage, OrgRole } from '../lib/types';
+
+/** The organization choice when adding: an organization's uuid, or MobPilot's own staff. */
+const STAFF = 'staff';
 
 type FieldName = 'first_name' | 'last_name' | 'email' | 'phone' | 'team' | 'job_title';
 type Form = Record<FieldName, string>;
@@ -20,15 +23,25 @@ const fromUser = (u?: AdminUser): Form => ({
 });
 
 /**
- * Add a person, or edit one's details. Only the first name and the email are required. The panel
- * never shows a password: adding someone emails them a temporary one.
+ * Add a person, or edit one's details. Only the first name and the email are required, and when
+ * adding, their organization (or MobPilot staff). The panel never shows a password: adding
+ * someone emails them a temporary one. `organization` adds them straight into that one.
  */
-export function UserDialog({ user, onClose, onSaved }: {
+export function UserDialog({ user, organization, onClose, onSaved }: {
   user?: AdminUser;
+  organization?: { uuid: string; name: string };
   onClose: () => void;
   onSaved: (user: AdminUser, added: boolean) => void;
 }) {
   const me = useMe();
+  const choosesOrganization = !user && !organization;
+  const [orgChoice, setOrgChoice] = useState(organization?.uuid ?? '');
+  const [role, setRole] = useState<OrgRole>('member');
+  const [orgError, setOrgError] = useState<string | undefined>();
+  const canSeeOrgs = can(me, 'organizations.read');
+  const listOrgs = choosesOrganization && canSeeOrgs;
+  const orgs = useQuery(listOrgs ? 'organizations?page=1&limit=100' : 'organizations-not-needed', () =>
+    listOrgs ? api<OrganizationPage>('/api/admin/organizations?page=1&limit=100') : Promise.resolve(null));
   const formId = useId();
   const editing = !!user;
   const self = user?.uuid === me.user.uuid;
@@ -58,11 +71,13 @@ export function UserDialog({ user, onClose, onSaved }: {
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!v.check()) return;
+    const missingOrg = !editing && !orgChoice;
+    if (missingOrg) setOrgError('Choose an organization, or MobPilot staff');
+    if (!v.check() || missingOrg) return;
     const values = Object.fromEntries(FIELDS.map((k) => [k, form[k].trim()])) as Form;
-    const body = editing
+    const body: Record<string, unknown> = editing
       ? Object.fromEntries(FIELDS.filter((k) => values[k] !== (fromUser(user)[k] ?? '').trim()).map((k) => [k, values[k]]))
-      : values;
+      : { ...values, organization_uuid: orgChoice === STAFF ? null : orgChoice, ...(orgChoice === STAFF ? {} : { organization_role: role }) };
     if (editing && Object.keys(body).length === 0) {
       onClose();
       return;
@@ -92,7 +107,7 @@ export function UserDialog({ user, onClose, onSaved }: {
       onClose={onClose}
       width={600}
       title={editing ? (self ? 'Edit your details' : `Edit ${user.name}`) : 'Add a user'}
-      description={editing ? undefined : 'They get an email with a temporary password and a link to download MobPilot. They choose their own password when they first sign in.'}
+      description={editing ? undefined : `They get an email with a temporary password and a link to download MobPilot${organization ? `, and join ${organization.name}` : ''}. They choose their own password when they first sign in.`}
       footer={<>
         <Button variant="outline" onClick={onClose}>Cancel</Button>
         <Button type="submit" form={formId} variant="primary" loading={busy}>{editing ? 'Save' : 'Add user'}</Button>
@@ -126,6 +141,24 @@ export function UserDialog({ user, onClose, onSaved }: {
         <Field label="Job title" error={err('job_title')} className="sm:col-span-2">
           <Input autoComplete="off" value={form.job_title} onChange={set('job_title')} maxLength={80} />
         </Field>
+        {choosesOrganization && (
+          <Field label="Organization" required error={orgError} hint="Everything they do in the app is visible to their organization.">
+            <Select value={orgChoice} disabled={canSeeOrgs && !orgs.data} onChange={(e) => { setOrgChoice(e.target.value); setOrgError(undefined); }}>
+              <option value="">{canSeeOrgs && !orgs.data ? 'Loading organizations…' : 'Choose'}</option>
+              {orgs.data?.organizations.map((o) => <option key={o.uuid} value={o.uuid}>{o.name}</option>)}
+              <option value={STAFF}>MobPilot staff (no organization)</option>
+            </Select>
+          </Field>
+        )}
+        {!editing && orgChoice && orgChoice !== STAFF && (
+          <Field label="Role" hint="Owners and admins use the organization portal; members use the app.">
+            <Select value={role} onChange={(e) => setRole(e.target.value as OrgRole)}>
+              <option value="member">Member</option>
+              <option value="admin">Admin</option>
+              <option value="owner">Owner</option>
+            </Select>
+          </Field>
+        )}
         {error && <ErrorNote error={error} className="sm:col-span-2" />}
       </form>
     </Dialog>

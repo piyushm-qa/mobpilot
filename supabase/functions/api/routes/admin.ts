@@ -4,22 +4,40 @@ import { metaOf, userOf } from "../lib/context.ts";
 import { reply } from "../lib/http.ts";
 import { changePasswordLimiter, rateLimit } from "../lib/rateLimit.ts";
 import {
+  AddMemberSchema,
   AddUserSchema,
+  ApproveSignupSchema,
   ChangePasswordSchema,
   CompleteUploadSchema,
+  CreateOrganizationSchema,
   CreateReleaseSchema,
   DesktopAccessSchema,
   DisabledSchema,
   EditReleaseSchema,
   EditUserSchema,
+  FileParamsSchema,
+  FileUrlQuerySchema,
+  ListFilesQuerySchema,
+  ListOrganizationsQuerySchema,
+  ListProjectsQuerySchema,
+  ListRecordsQuerySchema,
   ListUsersQuerySchema,
+  MemberRoleSchema,
+  OrganizationMemberParamsSchema,
+  OrganizationStatusSchema,
+  OrganizationUuidSchema,
+  ProjectParamsSchema,
+  RecordParamsSchema,
   ReleaseUuidSchema,
+  RenameOrganizationSchema,
   UserUuidSchema,
 } from "../lib/schemas.ts";
 import { valid } from "../middleware/request.ts";
 import { adminAuth, adminAuthAllowTemporary, perm } from "../middleware/auth.ts";
 import { changePassword } from "../services/auth.ts";
 import * as people from "../services/adminUsers.ts";
+import * as orgs from "../services/organizations.ts";
+import * as projects from "../services/projectsRead.ts";
 import * as releases from "../services/releases.ts";
 
 /**
@@ -87,6 +105,10 @@ adminRoutes.put(
   },
 );
 
+/** Approves a free-trial request: creates the person's organization (or adds them to one) and turns on access. */
+adminRoutes.post(`${um}/:uuid/approve`, adminAuth, perm("user_management", ["update"]), perm("organizations", ["create"]), personParam, mailLimiter(), valid("body", ApproveSignupSchema), async (c) =>
+  reply(c, { user: await people.approveSignup(actor(c), uuidOf(c), c.get("valid").body, metaOf(c)) }, "Approved", "success", 200));
+
 adminRoutes.post(`${um}/:uuid/sign-out`, adminAuth, perm("user_management", ["update"]), personParam, async (c) =>
   reply(c, await people.signOutEverywhere(actor(c), uuidOf(c), metaOf(c)), "Signed out everywhere", "success", 200));
 
@@ -132,3 +154,89 @@ adminRoutes.post("/releases/:uuid/withdraw", adminAuth, perm("releases", ["updat
 
 adminRoutes.delete("/releases/:uuid", adminAuth, perm("releases", ["delete"]), releaseParam, async (c) =>
   reply(c, await releases.deleteDraft(actor(c), uuidOf(c), metaOf(c)), "Draft deleted", "success", 200));
+
+// ------------------------------------------------------------------ /admin/organizations
+
+const orgParam = valid("params", OrganizationUuidSchema);
+const memberParams = valid("params", OrganizationMemberParamsSchema);
+const og = "/organizations";
+
+adminRoutes.get(og, adminAuth, perm("organizations", ["read"]), valid("query", ListOrganizationsQuerySchema), async (c) =>
+  reply(c, await orgs.listOrganizations(c.get("valid").query), "", "success", 200));
+
+adminRoutes.post(og, adminAuth, perm("organizations", ["create"]), valid("body", CreateOrganizationSchema), async (c) =>
+  reply(c, { organization: await orgs.createOrganization(actor(c), c.get("valid").body, metaOf(c)) }, "Organization created", "success", 201));
+
+adminRoutes.get(`${og}/:uuid`, adminAuth, perm("organizations", ["read"]), orgParam, async (c) =>
+  reply(c, { organization: await orgs.getOrganization(uuidOf(c)) }, "", "success", 200));
+
+adminRoutes.patch(`${og}/:uuid`, adminAuth, perm("organizations", ["update"]), orgParam, valid("body", RenameOrganizationSchema), async (c) =>
+  reply(c, { organization: await orgs.renameOrganization(actor(c), uuidOf(c), c.get("valid").body.name, metaOf(c)) }, "Saved", "success", 200));
+
+adminRoutes.put(`${og}/:uuid/status`, adminAuth, perm("organizations", ["update"]), orgParam, valid("body", OrganizationStatusSchema), async (c) => {
+  const input = c.get("valid").body;
+  const organization = await orgs.setOrganizationStatus(actor(c), uuidOf(c), input, metaOf(c));
+  const message = input.status === "trial" ? "Trial extended" : input.status === "active" ? "Marked active" : "Suspended";
+  return reply(c, { organization }, message, "success", 200);
+});
+
+adminRoutes.delete(`${og}/:uuid`, adminAuth, perm("organizations", ["delete"]), orgParam, async (c) =>
+  reply(c, await orgs.deleteOrganization(actor(c), uuidOf(c), metaOf(c)), "Deleted", "success", 200));
+
+/** The organization's people, as the people list shows them (status, desktop app, last seen), with their role. */
+adminRoutes.get(`${og}/:uuid/members`, adminAuth, perm("organizations", ["read"]), perm("user_management", ["read"]), orgParam, valid("query", ListUsersQuerySchema), async (c) => {
+  const uuid = uuidOf(c);
+  await orgs.getOrganization(uuid);
+  return reply(c, await people.listUsers({ ...c.get("valid").query, organization: uuid }), "", "success", 200);
+});
+
+adminRoutes.post(`${og}/:uuid/members`, adminAuth, perm("organizations", ["update"]), orgParam, valid("body", AddMemberSchema), async (c) =>
+  reply(c, { organization: await orgs.addMember(actor(c), uuidOf(c), c.get("valid").body, metaOf(c)) }, "Added to the organization", "success", 200));
+
+adminRoutes.patch(`${og}/:uuid/members/:userUuid`, adminAuth, perm("organizations", ["update"]), memberParams, valid("body", MemberRoleSchema), async (c) => {
+  const { uuid, userUuid } = c.get("valid").params;
+  return reply(c, { organization: await orgs.setMemberRole(actor(c), uuid, userUuid, c.get("valid").body.role, metaOf(c)) }, "Role changed", "success", 200);
+});
+
+adminRoutes.delete(`${og}/:uuid/members/:userUuid`, adminAuth, perm("organizations", ["update"]), memberParams, async (c) => {
+  const { uuid, userUuid } = c.get("valid").params;
+  return reply(c, { organization: await orgs.removeMember(actor(c), uuid, userUuid, metaOf(c)) }, "Removed from the organization", "success", 200);
+});
+
+// ------------------------------------------------------------------ /admin/organizations/:uuid/projects: what members' apps synced
+
+/** The organization in the URL; every read below is limited to it. */
+const orgIdOf = (c: AppContext) => projects.organizationIdOf(c.get("valid").params.uuid);
+
+adminRoutes.get(`${og}/:uuid/projects`, adminAuth, perm("projects", ["read"]), orgParam, valid("query", ListProjectsQuerySchema), async (c) =>
+  reply(c, await projects.listProjects(await orgIdOf(c), c.get("valid").query), "", "success", 200));
+
+adminRoutes.get(`${og}/:uuid/projects/:projectUuid`, adminAuth, perm("projects", ["read"]), valid("params", ProjectParamsSchema), async (c) =>
+  reply(c, await projects.getProject(await orgIdOf(c), c.get("valid").params.projectUuid), "", "success", 200));
+
+adminRoutes.get(
+  `${og}/:uuid/projects/:projectUuid/records`,
+  adminAuth,
+  perm("projects", ["read"]),
+  valid("params", ProjectParamsSchema),
+  valid("query", ListRecordsQuerySchema),
+  async (c) => reply(c, await projects.listRecords(await orgIdOf(c), c.get("valid").params.projectUuid, c.get("valid").query), "", "success", 200),
+);
+
+adminRoutes.get(`${og}/:uuid/projects/:projectUuid/records/:recordUuid`, adminAuth, perm("projects", ["read"]), valid("params", RecordParamsSchema), async (c) => {
+  const { projectUuid, recordUuid } = c.get("valid").params;
+  return reply(c, await projects.getRecord(await orgIdOf(c), projectUuid, recordUuid), "", "success", 200);
+});
+
+adminRoutes.get(
+  `${og}/:uuid/projects/:projectUuid/files`,
+  adminAuth,
+  perm("projects", ["read"]),
+  valid("params", ProjectParamsSchema),
+  valid("query", ListFilesQuerySchema),
+  async (c) => reply(c, await projects.listFiles(await orgIdOf(c), c.get("valid").params.projectUuid, c.get("valid").query), "", "success", 200),
+);
+
+/** A 15-minute link to one file; the file must belong to the organization in the URL. */
+adminRoutes.get(`${og}/:uuid/files/:fileUuid/url`, adminAuth, perm("projects", ["read"]), valid("params", FileParamsSchema), valid("query", FileUrlQuerySchema), async (c) =>
+  reply(c, await projects.fileUrl(await orgIdOf(c), c.get("valid").params.fileUuid, c.get("valid").query.download), "", "success", 200));

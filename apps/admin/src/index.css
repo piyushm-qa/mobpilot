@@ -2,8 +2,9 @@
 @import "@mobpilot/ui/fonts/manrope.css";
 @import "@mobpilot/ui/tokens.css";
 @import "@mobpilot/ui/base.css";
-/* The shared components' classes live in packages/ui. */
+/* The shared components' classes live in packages/ui and packages/project-views. */
 @source "../../../packages/ui/src";
+@source "../../../packages/project-views/src";
 
 html, body, #root { min-height: 100%; }
 body {

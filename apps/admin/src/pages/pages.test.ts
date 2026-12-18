@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { AdminUser, Me } from '../lib/types';
 import { rowActions } from './Users';
 import { readSignatureFile } from './PublishUpdate';
+import { memberActions } from './OrganizationDetail';
+import { orgState } from '../lib/format';
 
 const person = (over: Partial<AdminUser> = {}): AdminUser => ({
   uuid: 'u-1',
@@ -25,11 +27,13 @@ const person = (over: Partial<AdminUser> = {}): AdminUser => ({
   device_name: null,
   client_platform: null,
   client_version: null,
+  organization: null,
+  signup_org_name: null,
   created_at: '2026-12-16T09:00:00.000Z',
   ...over,
 });
 
-const ALL = ['user_management.read', 'user_management.create', 'user_management.update', 'user_management.delete'];
+const ALL = ['user_management.read', 'user_management.create', 'user_management.update', 'user_management.delete', 'organizations.create'];
 const admin = (permissions = ALL, over: Partial<Me> = {}): Me => ({
   user: person({ uuid: 'me', name: 'Admin One', roles: ['admin'], is_admin: true }),
   must_change_password: false,
@@ -63,6 +67,12 @@ describe('the actions a person row offers', () => {
 
   it('does not offer Approve without permission to change people', () => {
     expect(rowActions(admin(['user_management.read']), person({ desktop_access: false, status: 'pending' }))).toEqual([]);
+  });
+
+  it('does not offer Approve without permission to create organizations, since approving creates one', () => {
+    const actions = rowActions(admin(['user_management.read', 'user_management.update']), person({ desktop_access: false, status: 'pending' }));
+    expect(actions).not.toContain('approve');
+    expect(actions).toContain('edit');
   });
 
   it('offers Enable, and no new password, for a disabled person', () => {
@@ -110,5 +120,38 @@ describe('reading a .sig.json file', () => {
     ['a file far too big for a signature', JSON.stringify({ manifest, signature: 'x', pad: 'x'.repeat(20_000) })],
   ])('refuses %s with one plain message', async (_case, text) => {
     await expect(readSignatureFile(file(text))).rejects.toThrow('This is not a signature file.');
+  });
+});
+
+describe('what an organization member row offers', () => {
+  const org = (role: 'owner' | 'admin' | 'member') => ({ uuid: 'o-1', name: 'Acme', role, status: 'trial' as const });
+  const withOrgs = (over: Partial<Me> = {}) => admin([...ALL, 'organizations.update'], over);
+
+  it('offers the other roles and removal', () => {
+    expect(memberActions(withOrgs(), person({ organization: org('member') }))).toEqual(['owner', 'admin', 'remove']);
+    expect(memberActions(withOrgs(), person({ organization: org('admin') }))).toEqual(['owner', 'member', 'remove']);
+  });
+
+  it("never offers to change or remove the owner: making someone else owner hands the role over", () => {
+    expect(memberActions(withOrgs(), person({ organization: org('owner') }))).toEqual([]);
+  });
+
+  it('follows the permission and the admin rule', () => {
+    expect(memberActions(admin(ALL), person({ organization: org('member') }))).toEqual([]);
+    const otherAdmin = person({ organization: org('member'), roles: ['admin'], is_admin: true });
+    expect(memberActions(withOrgs(), otherAdmin)).toEqual([]);
+    expect(memberActions(withOrgs({ is_super_admin: true }), otherAdmin)).toEqual(['owner', 'admin', 'remove']);
+  });
+});
+
+describe('an organization status line', () => {
+  it('says how the trial stands without blocking anything', () => {
+    expect(orgState({ status: 'trial', trial_days_left: 9, trial_ends_at: null })).toEqual({ label: 'Free trial · 9 days left', tone: 'info' });
+    expect(orgState({ status: 'trial', trial_days_left: 2, trial_ends_at: null }).tone).toBe('warning');
+    expect(orgState({ status: 'trial', trial_days_left: 1, trial_ends_at: null }).label).toBe('Free trial · last day');
+    expect(orgState({ status: 'trial', trial_days_left: 0, trial_ends_at: null }).label).toBe('Free trial ended today');
+    expect(orgState({ status: 'trial', trial_days_left: -3, trial_ends_at: null }).label).toBe('Free trial ended 3 days ago');
+    expect(orgState({ status: 'active', trial_days_left: null, trial_ends_at: null })).toEqual({ label: 'Active', tone: 'success' });
+    expect(orgState({ status: 'suspended', trial_days_left: null, trial_ends_at: null }).tone).toBe('danger');
   });
 });

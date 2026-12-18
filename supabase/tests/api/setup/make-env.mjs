@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 
 const here = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const BLOB_PORT = 54399;
+export const STORAGE_PORT = 54398;
 export const WEB = "http://localhost:5500";
 
 const ed25519 = () => {
@@ -69,6 +70,11 @@ export const makeEnv = () => {
     BLOB_READ_WRITE_TOKEN: keys.blobToken,
     // The fake Blob store the tests run on this PC (fakeBlob.ts).
     VERCEL_BLOB_API_URL: `http://host.docker.internal:${BLOB_PORT}`,
+    // The fake Storage API (fakeStorage.ts): the local stack runs without Storage.
+    STORAGE_API_URL: `http://host.docker.internal:${STORAGE_PORT}`,
+    // Signed links are opened from this PC, where the fake Storage listens on 127.0.0.1.
+    STORAGE_PUBLIC_URL: `http://127.0.0.1:${STORAGE_PORT}`,
+    PORTAL_URL: `${WEB}/portal`,
   };
   writeFileSync(join(here, ".env.test"), Object.entries(lines).map(([k, v]) => `${k}=${v}`).join("\n") + "\n");
   writeFileSync(join(here, ".keys.json"), JSON.stringify(keys, null, 2));
